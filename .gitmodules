@@ -1,0 +1,18 @@
+[submodule "Gasho"]
+	path = Gasho
+	url = https://github.com/4rtofl/Gasho.git
+[submodule "Gasho.Daemon"]
+	path = Gasho.Daemon
+	url = https://github.com/4rtofl/Gasho.Daemon.git
+[submodule "Gasho.Hub"]
+	path = Gasho.Hub
+	url = https://github.com/4rtofl/Gasho.Hub.git
+[submodule "Gasho.Web"]
+	path = Gasho.Web
+	url = https://github.com/4rtofl/Gasho.Web.git
+[submodule "Gasho.Mobile"]
+	path = Gasho.Mobile
+	url = https://github.com/4rtofl/Gasho.Mobile.git
+[submodule "Gasho.GPUI"]
+	path = Gasho.GPUI
+	url = https://github.com/4rtofl/Gasho.GPUI.git
