@@ -1,6 +1,3 @@
-[submodule "Gasho"]
-	path = Gasho
-	url = https://github.com/4rtofl/Gasho.git
 [submodule "Gasho.Daemon"]
 	path = Gasho.Daemon
 	url = https://github.com/4rtofl/Gasho.Daemon.git
