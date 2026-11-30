@@ -1,0 +1,56 @@
+# Gasho.Epic
+
+Gasho のポリレポを submodule として 1 か所にまとめ、複数のリポジトリにまたがる変更を、このリポジトリの Issue で管理します。
+
+## submodule
+
+| パス | リポジトリ | 中身 |
+|---|---|---|
+| `Gasho.Daemon` | [4rtofl/Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon) | Rust の gasho-daemon |
+| `Gasho.Hub` | [4rtofl/Gasho.Hub](https://github.com/4rtofl/Gasho.Hub) | gasho-hub（Gasho サーバー）と protocol |
+| `Gasho.Web` | [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) | 画面、プラグインの SDK、E2E |
+| `Gasho.Mobile` | [4rtofl/Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile) | Kotlin Multiplatform の iOS・Android アプリ |
+| `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
+
+旧モノレポの [4rtofl/Gasho](https://github.com/4rtofl/Gasho) は、最後にアーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
+
+## 取ってくる
+
+```sh
+git clone --recurse-submodules https://github.com/4rtofl/Gasho.Epic.git
+```
+
+clone 済みなら、`git submodule update --init` で、このリポジトリが指すコミットに合わせます。
+
+## Issue の分け方
+
+- 1 つのリポジトリの中で閉じる変更は、そのリポジトリの Issue と PR で進めます
+- 2 つ以上のリポジトリにまたがる変更は、このリポジトリに親の Issue を立て、各リポジトリでの作業を sub-issue としてつなぎます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
+- 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
+
+## submodule の更新
+
+submodule は、追加したときや最後に更新したときのコミットを指したままです。各リポジトリの最新に追いつかせ続けることはしません。このリポジトリの submodule が指すのは、「この組み合わせで揃っている」と確かめたコミットです。
+
+### いつ更新するか
+
+- 親の Issue の作業が、関わるリポジトリのすべてで main に入ったとき。その組み合わせを指すように、関わる submodule をまとめて更新します
+- 各リポジトリでリリースしたとき（タグを打ったとき）。リリースしたコミットを指すように更新します
+- 上のどちらでもなくても、調べものなどで新しいコードが要るときは、手元で `git submodule update --remote` してかまいません。ただし、コミットするのは上の 2 つのときだけにします
+
+### 守ること
+
+- 指すのは、各リポジトリの main に入ったコミットだけにします。作業中のブランチのコミットは指しません
+- submodule の中のコードは、ここで直してコミットしません。直すときは、そのリポジトリで PR を出します
+- submodule を足す・外すときは、このリポジトリに Issue を立てて決めてからにします
+
+### やり方
+
+```sh
+git switch -c update-submodules
+git submodule update --remote Gasho.Hub Gasho.Web   # 更新するものだけを指定する
+git diff --submodule=log                            # 取りこむコミットを確かめる
+git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
+```
+
+コミットの本文と PR には、更新した理由（親の Issue の番号か、リリースの版）を書きます。main には直接 push せず、PR にします。
