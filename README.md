@@ -41,6 +41,25 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
 
+## 軽微な修正の自動マージ
+
+閉じる Issue がすべて `bump:patch` の PR は、Claude がレビューし、合格なら人が見ずにマージします（#6 の作業 7）。中身は [`.github/workflows/patch-review.yml`](.github/workflows/patch-review.yml) と `scripts/review/` で、各リポジトリの `.github/workflows/patch-review.yml` が、自分の PR でこれを呼びます。
+
+- 対象は、同じリポジトリのブランチから既定のブランチへの、Draft でない PR で、閉じる Issue がすべてそのリポジトリの `bump:patch` で、`.github/` を変えず、変えるファイルが 50 以下のものです。ほかの PR は、人が見てマージします
+- Claude（sigw 経由）が、PR と閉じる Issue と差分と変えたあとのファイルを読み、Issue の範囲に収まった軽微な修正かを決めます。bot（Gasho Triage）が、結果を PR にコメントします
+- 合格なら、bot がレビューしたコミットのまま自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、上の submodule の更新に進みます。チェックが落ちればマージされません
+- push や本文の書き換えがあると、bot は自分が有効にした自動マージを外して、レビューし直します
+- Approve は必須にしません。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしません
+- sigw は、ワークフローを動かしたのが Org のメンバーのときだけ鍵を出します。bot が push したとき（Chusai など）はレビューできないので、メンバーが Actions の「Patch review」を PR の番号を入れて手で動かします
+- Claude に読ませる内容は、手元で `GH_TOKEN=$(gh auth token) node scripts/review/main.ts prompt 4rtofl/<リポジトリ> <PR の番号>` で見られます（Claude は呼びません）
+
+入れるリポジトリでは、次を用意します。
+
+1. `.github/workflows/patch-review.yml`（Gasho.Plugins のものを写す）
+2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）と `PATCH_REVIEW_SIGW_KEY`（「Org ユーザーを識別する」にした sigw キー。トリアージの `TRIAGE_SIGW_KEY` と同じキーでよい）
+3. リポジトリの設定の「Allow auto-merge」
+4. main のルールセット（PR と必須のチェック）
+
 ## submodule の更新
 
 submodule は、追加したときや最後に更新したときのコミットを指したままです。各リポジトリの最新に追いつかせ続けることはしません。このリポジトリの submodule が指すのは、「この組み合わせで揃っている」と確かめたコミットです。
