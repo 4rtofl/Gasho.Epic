@@ -5,6 +5,10 @@
 // of its last done sub-issue. The commit status `epic-acceptance` on that pull request says whether every sub-issue
 // that counts is done. Each run works the state out again from GitHub, so running it twice changes nothing.
 //
+// Whatever the event, a run works out every parent again: the ones the bot handles, and the ones with an open pull
+// request. The workflow runs one at a time (and drops all but the newest waiting run), so the last run sees the last state.
+// Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
+//
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
 //                                        (--any: also for a parent without a bump:* label, to look at it)
@@ -36,7 +40,6 @@ const app: GitHub = github(env("GH_TOKEN"));
 let statusClient: GitHub | undefined;
 const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
 const REPO = `/repos/${OWNER}/${EPIC}`;
-const NOTIFYING = ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web", "Gasho.Mobile", "Gasho.GPUI", "Gasho.Plugins"];
 
 interface Issue {
   number: number;
@@ -212,72 +215,23 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   if (headSha) await setStatus(headSha, a, parent.html_url, dryRun);
 }
 
-/** The parents in Gasho.Epic of the issues a merged pull request closed, or of one issue. */
-async function parentsFromDispatch(payload: any): Promise<number[]> {
-  const repo = String(payload?.repo ?? "");
-  const number = Number(payload?.number);
-  if (!NOTIFYING.includes(repo) || !Number.isInteger(number) || number <= 0) throw new Error(`bad payload: ${JSON.stringify(payload)}`);
-  const parentPart = "parent { number repository { name } }";
-  const issues: any[] =
-    payload.kind === "pull_request"
-      ? (
-          await app.graphql<any>(
-            `query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { closingIssuesReferences(first: 25) { nodes { ${parentPart} } } } } }`,
-            { o: OWNER, r: repo, n: number },
-          )
-        ).repository.pullRequest.closingIssuesReferences.nodes
-      : [
-          (
-            await app.graphql<any>(`query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { issue(number: $n) { ${parentPart} } } }`, {
-              o: OWNER,
-              r: repo,
-              n: number,
-            })
-          ).repository.issue,
-        ];
-  return [...new Set(issues.filter((i) => i?.parent?.repository.name === EPIC).map((i) => i.parent.number as number))];
-}
-
-/** For an issue in Gasho.Epic: itself if it is a parent, and its parent in Gasho.Epic if it is a sub-issue. */
-async function parentsFromIssue(number: number): Promise<number[]> {
-  const data = await app.graphql<any>(
-    `query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { issue(number: $n) { subIssuesSummary { total } parent { number repository { name } } } } }`,
-    { o: OWNER, r: EPIC, n: number },
-  );
-  const issue = data.repository.issue;
-  const out: number[] = [];
-  if (issue.subIssuesSummary.total > 0) out.push(number);
-  if (issue.parent?.repository.name === EPIC) out.push(issue.parent.number);
-  return out;
-}
-
+/** Every parent to work out: the open ones the bot handles, and those whose pull request is open (to fail it if not). */
 async function allParents(): Promise<number[]> {
   const issues = await app.all<Issue>(`${REPO}/issues?state=open`);
-  return issues.filter((i) => !i.pull_request && isHandled({ state: i.state, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 })).map((i) => i.number);
-}
-
-async function onPullRequest(event: any) {
-  const pr = event.pull_request;
-  const ours = pr.head.repo?.full_name === `${OWNER}/${EPIC}`;
-  const parent = ours ? parentOfBranch(pr.head.ref) : undefined;
-  if (parent === undefined) {
-    await setStatus(pr.head.sha, { state: "success", description: "Epic の submodule の更新の PR ではない" }, pr.html_url, false);
-    return;
-  }
-  await reconcile(parent);
+  const handled = issues.filter((i) => !i.pull_request && isHandled({ state: i.state, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 }));
+  const pulls = await app.all<Pull>(`${REPO}/pulls?state=open&base=main`);
+  const withPull = pulls.filter((p) => p.head.repo?.full_name === `${OWNER}/${EPIC}`).map((p) => parentOfBranch(p.head.ref));
+  return [...new Set([...handled.map((i) => i.number), ...withPull.filter((n) => n !== undefined)])].sort((a, b) => a - b);
 }
 
 async function main() {
   if (process.argv[2] === "plan") return reconcile(Number(process.argv[3]), true, process.argv.includes("--any"));
   const name = env("GITHUB_EVENT_NAME");
   const event = JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8"));
-  let parents: number[];
-  if (name === "pull_request_target") return onPullRequest(event);
-  if (name === "repository_dispatch") parents = await parentsFromDispatch(event.client_payload);
-  else if (name === "issues") parents = await parentsFromIssue(event.issue.number);
-  else if (name === "workflow_dispatch") parents = event.inputs?.issue ? [Number(event.inputs.issue)] : await allParents();
-  else if (name === "push") parents = await allParents(); // main moved: the open pull requests are rebuilt on top of it
-  else throw new Error(`unexpected event ${name}`);
+  if (name === "repository_dispatch") console.log(`from ${event.client_payload?.repo}#${event.client_payload?.number}`);
+  else if (name === "issues") console.log(`#${event.issue.number} ${event.action}`);
+  else if (name === "workflow_run") console.log(`${event.workflow_run.head_branch} at ${String(event.workflow_run.head_sha).slice(0, 7)}`);
+  const parents = name === "workflow_dispatch" && event.inputs?.issue ? [Number(event.inputs.issue)] : await allParents();
   console.log(`parents: ${parents.map((p) => `#${p}`).join(" ") || "none"}`);
   for (const p of parents) await reconcile(p);
 }
