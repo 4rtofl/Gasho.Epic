@@ -6,6 +6,9 @@
 #
 # `opened` では動かさない。テンプレートが付ける `triage` で `labeled` も起きるので、二重に動くため。やり直すときは、
 # `triage` を外して付け直す。トークンは Gasho Triage の App（#11）のもので、Issue は書けるが、push もマージもできない。
+#
+# Claude は sigw を通して呼ぶ。sigw の Action が、ワークフローの OIDC トークンを sigw のトークンに取り替えるので、使った分は
+# `triage` を付けて動かしたメンバーに付く。secret の TRIAGE_SIGW_KEY には、「Org ユーザーを識別する」にした sigw キー（sgk_…）を入れる。
 name: Triage
 
 on:
@@ -20,6 +23,9 @@ jobs:
     if: github.event.label.name == 'triage' && github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # sigw のトークンに取り替える OIDC トークンを取るため
     concurrency:
       group: triage-${{ github.event.issue.number }}
     steps:
@@ -37,10 +43,17 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
           owner: 4rtofl
+      # org の外の人が立てた Issue では取り替えられないが、そのときスクリプトは Claude を呼ばずに、メンテナーを待つと
+      # コメントする。だから、ここで失敗しても止めない。メンバーなのに失敗したときは、スクリプトが失敗のコメントを書く
+      - id: sigw
+        uses: 4rtofl/si-gateway/github-action@main
+        continue-on-error: true
+        with:
+          sigw-key: ${{ secrets.TRIAGE_SIGW_KEY }}
       - run: node scripts/triage/main.ts triage
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.TRIAGE_ANTHROPIC_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ steps.sigw.outputs.api-key }} # sgk_….sgg_…
           ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic
           # 空なら claude-opus-5-5。変えるときは、リポジトリの変数 TRIAGE_MODEL に入れる
           TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}

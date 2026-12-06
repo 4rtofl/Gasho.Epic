@@ -218,7 +218,10 @@ async function readDocs(): Promise<RepoDocs[]> {
 }
 
 async function askClaude(userMessage: string) {
-  const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY"), baseURL: env("ANTHROPIC_BASE_URL") });
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  // In Actions the key comes from sigw's step, which is allowed to fail; its log says why.
+  if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not set: sigw did not give a key (see the sigw step's log)");
+  const client = new Anthropic({ apiKey, baseURL: env("ANTHROPIC_BASE_URL") });
   const stream = client.beta.messages.stream({
     model: MODEL,
     max_tokens: MAX_TOKENS,
