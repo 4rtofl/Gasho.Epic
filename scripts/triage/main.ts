@@ -33,6 +33,7 @@ import {
   type ExistingSubIssue,
   type LabelEvent,
 } from "./plan.ts";
+import { GitHubError, env, github, type GitHub } from "../lib/github.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, type CommentInput, type RepoDocs } from "./prompt.ts";
 
 const MODEL = process.env.TRIAGE_MODEL || "claude-opus-5-5";
@@ -43,66 +44,11 @@ const DOC_FALLBACK = "docs/development.md";
 /** Characters of documents per repository: about 60k tokens for all seven at most. */
 const DOC_LIMIT = 24000;
 
-const API = process.env.GITHUB_API_URL ?? "https://api.github.com";
-
-function env(name: string): string {
-  const v = process.env[name];
-  if (!v) throw new Error(`${name} is not set`);
-  return v;
-}
-
-class GitHubError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function request(method: string, path: string, body: unknown, accept: string): Promise<Response> {
-  const res = await fetch(API + path, {
-    method,
-    headers: {
-      authorization: `Bearer ${env("GH_TOKEN")}`,
-      accept,
-      "x-github-api-version": "2022-11-28",
-      "user-agent": "gasho-triage",
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new GitHubError(res.status, `${method} ${path}: ${res.status} ${text.slice(0, 500)}`);
-  }
-  return res;
-}
-
-async function gh<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await request(method, path, body, "application/vnd.github+json");
-  const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
-}
-
-/** Every page of a list (100 at a time). */
-async function ghAll<T>(path: string): Promise<T[]> {
-  const all: T[] = [];
-  for (let page = 1; ; page++) {
-    const sep = path.includes("?") ? "&" : "?";
-    const items = await gh<T[]>("GET", `${path}${sep}per_page=100&page=${page}`);
-    all.push(...items);
-    if (items.length < 100) return all;
-  }
-}
-
-async function ghText(path: string): Promise<string | undefined> {
-  try {
-    return await (await request("GET", path, undefined, "application/vnd.github.raw+json")).text();
-  } catch (e) {
-    if (e instanceof GitHubError && e.status === 404) return undefined;
-    throw e;
-  }
-}
+let client: GitHub | undefined;
+const api = () => (client ??= github(env("GH_TOKEN")));
+const gh = <T>(method: string, path: string, body?: unknown) => api().rest<T>(method, path, body);
+const ghAll = <T>(path: string) => api().all<T>(path);
+const ghText = (path: string) => api().text(path);
 
 interface Label {
   name: string;

@@ -45,10 +45,20 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 submodule は、追加したときや最後に更新したときのコミットを指したままです。各リポジトリの最新に追いつかせ続けることはしません。このリポジトリの submodule が指すのは、「この組み合わせで揃っている」と確かめたコミットです。
 
-### いつ更新するか
+### bot が更新する
 
-- 親の Issue の作業が、関わるリポジトリのすべてで main に入ったとき。その組み合わせを指すように、関わる submodule をまとめて更新します
+トリアージを通った（`bump:*` が付いた）親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が submodule を更新します。
+
+- sub-issue の PR が各リポジトリの main に入ると、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
+- bot は、ブランチ `epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置き、PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
+- PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません
+- sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。PR なしで閉じた sub-issue があると、`epic-acceptance` は通りません
+- `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません。sub-issue を手で親につないだときは、Actions の「Epic」を手で動かすと、やり直します
+
+### 手で更新するとき
+
 - 各リポジトリでリリースしたとき（タグを打ったとき）。リリースしたコミットを指すように更新します
+- `bump:*` の付いていない親の Issue（bot を入れる前の Epic など）の作業が、関わるリポジトリのすべてで main に入ったとき
 - 上のどちらでもなくても、調べものなどで新しいコードが要るときは、手元で `git submodule update --remote` してかまいません。ただし、コミットするのは上の 2 つのときだけにします
 
 ### 守ること
@@ -57,7 +67,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - submodule の中のコードは、ここで直してコミットしません。直すときは、そのリポジトリで PR を出します
 - submodule を足す・外すときは、このリポジトリに Issue を立てて決めてからにします
 
-### やり方
+### 手で更新するやり方
 
 ```sh
 git switch -c update-submodules
