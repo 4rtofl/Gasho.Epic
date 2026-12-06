@@ -7,6 +7,7 @@
 //
 // Whatever the event, a run works out every parent again: the ones the bot handles, and the ones with an open pull
 // request. The workflow runs one at a time (and drops all but the newest waiting run), so the last run sees the last state.
+// GitHub has no event for linking a sub-issue to a parent: the workflow also runs every 10 minutes to catch that.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
