@@ -13,3 +13,6 @@
 [submodule "Gasho.GPUI"]
 	path = Gasho.GPUI
 	url = https://github.com/4rtofl/Gasho.GPUI.git
+[submodule "Gasho.Plugins"]
+	path = Gasho.Plugins
+	url = https://github.com/4rtofl/Gasho.Plugins.git

@@ -11,6 +11,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 | `Gasho.Web` | [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) | 画面、プラグインの SDK、E2E |
 | `Gasho.Mobile` | [4rtofl/Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile) | Kotlin Multiplatform の iOS・Android アプリ |
 | `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
+| `Gasho.Plugins` | [4rtofl/Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins) | Gasho のプラグイン |
 
 旧モノレポの [4rtofl/Gasho](https://github.com/4rtofl/Gasho) は、最後にアーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
