@@ -77,3 +77,5 @@ git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
 ```
 
 コミットの本文と PR には、更新した理由（親の Issue の番号か、リリースの版）を書きます。main には直接 push せず、PR にします。
+
+<!-- 試し（#24）。マージしない -->
