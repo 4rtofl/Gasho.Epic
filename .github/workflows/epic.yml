@@ -1,0 +1,70 @@
+# submodule の更新の bot（#13）。中身は scripts/epic/。
+#
+# トリアージを通った（bump:* が付いた）親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった
+# sub-issue のマージのコミットに進める」コミットを 1 つ置き、PR を開く。PR のコミットには、ステータス `epic-acceptance` を
+# 付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの main に入った PR で閉じると通る。毎回 GitHub から
+# 作り直すので、何度動いても同じになる。
+#
+# 動くとき：
+# - 各リポジトリの PR が main に入った・Issue を閉じた・開き直した（各リポジトリの epic-notify.yml が repository_dispatch で知らせる）
+# - Gasho.Epic の Issue を閉じた・開き直した・ラベルを変えた（Gasho.Epic の中の sub-issue や、親に bump:* を付けたとき）
+# - Gasho.Epic の PR を開いた・更新した（epic/<n> 以外の PR には、`epic-acceptance` を success にする。main のルールセットが
+#   すべての PR に求めるため）
+# - main が進んだ（開いている PR を、新しい main の上に作り直す）
+# - 手で動かした（sub-issue を手で親につないだとき。GitHub には、それで動くきっかけが無い）
+name: Epic
+
+on:
+  repository_dispatch:
+    types: [sub-issue-changed]
+  issues:
+    types: [closed, reopened, labeled, unlabeled]
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: 親の Issue の番号（空なら、bot が扱う親のすべて）
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  epic:
+    # ラベルは bump:* のときだけ。pull_request_target でも、PR のコードは取ってこない（main の scripts/ だけを動かす）
+    if: >-
+      github.event_name != 'issues' ||
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+      startsWith(github.event.label.name, 'bump:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write # epic-acceptance を付ける
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          # ブランチと PR を作り、各リポジトリの sub-issue と比べるコミットを読む
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+      - run: node scripts/epic/main.ts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          STATUS_TOKEN: ${{ github.token }}
