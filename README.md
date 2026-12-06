@@ -29,6 +29,18 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 - 2 つ以上のリポジトリにまたがる変更は、このリポジトリに親の Issue を立て、各リポジトリでの作業を sub-issue としてつなぎます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
 - 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
 
+## Issue のトリアージ
+
+Issue は、テンプレート（「変更の提案」「不具合」）から立てます。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
+
+- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
+- 変更が要るリポジトリごとに sub-issue を立て、この Issue につなぐ。sub-issue にも同じ `bump:*` を付ける。すでに sub-issue があるリポジトリには、立てない
+- 決めきれないときは、sub-issue を立てずに、コメントで聞く
+
+やり直すときは、`triage` を外して付け直します。bot が動くのは、このリポジトリで triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。
+
+人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
+
 ## submodule の更新
 
 submodule は、追加したときや最後に更新したときのコミットを指したままです。各リポジトリの最新に追いつかせ続けることはしません。このリポジトリの submodule が指すのは、「この組み合わせで揃っている」と確かめたコミットです。
