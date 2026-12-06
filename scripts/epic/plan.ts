@@ -137,8 +137,14 @@ export function prTitle(parent: { number: number; title: string }): string {
   return text.length > 200 ? `${text.slice(0, 199)}…` : text;
 }
 
-/** The commit on top of main. Its text depends only on the changes, so the same state makes the same message. */
+/**
+ * The commit on top of main. Its text depends only on the changes, so the same state makes the same message. With no
+ * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
+ */
 export function commitMessage(parent: { number: number; title: string }, changes: Change[]): string {
+  if (changes.length === 0) {
+    return `submodule を更新する: 進めるものは無い（#${parent.number}）\n\n#${parent.number} の sub-issue の作業で、main の submodule より先に進めるものは無い。`;
+  }
   const lines = [`submodule を更新する: ${changes.map((c) => c.path).join("・")}（#${parent.number}）`, ""];
   lines.push(`#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進める。`, "");
   for (const c of changes) {

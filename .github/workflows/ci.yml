@@ -1,4 +1,4 @@
-# scripts/ の型と試験を確かめる。
+# scripts/ の型と試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
 name: CI
 
 on:

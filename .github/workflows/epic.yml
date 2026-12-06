@@ -3,15 +3,19 @@
 # トリアージを通った（bump:* が付いた）親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった
 # sub-issue のマージのコミットに進める」コミットを 1 つ置き、PR を開く。PR のコミットには、ステータス `epic-acceptance` を
 # 付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの main に入った PR で閉じると通る。毎回 GitHub から
-# 作り直すので、何度動いても同じになる。
+# すべての親を作り直すので、何度動いても同じになる。
 #
 # 動くとき：
-# - 各リポジトリの PR が main に入った・Issue を閉じた・開き直した（各リポジトリの epic-notify.yml が repository_dispatch で知らせる）
-# - Gasho.Epic の Issue を閉じた・開き直した・ラベルを変えた（Gasho.Epic の中の sub-issue や、親に bump:* を付けたとき）
-# - Gasho.Epic の PR を開いた・更新した（epic/<n> 以外の PR には、`epic-acceptance` を success にする。main のルールセットが
-#   すべての PR に求めるため）
+# - 各リポジトリの Issue を閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
+#   epic-notify.yml が repository_dispatch で知らせる）
+# - Gasho.Epic の Issue を閉じた・開き直した・bump:* を付け外しした
+# - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても作り直す。それ以外の PR には、
+#   `epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ（開いている PR を、新しい main の上に作り直す）
 # - 手で動かした（sub-issue を手で親につないだとき。GitHub には、それで動くきっかけが無い）
+#
+# pull_request_target は使わない（public なリポジトリでは GitHub が止める）。workflow_run は、main のこのファイルと scripts/
+# だけを動かし、PR のコードは取ってこない。PR から読むのは、ブランチの名前とコミットだけ。
 name: Epic
 
 on:
@@ -19,8 +23,9 @@ on:
     types: [sub-issue-changed]
   issues:
     types: [closed, reopened, labeled, unlabeled]
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [CI] # ci.yml の name。変えるときは、ここも変える
+    types: [completed]
   push:
     branches: [main]
   workflow_dispatch:
@@ -33,12 +38,39 @@ permissions:
   contents: read
 
 jobs:
-  epic:
-    # ラベルは bump:* のときだけ。pull_request_target でも、PR のコードは取ってこない（main の scripts/ だけを動かす）
+  # epic/<n> 以外の PR（fork からの PR も）に、epic-acceptance を success で付ける
+  other-pull-request:
     if: >-
-      github.event_name != 'issues' ||
-      (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-      startsWith(github.event.label.name, 'bump:')
+      github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+      !(github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'epic/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context=epic-acceptance \
+            -f description="Epic の submodule の更新の PR ではない" -f target_url="$RUN" --jq '"\(.context): \(.state)"'
+
+  epic:
+    # ラベルは bump:* のときだけ。CI のあとは、epic/<n> の PR のときだけ
+    if: >-
+      (github.event_name != 'issues' ||
+        (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+        startsWith(github.event.label.name, 'bump:')) &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          startsWith(github.event.workflow_run.head_branch, 'epic/')))
+    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る（どの実行も、すべての親を作り直すので足りる）
+    concurrency:
+      group: epic
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
