@@ -123,6 +123,9 @@ describe("texts", () => {
     assert.equal(commitMessage(parent, changes), commitMessage(parent, [...changes]));
     assert.match(commitMessage(parent, changes), /^submodule を更新する: Gasho\.Hub（#18）\n/);
   });
+  it("says so when nothing moves", () => {
+    assert.match(commitMessage(parent, []), /^submodule を更新する: 進めるものは無い（#18）\n\n/);
+  });
   it("closes the parent and checks off what is done", () => {
     const subs = [sub(), sub({ repo: "Gasho.Web", number: 5, title: "画面", state: "OPEN", stateReason: null, closer: undefined }), sub({ number: 6, title: "やめた", stateReason: "NOT_PLANNED", closer: undefined })];
     const body = prBody(parent, subs, changes, []);

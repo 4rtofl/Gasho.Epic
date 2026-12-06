@@ -165,32 +165,34 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   const branch = branchOf(parentNumber);
   const message = commitMessage(parent, changes);
+  // With an open pull request, the branch is rebuilt even with no changes, so it never keeps an older state.
   let headSha = open?.head.sha;
-  if (changes.length > 0) {
-    if (dryRun) {
-      console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}:\n${message}`);
-    } else {
-      const tree = await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, {
-        base_tree: mainTree,
-        tree: changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to })),
-      });
-      let head: { sha: string; tree: string; parents: string[]; message: string } | undefined;
-      try {
-        const ref = await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/${branch}`);
-        const c = await app.rest<{ sha: string; tree: { sha: string }; parents: { sha: string }[]; message: string }>("GET", `${REPO}/git/commits/${ref.object.sha}`);
-        head = { sha: c.sha, tree: c.tree.sha, parents: c.parents.map((p) => p.sha), message: c.message };
-      } catch (e) {
-        if (!isStatus(e, 404)) throw e;
-      }
-      const same = head && head.tree === tree.sha && head.parents.length === 1 && head.parents[0] === mainSha && head.message === message;
-      if (same) headSha = head!.sha;
-      else {
-        const commit = await app.rest<{ sha: string }>("POST", `${REPO}/git/commits`, { message, tree: tree.sha, parents: [mainSha] });
-        if (head) await app.rest("PATCH", `${REPO}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
-        else await app.rest("POST", `${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
-        headSha = commit.sha;
-        console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}`);
-      }
+  if (dryRun) {
+    console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}:\n${message}`);
+  } else {
+    const tree =
+      changes.length === 0
+        ? { sha: mainTree }
+        : await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, {
+            base_tree: mainTree,
+            tree: changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to })),
+          });
+    let head: { sha: string; tree: string; parents: string[]; message: string } | undefined;
+    try {
+      const ref = await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/${branch}`);
+      const c = await app.rest<{ sha: string; tree: { sha: string }; parents: { sha: string }[]; message: string }>("GET", `${REPO}/git/commits/${ref.object.sha}`);
+      head = { sha: c.sha, tree: c.tree.sha, parents: c.parents.map((p) => p.sha), message: c.message };
+    } catch (e) {
+      if (!isStatus(e, 404)) throw e;
+    }
+    const same = head && head.tree === tree.sha && head.parents.length === 1 && head.parents[0] === mainSha && head.message === message;
+    if (same) headSha = head!.sha;
+    else {
+      const commit = await app.rest<{ sha: string }>("POST", `${REPO}/git/commits`, { message, tree: tree.sha, parents: [mainSha] });
+      if (head) await app.rest("PATCH", `${REPO}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
+      else await app.rest("POST", `${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
+      headSha = commit.sha;
+      console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}`);
     }
   }
 
