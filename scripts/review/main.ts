@@ -116,6 +116,12 @@ async function load(repo: string, number: number): Promise<Loaded> {
   };
 }
 
+/** How many status checks the rulesets require on the branch. */
+async function requiredChecks(repo: string, branch: string): Promise<number> {
+  const rules = await api().all<{ type: string; parameters?: { required_status_checks?: unknown[] } }>(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
+  return rules.filter((r) => r.type === "required_status_checks").reduce((n, r) => n + (r.parameters?.required_status_checks?.length ?? 0), 0);
+}
+
 async function changedFiles(repo: string, number: number): Promise<ChangedFile[]> {
   const files = await api().all<any>(`/repos/${repo}/pulls/${number}/files`);
   return files.map((f) => ({
@@ -237,7 +243,9 @@ async function review() {
 
   const files = await changedFiles(repo, number);
   const verdict: Eligibility =
-    closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, files);
+    closingTotal > closing.length
+      ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` }
+      : eligibility(pr, closing, files, await requiredChecks(repo, pr.baseRef));
   if (!verdict.ok) {
     summary(`対象外：${verdict.why}`);
     // Only where the bot spoke before, so that its earlier pass does not stand; other pull requests hear nothing.
@@ -289,7 +297,7 @@ if (mode === "prompt") {
   if (!repo?.includes("/") || !Number.isInteger(n)) throw new Error("usage: prompt owner/name number");
   const { pr, closing } = await load(repo, n);
   const files = await changedFiles(repo, n);
-  console.error(`eligibility: ${JSON.stringify(eligibility(pr, closing, files))}`);
+  console.error(`eligibility: ${JSON.stringify(eligibility(pr, closing, files, await requiredChecks(repo, pr.baseRef)))}`);
   const { diffs, texts } = clip(files, await fileTexts(repo, pr.headSha, files));
   const userMessage = buildUserMessage(pr, closing, diffs, texts);
   console.log(`${SYSTEM_PROMPT}\n\n----- user -----\n\n${userMessage}`);
