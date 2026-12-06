@@ -25,8 +25,8 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 ## Issue の分け方
 
-- 1 つのリポジトリの中で閉じる変更は、そのリポジトリの Issue と PR で進めます
-- 2 つ以上のリポジトリにまたがる変更は、このリポジトリに親の Issue を立て、各リポジトリでの作業を sub-issue としてつなぎます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
+- 変更は、どのリポジトリのものでも、1 つのリポジトリの中で閉じるものでも、このリポジトリの Issue から始めます（[#6](https://github.com/4rtofl/Gasho.Epic/issues/6)）。各リポジトリには Issue を立てません
+- このリポジトリの Issue が親になり、各リポジトリでの作業を sub-issue としてつなぎます。sub-issue は、トリアージの bot（下の「Issue のトリアージ」）が立てます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
 - 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
 
 ## Issue のトリアージ
@@ -49,11 +49,12 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 トリアージを通った（`bump:*` が付いた）親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が submodule を更新します。
 
-- sub-issue が閉じると（PR が main に入って閉じたときも）、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
+- sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
 - bot は、ブランチ `epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置き、PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
-- sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。PR なしで閉じた sub-issue があると、`epic-acceptance` は通りません
-- `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません。sub-issue を手で親につないだときは、Actions の「Epic」を手で動かすと、やり直します
+- sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
+- `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします
 
 ### 手で更新するとき
 

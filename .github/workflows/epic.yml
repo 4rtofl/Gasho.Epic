@@ -6,13 +6,15 @@
 # すべての親を作り直すので、何度動いても同じになる。
 #
 # 動くとき：
-# - 各リポジトリの Issue を閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
-#   epic-notify.yml が repository_dispatch で知らせる）
-# - Gasho.Epic の Issue を閉じた・開き直した・bump:* を付け外しした
+# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
+#   立てたときも、立ったことで知らせが来る。各リポジトリの epic-notify.yml が repository_dispatch で知らせる）
+# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても作り直す。それ以外の PR には、
 #   `epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ（開いている PR を、新しい main の上に作り直す）
-# - 手で動かした（sub-issue を手で親につないだとき。GitHub には、それで動くきっかけが無い）
+# - 10 分ごと（補い）。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。すでにある Issue を
+#   手でつないだときは、これで拾う
+# - 手で動かした（10 分を待たずにやり直すとき）
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。workflow_run は、main のこのファイルと scripts/
 # だけを動かし、PR のコードは取ってこない。PR から読むのは、ブランチの名前とコミットだけ。
@@ -22,12 +24,14 @@ on:
   repository_dispatch:
     types: [sub-issue-changed]
   issues:
-    types: [closed, reopened, labeled, unlabeled]
+    types: [opened, closed, reopened, labeled, unlabeled]
   workflow_run:
     workflows: [CI] # ci.yml の name。変えるときは、ここも変える
     types: [completed]
   push:
     branches: [main]
+  schedule:
+    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       issue:

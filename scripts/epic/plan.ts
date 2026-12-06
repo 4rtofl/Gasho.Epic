@@ -52,23 +52,23 @@ export interface SubIssue {
 }
 
 export type Verdict =
-  | { kind: "done"; commit: string; at: string; pr?: number }
+  | { kind: "done"; commit: string; at: string; pr: number }
   | { kind: "open" }
   | { kind: "excluded" }
   | { kind: "closed_without_merge" };
 
 /**
- * Where a sub-issue stands. Done: closed as completed by a pull request merged into the repository's default branch,
- * or by a commit (GitHub closes an issue from a commit only when it lands there). Not planned or a duplicate: left out.
+ * Where a sub-issue stands. Done: closed by a pull request merged into the repository's default branch (#13). Not
+ * planned: left out. Anything else that is closed (by hand, by a commit pushed to main, as a duplicate) has no merged
+ * pull request, and `epic-acceptance` fails until it is closed by one, or as not planned.
  */
 export function classify(s: SubIssue): Verdict {
   if (s.state === "OPEN") return { kind: "open" };
-  if (s.stateReason === "NOT_PLANNED" || s.stateReason === "DUPLICATE") return { kind: "excluded" };
+  if (s.stateReason === "NOT_PLANNED") return { kind: "excluded" };
   const c = s.closer;
   if (c?.kind === "pull_request" && c.merged && c.mergeCommit && c.baseRefName === s.defaultBranch) {
     return { kind: "done", commit: c.mergeCommit, at: c.mergedAt ?? s.closedAt ?? "", pr: c.number };
   }
-  if (c?.kind === "commit") return { kind: "done", commit: c.oid, at: s.closedAt ?? "" };
   return { kind: "closed_without_merge" };
 }
 
@@ -160,7 +160,7 @@ export function prBody(parent: { number: number; title: string }, subs: SubIssue
   for (const s of subs) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
-    if (v.kind === "done") lines.push(`- [x] ${link}：${s.title}${v.pr ? `（${OWNER}/${s.repo}#${v.pr} で main に入った）` : "（main に入った）"}`);
+    if (v.kind === "done") lines.push(`- [x] ${link}：${s.title}（${OWNER}/${s.repo}#${v.pr} で main に入った）`);
     else if (v.kind === "open") lines.push(`- [ ] ${link}：${s.title}`);
     else if (v.kind === "excluded") lines.push(`- ~~${link}：${s.title}~~（not planned で閉じたので、数えない）`);
     else lines.push(`- [ ] ${link}：${s.title}（閉じたが、main に入った PR が無い。PR で閉じ直すか、not planned にする）`);
@@ -177,7 +177,7 @@ export function prBody(parent: { number: number; title: string }, subs: SubIssue
   for (const k of kept) lines.push(`- ${k.path} は進めない：${k.why}`);
   lines.push(
     "",
-    "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、Actions の「Epic」を手で動かすと、やり直します。</sub>",
+    "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、10 分ごとの見直しで拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします。</sub>",
     "",
   );
   return lines.join("\n");

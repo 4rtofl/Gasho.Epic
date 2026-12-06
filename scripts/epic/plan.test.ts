@@ -69,12 +69,14 @@ describe("classify", () => {
     assert.equal(classify(sub({ closer: { kind: "pull_request", number: 2, merged: true, baseRefName: "dev", mergeCommit: "a" } })).kind, "closed_without_merge");
     assert.equal(classify(sub({ closer: { kind: "pull_request", number: 2, merged: false, baseRefName: "main" } })).kind, "closed_without_merge");
   });
-  it("counts a closing commit as done", () => {
-    assert.equal(classify(sub({ closer: { kind: "commit", oid: "b".repeat(40) } })).kind, "done");
+  it("does not count an issue closed by a commit pushed to main: only a merged pull request counts", () => {
+    assert.equal(classify(sub({ closer: { kind: "commit", oid: "b".repeat(40) } })).kind, "closed_without_merge");
   });
-  it("leaves not planned and duplicates out, and knows open and hand-closed ones", () => {
+  it("leaves only not planned out: a duplicate still counts, and has no merged pull request", () => {
     assert.equal(classify(sub({ stateReason: "NOT_PLANNED", closer: undefined })).kind, "excluded");
-    assert.equal(classify(sub({ stateReason: "DUPLICATE", closer: undefined })).kind, "excluded");
+    assert.equal(classify(sub({ stateReason: "DUPLICATE", closer: undefined })).kind, "closed_without_merge");
+  });
+  it("knows open and hand-closed ones", () => {
     assert.equal(classify(sub({ state: "OPEN", stateReason: null, closer: undefined })).kind, "open");
     assert.equal(classify(sub({ closer: undefined })).kind, "closed_without_merge");
   });
@@ -105,6 +107,8 @@ describe("acceptance", () => {
   });
   it("fails when one was closed without a merged pull request, or when nothing counts", () => {
     assert.equal(acceptance([sub({ closer: undefined })]).state, "failure");
+    assert.equal(acceptance([sub(), sub({ number: 2, closer: { kind: "commit", oid: "b".repeat(40) } })]).state, "failure");
+    assert.equal(acceptance([sub(), sub({ number: 2, stateReason: "DUPLICATE", closer: undefined })]).state, "failure");
     assert.equal(acceptance([sub({ stateReason: "NOT_PLANNED", closer: undefined })]).state, "failure");
   });
   it("keeps the description within GitHub's 140 characters", () => {
