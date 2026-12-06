@@ -54,7 +54,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします
 
 ### 手で更新するとき
 

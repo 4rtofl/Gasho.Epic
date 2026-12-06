@@ -13,7 +13,8 @@
 #   `epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ（開いている PR を、新しい main の上に作り直す）
 # - 10 分ごと（補い）。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。すでにある Issue を
-#   手でつないだときは、これで拾う
+#   手でつないだときは、これで拾う。Cloudflare の Worker（4rtofl/Gasho の infra/release-trigger）が、workflow_dispatch で
+#   起動する。GitHub Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
 # - 手で動かした（10 分を待たずにやり直すとき）
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。workflow_run は、main のこのファイルと scripts/
@@ -30,8 +31,6 @@ on:
     types: [completed]
   push:
     branches: [main]
-  schedule:
-    - cron: "*/10 * * * *"
   workflow_dispatch:
     inputs:
       issue:
