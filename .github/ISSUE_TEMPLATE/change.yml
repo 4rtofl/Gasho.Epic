@@ -1,0 +1,71 @@
+# 機能を足す・変える・直す Issue。立つと bot がトリアージし、変更の大きさ（bump:* のラベル）と、変更が要るリポジトリを決めて、
+# 各リポジトリに sub-issue を立てる。ここで聞くのは、その判断に要ることだけ。
+name: 変更
+description: 機能を足す・変える・直す。どのリポジトリの変更でも、ここから始めます
+type: Feature
+labels: ["triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。立てると bot が読み、変更の大きさ（`bump:*` のラベル）と、変更が要るリポジトリを決めて、各リポジトリに sub-issue を立てます。わからない所は「わからない」のままでかまいません。
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景
+      description: なぜ要るか。今どう困っているか
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: やりたいこと
+      description: どう変わればよいか。画面・コマンド・API など、使う側から見た形で書きます。決めたことや順番があれば、ここに書きます
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 終わりの条件
+      description: これが揃えば閉じてよい、という条件を箇条書きで書きます
+      placeholder: |
+        - 〜すると、〜になる
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: 変更の大きさの見立て
+      description: 版のどこを上げる変更か。最後は bot が決め、`bump:*` のラベルで示します
+      options:
+        - わからない
+        - 大型の変更（言語・フレームワークの刷新など。x を上げる）
+        - 機能の追加（y を上げる）
+        - 軽微な修正（z を上げる）
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    id: repos
+    attributes:
+      label: 関わりそうなリポジトリ
+      description: bot が決めるときの手がかりにします
+      multiple: true
+      options:
+        - わからない
+        - Gasho.Daemon（gasho-daemon）
+        - Gasho.Hub（gasho-hub・protocol）
+        - Gasho.Web（画面・gasho-web・plugin-sdk・E2E）
+        - Gasho.Mobile（iOS・Android のアプリ）
+        - Gasho.GPUI（GPUI のネイティブアプリ）
+        - Gasho.Plugins（プラグイン）
+  - type: textarea
+    id: constraints
+    attributes:
+      label: 守ること・対象外
+      description: 変えてはいけないこと、この Issue ではやらないこと
+  - type: textarea
+    id: references
+    attributes:
+      label: 参考
+      description: 関係する Issue・PR・議論・ログなど。他のリポジトリの Issue は `4rtofl/Gasho.Hub#1` のように書きます

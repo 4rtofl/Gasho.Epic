@@ -1,0 +1,2 @@
+# Issue はテンプレートからだけ立てる。トリアージの bot が、テンプレートの項目を手がかりにするため。
+blank_issues_enabled: false

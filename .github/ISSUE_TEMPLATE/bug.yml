@@ -1,0 +1,73 @@
+# 不具合の Issue。どのリポジトリで直すかわからなくても、ここに立てる。bot がトリアージし、直すリポジトリに sub-issue を立てる。
+name: 不具合
+description: 思ったとおりに動かない。どこで起きたかわからなくても、ここに立てます
+type: Bug
+labels: ["triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        不具合は、どのリポジトリで直すかわからなくても、ここに立ててください。bot が読み、変更の大きさ（`bump:*` のラベル）と直すリポジトリを決めて、sub-issue を立てます。
+  - type: textarea
+    id: actual
+    attributes:
+      label: 起きたこと
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待したこと
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現の手順
+      placeholder: |
+        1. 〜を開く
+        2. 〜を押す
+        3. 〜と出る
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: 起きた所
+      multiple: true
+      options:
+        - わからない
+        - 画面（ブラウザー）
+        - Mobile（iOS・Android）
+        - GPUI のアプリ
+        - gasho-daemon
+        - gasho-hub
+        - gasho-web（画面の配信・更新）
+        - プラグイン
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: 版
+      description: わかるものだけで書きます。プラグインなら、その名前と版も
+      placeholder: |
+        gasho-daemon 1.0.13
+        gasho-hub 1.2.2
+        gasho-web 0.1.3
+  - type: textarea
+    id: environment
+    attributes:
+      label: 環境
+      description: OS・ブラウザー・端末など
+      placeholder: macOS 15（Apple Silicon）・Chrome
+  - type: textarea
+    id: logs
+    attributes:
+      label: ログ
+      render: text
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 終わりの条件
+      description: 空なら「再現の手順で、期待したことが起きる」とします
