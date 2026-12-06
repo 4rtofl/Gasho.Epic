@@ -50,14 +50,16 @@ const underGithub = (path: string | undefined) => path !== undefined && path.sta
 
 /**
  * Whether the bot reviews the pull request: open, not a draft, from a branch of the same repository into the default
- * branch, closing at least one issue, every one of them in the same repository with bump:patch, and not changing
- * .github/ (workflows and permissions are for people to look at).
+ * branch, which the rulesets give required checks (without them, a pass would merge before CI ends), closing at least
+ * one issue, every one of them in the same repository with bump:patch, and not changing .github/ (workflows and
+ * permissions are for people to look at).
  */
-export function eligibility(pr: PullRequest, closing: ClosingIssue[], files: ChangedFile[]): Eligibility {
+export function eligibility(pr: PullRequest, closing: ClosingIssue[], files: ChangedFile[], requiredChecks: number): Eligibility {
   if (pr.state !== "open") return { ok: false, why: "閉じている" };
   if (pr.draft) return { ok: false, why: "Draft である" };
   if (pr.headRepo !== pr.baseRepo) return { ok: false, why: "fork からの PR である" };
   if (pr.baseRef !== pr.defaultBranch) return { ok: false, why: `${pr.defaultBranch} 以外のブランチへの PR である` };
+  if (requiredChecks === 0) return { ok: false, why: `${pr.defaultBranch} のルールセットに必須のチェックが無い` };
   if (closing.length === 0) return { ok: false, why: "閉じる Issue が無い（本文に `Closes #N` が無い）" };
   const other = closing.filter((i) => i.repo !== pr.baseRepo);
   if (other.length > 0) return { ok: false, why: `ほかのリポジトリの Issue を閉じる：${other.map(ref).join("・")}` };

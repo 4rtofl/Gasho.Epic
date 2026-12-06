@@ -45,7 +45,7 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 閉じる Issue がすべて `bump:patch` の PR は、Claude がレビューし、合格なら人が見ずにマージします（#6 の作業 7）。中身は [`.github/workflows/patch-review.yml`](.github/workflows/patch-review.yml) と `scripts/review/` で、各リポジトリの `.github/workflows/patch-review.yml` が、自分の PR でこれを呼びます。
 
-- 対象は、同じリポジトリのブランチから既定のブランチへの、Draft でない PR で、閉じる Issue がすべてそのリポジトリの `bump:patch` で、`.github/` を変えず、変えるファイルが 50 以下のものです。ほかの PR は、人が見てマージします
+- 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの `bump:patch` で、`.github/` を変えず、変えるファイルが 50 以下のものです。ほかの PR は、人が見てマージします
 - Claude（sigw 経由）が、PR と閉じる Issue と差分と変えたあとのファイルを読み、Issue の範囲に収まった軽微な修正かを決めます。bot（Gasho Triage）が、結果を PR にコメントします
 - 合格なら、bot がレビューしたコミットのまま自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、上の submodule の更新に進みます。チェックが落ちればマージされません
 - push や本文の書き換えがあると、bot は自分が有効にした自動マージを外して、レビューし直します

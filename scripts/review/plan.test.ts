@@ -41,33 +41,40 @@ const issue = (over: Partial<ClosingIssue> = {}): ClosingIssue => ({
 });
 const file = (over: Partial<ChangedFile> = {}): ChangedFile => ({ path: "README.md", status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b", ...over });
 
+/** Eligibility on a branch whose rulesets require two checks. */
+const elig = (p: PullRequest, c: ClosingIssue[], f: ChangedFile[]) => eligibility(p, c, f, 2);
+
 describe("eligibility", () => {
   it("takes an open pull request into main that closes only bump:patch issues of its repository", () => {
-    assert.deepEqual(eligibility(pr(), [issue(), issue({ number: 8 })], [file()]), { ok: true });
+    assert.deepEqual(elig(pr(), [issue(), issue({ number: 8 })], [file()]), { ok: true });
   });
   it("leaves out drafts, closed ones, forks and other base branches", () => {
-    assert.equal(eligibility(pr({ draft: true }), [issue()], [file()]).ok, false);
-    assert.equal(eligibility(pr({ state: "merged" }), [issue()], [file()]).ok, false);
-    assert.equal(eligibility(pr({ headRepo: "someone/Gasho.Plugins" }), [issue()], [file()]).ok, false);
-    assert.equal(eligibility(pr({ headRepo: null }), [issue()], [file()]).ok, false);
-    assert.equal(eligibility(pr({ baseRef: "release" }), [issue()], [file()]).ok, false);
+    assert.equal(elig(pr({ draft: true }), [issue()], [file()]).ok, false);
+    assert.equal(elig(pr({ state: "merged" }), [issue()], [file()]).ok, false);
+    assert.equal(elig(pr({ headRepo: "someone/Gasho.Plugins" }), [issue()], [file()]).ok, false);
+    assert.equal(elig(pr({ headRepo: null }), [issue()], [file()]).ok, false);
+    assert.equal(elig(pr({ baseRef: "release" }), [issue()], [file()]).ok, false);
   });
   it("needs a closing issue, every one in the same repository and bump:patch", () => {
-    assert.equal(eligibility(pr(), [], [file()]).ok, false);
-    assert.equal(eligibility(pr(), [issue(), issue({ number: 9, labels: ["bump:minor"] })], [file()]).ok, false);
-    assert.equal(eligibility(pr(), [issue({ repo: "4rtofl/Gasho.Epic", number: 3 })], [file()]).ok, false);
+    assert.equal(elig(pr(), [], [file()]).ok, false);
+    assert.equal(elig(pr(), [issue(), issue({ number: 9, labels: ["bump:minor"] })], [file()]).ok, false);
+    assert.equal(elig(pr(), [issue({ repo: "4rtofl/Gasho.Epic", number: 3 })], [file()]).ok, false);
   });
   it("says which issue is in the way", () => {
-    const v = eligibility(pr(), [issue({ number: 9, labels: ["bug"] })], [file()]);
+    const v = elig(pr(), [issue({ number: 9, labels: ["bug"] })], [file()]);
     assert.ok(!v.ok && v.why.includes("4rtofl/Gasho.Plugins#9"));
   });
+  it("leaves out a branch with no required checks: a pass would merge before CI ends", () => {
+    const v = eligibility(pr(), [issue()], [file()], 0);
+    assert.ok(!v.ok && v.why.includes("必須のチェックが無い"));
+  });
   it("leaves out changes to .github/, also by a rename out of it, and too many files", () => {
-    assert.equal(eligibility(pr(), [issue()], [file({ path: ".github/workflows/x.yml" })]).ok, false);
-    assert.equal(eligibility(pr(), [issue()], [file({ path: "x.yml", previousPath: ".github/x.yml", status: "renamed" })]).ok, false);
-    assert.equal(eligibility(pr(), [issue()], [file({ path: "docs/.github/x.md" })]).ok, true);
+    assert.equal(elig(pr(), [issue()], [file({ path: ".github/workflows/x.yml" })]).ok, false);
+    assert.equal(elig(pr(), [issue()], [file({ path: "x.yml", previousPath: ".github/x.yml", status: "renamed" })]).ok, false);
+    assert.equal(elig(pr(), [issue()], [file({ path: "docs/.github/x.md" })]).ok, true);
     const many = Array.from({ length: MAX_FILES + 1 }, (_, i) => file({ path: `f${i}` }));
-    assert.equal(eligibility(pr(), [issue()], many).ok, false);
-    assert.equal(eligibility(pr(), [issue()], []).ok, false);
+    assert.equal(elig(pr(), [issue()], many).ok, false);
+    assert.equal(elig(pr(), [issue()], []).ok, false);
   });
 });
 
