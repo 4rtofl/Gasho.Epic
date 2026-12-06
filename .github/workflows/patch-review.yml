@@ -1,0 +1,92 @@
+# 軽微な修正の PR のレビューと自動マージ（#6 の作業 7）。中身は scripts/review/。各リポジトリの
+# .github/workflows/patch-review.yml が、自分の PR で、これを呼ぶ（README の「軽微な修正の自動マージ」）。
+#
+# - 対象：同じリポジトリのブランチから既定のブランチへの、Draft でない PR で、閉じる Issue がすべてそのリポジトリの
+#   bump:patch で、`.github/` を変えず、変えるファイルが 50 以下のもの。ほかの PR は、人が見てマージする
+# - Claude（sigw 経由）が、PR と閉じる Issue と差分と変えたあとのファイルを読み、合格か不合格かと理由を返す。bot は、それを
+#   PR にコメントする（1 つのコメントを書き換える）。PR のコードは動かさない
+# - 合格なら、Gasho Triage の App が、レビューしたコミットのまま自動マージを有効にする。必須のチェックがもう通っていれば、
+#   すぐにマージする。App のトークンでマージするので、マージで動くほかのワークフロー（epic-notify など）も動く
+# - push や本文の書き換えがあれば、bot が有効にした自動マージを外して、レビューし直す。人が有効にした自動マージには触らない
+#
+# Approve は必須にしない。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしない（2026-12-06 に決めた）。
+#
+# Claude は sigw を通して呼ぶ。sigw は、ワークフローを動かしたのが Org のメンバーのときだけ鍵を出すので、使った分はその人に
+# 付く。bot が push したとき（Chusai など）は鍵が出ず、bot は「レビューできませんでした」とコメントする。そのときは、
+# メンバーが呼ぶ側のワークフローを PR の番号を入れて手で動かすと、レビューし直す。
+name: Patch review
+
+on:
+  workflow_call:
+    inputs:
+      merge-method:
+        description: squash・merge・rebase のどれでマージするか
+        type: string
+        default: squash
+      model:
+        description: 空なら claude-opus-5-5
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: Gasho Triage の App の秘密鍵（TRIAGE_APP_PRIVATE_KEY）
+        required: true
+      sigw-key:
+        description: 「Org ユーザーを識別する」にした sigw キー（sgk_…）
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action != 'edited' || github.event.changes.body != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # sigw のトークンに取り替える OIDC トークンを取るため
+    concurrency:
+      # 新しい push が来たら、古いレビューは止める。題だけの書き換えは別の組にして、レビューを止めない
+      group: patch-review-${{ github.event.pull_request.number || github.event.inputs.pr }}${{ (github.event.action == 'edited' && github.event.changes.body == null) && '-other' || '' }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: 4rtofl/Gasho.Epic
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.app-private-key }}
+          owner: 4rtofl
+          repositories: ${{ github.event.repository.name }}
+          # 閉じる Issue を読み、PR にコメントし、自動マージを有効にしてマージする
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+      # メンバーでない bot が動かしたときは取り替えられないが、そのときスクリプトは Claude を呼ばずに、そうコメントする。
+      # だから、ここで失敗しても止めない
+      - id: sigw
+        uses: 4rtofl/si-gateway/github-action@main
+        continue-on-error: true
+        with:
+          sigw-key: ${{ secrets.sigw-key }}
+      - run: node scripts/review/main.ts review
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REVIEW_PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          ANTHROPIC_API_KEY: ${{ steps.sigw.outputs.api-key }} # sgk_….sgg_…
+          ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic
+          PATCH_REVIEW_MODEL: ${{ inputs.model }}
+          MERGE_METHOD: ${{ inputs.merge-method }}
