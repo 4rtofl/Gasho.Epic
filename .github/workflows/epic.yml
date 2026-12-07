@@ -108,10 +108,11 @@ jobs:
           client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # ブランチと PR を作り、自動マージを有効にしてマージし、各リポジトリの sub-issue と比べるコミットを読む
+          # ブランチと PR を作り、自動マージを有効にしてマージし、各リポジトリの sub-issue と比べるコミットを読む。
+          # Issues の書き込みは、App がマージした PR の `Closes #<親>` で親の Issue を閉じるため（#102）
           permission-contents: write
           permission-pull-requests: write
-          permission-issues: read
+          permission-issues: write
       - run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
