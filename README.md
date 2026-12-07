@@ -29,6 +29,24 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 - このリポジトリの Issue が親になり、各リポジトリでの作業を sub-issue としてつなぎます。sub-issue は、トリアージの bot（下の「Issue のトリアージ」）が立てます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
 - 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
 
+## Issue を担当する
+
+Issue に取りかかるときは、その Issue に自分を Assign し、ステータスを「In progress」にします。誰がどれを進めているかを、Issue の一覧から分かるようにするためです。
+
+- 対象は、作業する sub-issue です（`4rtofl/Gasho.Daemon#87` など）。親の Issue（このリポジトリの Issue）も、最初の sub-issue に取りかかるときに、同じようにします
+- ステータスは Issue の「Status」（Backlog・Todo・In progress・In review）で、組織 4rtofl のどのリポジトリでも同じ値を使います
+
+コマンドで行うときは、次のようにします（`<リポジトリ>` と `<番号>` を置き換える）。
+
+```sh
+gh issue edit <番号> -R 4rtofl/<リポジトリ> --add-assignee @me
+gh api graphql \
+  -f query='mutation($issue: ID!) { setIssueStatus(input: {issueId: $issue, statusId: "IS_kgAE"}) { clientMutationId } }' \
+  -f issue="$(gh issue view <番号> -R 4rtofl/<リポジトリ> --json id -q .id)"
+```
+
+`IS_kgAE` は「In progress」の ID です。ほかの値の ID は、`gh api graphql -f query='{ organization(login: "4rtofl") { planningStatuses(first: 20) { nodes { id name } } } }'` で見られます。
+
 ## Issue のトリアージ
 
 Issue は、テンプレート（「変更の提案」「不具合」）から立てます。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
