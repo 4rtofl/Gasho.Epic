@@ -9,6 +9,54 @@ export const CONTEXT = "epic-acceptance";
 /** The hidden marker of the bot's pull requests. */
 export const MARKER = "<!-- gasho-epic-submodules -->";
 const BUMP_LABELS = ["bump:major", "bump:minor", "bump:patch"];
+/** The file with the series (the x.y the apps share) and the parent that set it (#14). */
+export const VERSIONS = "versions.json";
+
+export interface Versions {
+  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile and GPUI release in. */
+  series: string;
+  /** The Gasho.Epic issue that set the series: the releases name it. */
+  issue: number;
+}
+
+export function parseVersions(text: string): Versions {
+  const v = JSON.parse(text);
+  if (typeof v?.series !== "string" || !/^\d+\.\d+$/.test(v.series)) throw new Error(`${VERSIONS}: series is not x.y: ${JSON.stringify(v?.series)}`);
+  if (!Number.isInteger(v.issue) || v.issue < 1) throw new Error(`${VERSIONS}: issue is not an issue number: ${JSON.stringify(v.issue)}`);
+  return { series: v.series, issue: v.issue };
+}
+
+export const versionsText = (v: Versions) => `${JSON.stringify({ series: v.series, issue: v.issue }, null, 2)}\n`;
+
+/** The largest bump of the labels: major over minor over patch. */
+export function bumpOf(labels: string[]): "major" | "minor" | "patch" | undefined {
+  return (["major", "minor", "patch"] as const).find((b) => labels.includes(`bump:${b}`));
+}
+
+/** The apps whose releases tell whether a series came out: the repository and the prefix of its tags. */
+export const APP_RELEASES = [
+  { repo: "Gasho.Daemon", prefix: "daemon-v" },
+  { repo: "Gasho.Hub", prefix: "hub-v" },
+  { repo: "Gasho.Web", prefix: "web-v" },
+];
+
+/**
+ * The series after the parent's pull request, or undefined when it stays. minor raises y; major raises x and sets y to 0;
+ * patch keeps it. Raises wait for a release (#14): while no app has released `<series>.0` yet, the series on main is
+ * still to come out and takes this parent's work too, so minor keeps it, and major keeps an `x.0` (and raises any
+ * other). It also stays when the series on main was set by this parent already.
+ */
+export function nextSeries(now: Versions, bump: string | undefined, parent: number, released: boolean): Versions | undefined {
+  if ((bump !== "minor" && bump !== "major") || now.issue === parent) return undefined;
+  const [x, y] = now.series.split(".").map(Number);
+  if (!released && (bump === "minor" || y === 0)) return undefined;
+  return { series: bump === "major" ? `${x + 1}.0` : `${x}.${y + 1}`, issue: parent };
+}
+
+export interface SeriesChange {
+  from: string;
+  to: string;
+}
 
 export const branchOf = (parent: number) => `epic/${parent}`;
 
@@ -141,7 +189,14 @@ export function prTitle(parent: { number: number; title: string }): string {
  * The commit on top of main. Its text depends only on the changes, so the same state makes the same message. With no
  * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
  */
-export function commitMessage(parent: { number: number; title: string }, changes: Change[]): string {
+export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
+  if (series) {
+    const lines = [`submodule を更新し、系列を ${series.to} にする（#${parent.number}）`, ""];
+    lines.push(`#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進め、アプリの版の系列を ${series.from} から ${series.to} に上げる。`, "");
+    for (const c of changes) lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${c.pr ? `（${OWNER}/${c.repo}#${c.pr}）` : ""}`);
+    lines.push(`- ${VERSIONS}: ${series.from} → ${series.to}`);
+    return lines.join("\n");
+  }
   if (changes.length === 0) {
     return `submodule を更新する: 進めるものは無い（#${parent.number}）\n\n#${parent.number} の sub-issue の作業で、main の submodule より先に進めるものは無い。`;
   }
@@ -154,7 +209,13 @@ export function commitMessage(parent: { number: number; title: string }, changes
 }
 
 /** The pull request's body: what closes, the acceptance checklist, and what moves. */
-export function prBody(parent: { number: number; title: string }, subs: SubIssue[], changes: Change[], kept: { path: string; why: string }[]): string {
+export function prBody(
+  parent: { number: number; title: string },
+  subs: SubIssue[],
+  changes: Change[],
+  kept: { path: string; why: string }[],
+  series?: SeriesChange,
+): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が main に入ったので、submodule を更新します。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
   for (const s of subs) {
@@ -175,6 +236,10 @@ export function prBody(parent: { number: number; title: string }, subs: SubIssue
     }
   }
   for (const k of kept) lines.push(`- ${k.path} は進めない：${k.why}`);
+  if (series) {
+    lines.push("", "## 版の系列", "");
+    lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
+  }
   lines.push(
     "",
     "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、10 分ごとの見直しで拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします。</sub>",

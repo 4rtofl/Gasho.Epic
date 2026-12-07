@@ -29,6 +29,24 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 - このリポジトリの Issue が親になり、各リポジトリでの作業を sub-issue としてつなぎます。sub-issue は、トリアージの bot（下の「Issue のトリアージ」）が立てます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
 - 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
 
+## Issue を担当する
+
+Issue に取りかかるときは、その Issue に自分を Assign し、ステータスを「In progress」にします。誰がどれを進めているかを、Issue の一覧から分かるようにするためです。
+
+- 対象は、作業する sub-issue です（`4rtofl/Gasho.Daemon#87` など）。親の Issue（このリポジトリの Issue）も、最初の sub-issue に取りかかるときに、同じようにします
+- ステータスは Issue の「Status」（Backlog・Todo・In progress・In review）で、組織 4rtofl のどのリポジトリでも同じ値を使います
+
+コマンドで行うときは、次のようにします（`<リポジトリ>` と `<番号>` を置き換える）。
+
+```sh
+gh issue edit <番号> -R 4rtofl/<リポジトリ> --add-assignee @me
+gh api graphql \
+  -f query='mutation($issue: ID!) { setIssueStatus(input: {issueId: $issue, statusId: "IS_kgAE"}) { clientMutationId } }' \
+  -f issue="$(gh issue view <番号> -R 4rtofl/<リポジトリ> --json id -q .id)"
+```
+
+`IS_kgAE` は「In progress」の ID です。ほかの値の ID は、`gh api graphql -f query='{ organization(login: "4rtofl") { planningStatuses(first: 20) { nodes { id name } } } }'` で見られます。
+
 ## Issue のトリアージ
 
 Issue は、テンプレート（「変更の提案」「不具合」）から立てます。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
@@ -59,6 +77,28 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）と `PATCH_REVIEW_SIGW_KEY`（「Org ユーザーを識別する」にした sigw キー。トリアージの `TRIAGE_SIGW_KEY` と同じキーでよい）
 3. リポジトリの設定の「Allow auto-merge」
 4. main のルールセット（PR と必須のチェック）
+
+## 版
+
+どのリポジトリも、版は x.y.z です。x は大型の変更（言語・フレームワークの刷新など）、y は機能の追加、z は軽微な修正で上げます。y が上がれば z を 0 に、x が上がれば y と z を 0 に戻します（#6）。
+
+- アプリ（gasho-daemon・gasho-hub・gasho-web・Mobile・GPUI）は、x.y を揃えます。揃える x.y（系列）は、このリポジトリの [`versions.json`](versions.json) にあります。`series` が系列で、`issue` はその系列にした Issue です
+- 各リポジトリの `scripts/release.ts` は、リリースのたびに `https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/versions.json` を読みます
+  - 系列が、最後のリリースの x.y より新しければ、`<系列>.0` を出します。そのリポジトリに変更が無くても出します
+  - 同じなら、変更があるときだけ z を上げます。`enhancement` のラベルで y は上げません
+  - 古いとき、読めないときは、リリースを止めます
+- z は揃えません。各リポジトリが自分の修正ごとに上げます
+- Mobile・GPUI は、最初のリリースから系列に合わせます
+- 揃えないもの：Gasho.Plugins の各プラグインと plugin-sdk（Gasho.Web の `plugin-sdk-v*`）。それぞれの版で数えます。上げ方の決まりは同じです
+
+### 系列を上げる
+
+系列は手で書き換えません。`bump:minor`・`bump:major` の親の Issue の submodule の更新の PR（上の「bot が更新する」）に、bot が系列を上げる変更を入れます。
+
+- `bump:minor` は y を上げ、`bump:major` は x を上げて y を 0 にします。`bump:patch` では上げません
+- 系列が上がるのは、その PR が main に入ったとき、つまり sub-issue の作業がすべて各リポジトリの main に入ったあとです
+- 上げるのは、今の系列がもう出たとき（gasho-daemon・gasho-hub・gasho-web のどれかが `<系列>.0` を出したとき）だけです。まだ出ていなければ、その親の作業も今の系列に入るので、`bump:minor` では上げません。`bump:major` は、今の系列が x.0 なら上げず、それ以外なら x を上げます。リリースの前に `bump:minor` の Issue がいくつ入っても、y は 1 つしか上がらず、出ない版はできません
+- 最初の系列は 1.3 です（#14）
 
 ## submodule の更新
 
