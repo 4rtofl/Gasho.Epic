@@ -5,6 +5,11 @@
 # 付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの main に入った PR で閉じると通る。毎回 GitHub から
 # すべての親を作り直すので、何度動いても同じになる。
 #
+# bot の PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる（#81）。bot が、PR の
+# 自動マージ（squash）を、切れていれば毎回、Gasho Triage の App のトークンで有効にする。チェックがもう通っていれば、すぐに
+# マージする。App のトークンでマージするので、マージで動くほかのワークフローも動く。人が有効にした自動マージには触らない。
+# 止めたいときは、PR を Draft にするか閉じる。ルールセットは変えず、App はバイパスしない。epic/ 以外の PR は人がマージする。
+#
 # 動くとき：
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
 #   立てたときも、立ったことで知らせが来る。各リポジトリの epic-notify.yml が repository_dispatch で知らせる）
@@ -95,7 +100,7 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # ブランチと PR を作り、各リポジトリの sub-issue と比べるコミットを読む
+          # ブランチと PR を作り、自動マージを有効にしてマージし、各リポジトリの sub-issue と比べるコミットを読む
           permission-contents: write
           permission-pull-requests: write
           permission-issues: read
