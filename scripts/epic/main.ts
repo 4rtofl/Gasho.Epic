@@ -14,13 +14,14 @@
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request whenever it is off (#81): it merges with no one looking once
 // the required checks (`scripts` and `epic-acceptance`) pass. A person holds it back by making it a draft or closing it;
-// auto-merge someone turned on already stays as it is.
+// auto-merge someone turned on already stays as it is (whoever it was: the Gasho Triage App, which ran this bot before
+// #86, too).
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
 //                                        (--any: also for a parent without a bump:* label, to look at it)
 //
-// Environment: GH_TOKEN (the Gasho Triage App's token: Gasho.Epic contents and pull requests, issues of all the
+// Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan).
 
 import { readFileSync } from "node:fs";

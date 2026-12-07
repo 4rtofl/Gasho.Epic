@@ -47,6 +47,16 @@ gh api graphql \
 
 `IS_kgAE` は「In progress」の ID です。ほかの値の ID は、`gh api graphql -f query='{ organization(login: "4rtofl") { planningStatuses(first: 20) { nodes { id name } } } }'` で見られます。
 
+## bot と GitHub App
+
+このリポジトリの bot は、次の GitHub App のトークンで動きます。API の上限（1 時間に 5,000 回）は App のインストールごとに数えるので、呼び出しの多い Epic の bot は App を分けて、ほかの bot を止めないようにしています（#86）。
+
+| bot | ワークフロー | App | secret |
+|---|---|---|---|
+| トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| 軽微な修正のレビュー（patch review） | [`patch-review.yml`](.github/workflows/patch-review.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+
 ## Issue のトリアージ
 
 Issue は、テンプレート（「変更の提案」「不具合」）から立てます。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
@@ -112,9 +122,18 @@ submodule は、追加したときや最後に更新したときのコミット�
 - bot は、ブランチ `epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置き、PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
-- PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます（#81）。bot が、Gasho Triage の App で PR の自動マージ（squash）を有効にします（切れていれば、動くたびに有効にし直します）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。止めたいときは、PR を Draft にするか閉じます（自動マージを外すだけでは、次に bot が動くと有効に戻ります）。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
+- PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます（#81）。bot が、Gasho Epic の App で PR の自動マージ（squash）を有効にします（切れていれば、動くたびに有効にし直します）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。止めたいときは、PR を Draft にするか閉じます（自動マージを外すだけでは、次に bot が動くと有効に戻ります）。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします
+
+bot には、次を用意します。
+
+1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
+   - Repository permissions：Contents と Pull requests は Read and write、Issues と Metadata は Read-only
+   - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins
+   - Webhook は使わない
+2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
+3. リポジトリの設定の「Allow auto-merge」
 
 ### 手で更新するとき
 
