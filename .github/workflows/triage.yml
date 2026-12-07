@@ -5,7 +5,7 @@
 # - sync：人が Issue に bump:* のラベルを付けたら、それを正として、開いている sub-issue のラベルをそれに合わせる
 #
 # `opened` では動かさない。テンプレートが付ける `triage` で `labeled` も起きるので、二重に動くため。やり直すときは、
-# `triage` を外して付け直す。トークンは Gasho Triage の App（#11）のもの。App には submodule の更新（#13）のために
+# `triage` を外して付け直す。トークンは Gasho Triage の App（#11）のもの。App には patch review（#6）のために
 # push や PR の権限もあるが、ここでは Issue の書き込みとファイルの読み取りだけに絞る。Claude に読ませる Issue は誰でも書けるので、
 # このワークフローのトークンでは push もマージもできないようにしておく。
 #

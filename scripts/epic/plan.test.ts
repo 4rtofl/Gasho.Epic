@@ -212,6 +212,7 @@ describe("autoMergeStep", () => {
   it("leaves auto-merge someone turned on already, whoever it was", () => {
     assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "4rna-y" }), head).kind, "leave");
     assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "gasho-triage" }), head).kind, "leave");
+    assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "gasho-epic" }), head).kind, "leave");
   });
   it("leaves a draft: that is how a person holds the pull request back", () => {
     assert.equal(autoMergeStep(pr({ draft: true }), head).kind, "leave");
