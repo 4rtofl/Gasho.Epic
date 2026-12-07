@@ -131,7 +131,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 bot には、次を用意します。
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
-   - Repository permissions：Contents と Pull requests は Read and write、Issues と Metadata は Read-only
+   - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みは、App がマージした PR の `Closes #<親の番号>` で親の Issue を閉じるために要ります（GitHub は、マージした App に Issues の書き込みが無いと閉じません。#102）
    - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
