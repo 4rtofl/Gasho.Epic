@@ -5,10 +5,13 @@
 // of its last done sub-issue. The commit status `epic-acceptance` on that pull request says whether every sub-issue
 // that counts is done. Each run works the state out again from GitHub, so running it twice changes nothing.
 //
-// Whatever the event, a run works out every parent again: the ones the bot handles, and the ones with an open pull
-// request. The workflow runs one at a time (and drops all but the newest waiting run), so the last run sees the last state.
-// GitHub has no event for linking a sub-issue to a parent: a Cloudflare Worker (4rtofl/Gasho's infra/release-trigger)
-// also starts the workflow every 10 minutes to catch that.
+// A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
+// issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
+// Worker (4rtofl/Gasho's infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
+// sub-issue to a parent, and the workflow runs one at a time and drops all but the newest waiting run, so it also picks
+// up what the dropped runs left. When the App's rate limit runs out, a run stops there and ends without failing: it logs
+// the parents it did not get to, and the next 10-minute run does them. Every run logs the API requests it made.
+// Things every parent reads the same (main, .gitmodules, versions.json, the releases) are read once a run.
 // For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
 // main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
@@ -24,8 +27,8 @@
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan).
 
-import { readFileSync } from "node:fs";
-import { env, github, isStatus, type GitHub } from "../lib/github.ts";
+import { appendFileSync, readFileSync } from "node:fs";
+import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
 import {
   CONTEXT,
   EPIC,
@@ -37,7 +40,9 @@ import {
   branchOf,
   bumpOf,
   commitMessage,
+  epicIssueOfUrl,
   isHandled,
+  issueParents,
   mergeableNow,
   nextSeries,
   parentOfBranch,
@@ -45,12 +50,16 @@ import {
   parseGitmodules,
   prBody,
   prTitle,
+  scopeOf,
   targets,
+  usageLines,
   versionsText,
   type Acceptance,
   type Change,
+  type Scope,
   type SeriesChange,
   type SubIssue,
+  type Versions,
 } from "./plan.ts";
 
 const app: GitHub = github(env("GH_TOKEN"));
@@ -168,6 +177,30 @@ async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: 
   console.log(`${CONTEXT} on ${sha.slice(0, 7)}: ${a.state} ${a.description}`);
 }
 
+/** What every parent reads the same from main: read once a run (#91). */
+interface MainState {
+  sha: string;
+  tree: string;
+  entries: { path: string; mode: string; sha: string }[];
+  submodules: { path: string; repo: string }[];
+  versions: Versions;
+}
+let mainState: Promise<MainState> | undefined;
+const mainOnce = () => (mainState ??= readMain());
+
+async function readMain(): Promise<MainState> {
+  const sha = (await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/main`)).object.sha;
+  const tree = (await app.rest<{ tree: { sha: string } }>("GET", `${REPO}/git/commits/${sha}`)).tree.sha;
+  const entries = (await app.rest<{ tree: { path: string; mode: string; sha: string }[] }>("GET", `${REPO}/git/trees/${tree}?recursive=1`)).tree;
+  const submodules = parseGitmodules((await app.text(`${REPO}/contents/.gitmodules?ref=${sha}`)) ?? "");
+  const versions = await app.text(`${REPO}/contents/${VERSIONS}?ref=${sha}`);
+  if (versions === undefined) throw new Error(`main has no ${VERSIONS}`);
+  return { sha, tree, entries, submodules, versions: parseVersions(versions) };
+}
+
+const released = new Map<string, Promise<boolean>>();
+const seriesReleasedOnce = (series: string) => released.get(series) ?? released.set(series, seriesReleased(series)).get(series)!;
+
 /** Whether any app has published the release `<series>.0` (a draft does not count). */
 async function seriesReleased(series: string): Promise<boolean> {
   for (const { repo, prefix } of APP_RELEASES) {
@@ -200,10 +233,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   const subs = await subIssues(parentNumber);
-  const submodules = parseGitmodules((await app.text(`${REPO}/contents/.gitmodules`)) ?? "");
-  const mainSha = (await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/main`)).object.sha;
-  const mainTree = (await app.rest<{ tree: { sha: string } }>("GET", `${REPO}/git/commits/${mainSha}`)).tree.sha;
-  const entries = (await app.rest<{ tree: { path: string; mode: string; sha: string }[] }>("GET", `${REPO}/git/trees/${mainTree}?recursive=1`)).tree;
+  const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
   const changes: Change[] = [];
   const kept: { path: string; why: string }[] = [];
@@ -221,11 +251,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   // bump:minor and bump:major raise the series in versions.json in the same commit (#14).
-  const versionsNow = await app.text(`${REPO}/contents/${VERSIONS}?ref=${mainSha}`);
-  if (versionsNow === undefined) throw new Error(`main has no ${VERSIONS}`);
-  const now = parseVersions(versionsNow);
   const bump = bumpOf(labels);
-  const next = bump === "minor" || bump === "major" ? nextSeries(now, bump, parentNumber, await seriesReleased(now.series)) : undefined;
+  const next = bump === "minor" || bump === "major" ? nextSeries(now, bump, parentNumber, await seriesReleasedOnce(now.series)) : undefined;
   const series: SeriesChange | undefined = next && { from: now.series, to: next.series };
 
   const a = acceptance(subs);
@@ -288,21 +315,95 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 async function allParents(): Promise<number[]> {
   const issues = await app.all<Issue>(`${REPO}/issues?state=open`);
   const handled = issues.filter((i) => !i.pull_request && isHandled({ state: i.state, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 }));
+  return [...new Set([...handled.map((i) => i.number), ...(await openPullParents())])].sort((a, b) => a - b);
+}
+
+/** The parents whose pull request (on the bot's branch epic/<n>) is open. */
+async function openPullParents(): Promise<number[]> {
   const pulls = await app.all<Pull>(`${REPO}/pulls?state=open&base=main`);
-  const withPull = pulls.filter((p) => p.head.repo?.full_name === `${OWNER}/${EPIC}`).map((p) => parentOfBranch(p.head.ref));
-  return [...new Set([...handled.map((i) => i.number), ...withPull.filter((n) => n !== undefined)])].sort((a, b) => a - b);
+  const parents = pulls.filter((p) => p.head.repo?.full_name === `${OWNER}/${EPIC}`).map((p) => parentOfBranch(p.head.ref));
+  return [...new Set(parents.filter((n) => n !== undefined))].sort((a, b) => a - b);
+}
+
+/** The issue's parent in Gasho.Epic, or undefined when it has none there. */
+async function parentOf(repo: string, number: number): Promise<number | undefined> {
+  try {
+    const p = await app.rest<{ number: number; repository_url: string }>("GET", `/repos/${OWNER}/${repo}/issues/${number}/parent`);
+    return epicIssueOfUrl(`${p.repository_url}/issues/${p.number}`);
+  } catch (e) {
+    if (isStatus(e, 404)) return undefined;
+    throw e;
+  }
+}
+
+async function parentsOf(scope: Scope): Promise<number[]> {
+  switch (scope.kind) {
+    case "all":
+      return allParents();
+    case "parents":
+      return scope.parents;
+    case "open-pulls":
+      return openPullParents();
+    case "none":
+      return [];
+    case "issue": {
+      // An issues event carries parent_issue_url; a notice from another repository carries only the repository and number.
+      const parent = scope.parentUrl === undefined ? await parentOf(scope.repo, scope.number) : epicIssueOfUrl(scope.parentUrl);
+      return issueParents(scope, parent);
+    }
+  }
+}
+
+/** Writes to the log, and to the job summary when there is one (GITHUB_STEP_SUMMARY). */
+function summary(lines: string[]) {
+  for (const l of lines) console.log(l);
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (file) appendFileSync(file, lines.map((l) => `${l}\n`).join(""));
+}
+
+function reportUsage() {
+  const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
+  if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
+  summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }
 
 async function main() {
   if (process.argv[2] === "plan") return reconcile(Number(process.argv[3]), true, process.argv.includes("--any"));
   const name = env("GITHUB_EVENT_NAME");
   const event = JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8"));
-  if (name === "repository_dispatch") console.log(`from ${event.client_payload?.repo}#${event.client_payload?.number}`);
-  else if (name === "issues") console.log(`#${event.issue.number} ${event.action}`);
-  else if (name === "workflow_run") console.log(`${event.workflow_run.head_branch} at ${String(event.workflow_run.head_sha).slice(0, 7)}`);
-  const parents = name === "workflow_dispatch" && event.inputs?.issue ? [Number(event.inputs.issue)] : await allParents();
-  console.log(`parents: ${parents.map((p) => `#${p}`).join(" ") || "none"}`);
-  for (const p of parents) await reconcile(p);
+  const scope = scopeOf(name, event);
+  console.log(`${name}: ${scope.why}`);
+  let parents: number[] | undefined;
+  const done: number[] = [];
+  try {
+    parents = await parentsOf(scope);
+    console.log(`parents: ${parents.map((p) => `#${p}`).join(" ") || "none"}${scope.kind === "all" ? " (all)" : ""}`);
+    for (const p of parents) {
+      await reconcile(p);
+      done.push(p);
+    }
+    summary([`### Epic`, "", `${name}: ${scope.why}`, "", `作り直した親：${done.map((p) => `#${p}`).join(" ") || "なし"}`]);
+  } catch (e) {
+    if (!isRateLimited(e)) throw e;
+    // The rate limit ran out: stop here and end without failing. The next 10-minute run works out every parent (#91).
+    const left = parents ? parents.filter((p) => !done.includes(p)) : undefined;
+    const what = left ? left.map((p) => `#${p}`).join(" ") : `作り直す親を決められなかった（${scope.why}）`;
+    console.log(`::warning::API の上限に当たったので、作り直しを止めた。終えなかった親：${what}。次の 10 分ごとの補いで作り直す`);
+    console.log(String(e instanceof Error ? e.message : e));
+    summary([
+      `### Epic`,
+      "",
+      `${name}: ${scope.why}`,
+      "",
+      `作り直した親：${done.map((p) => `#${p}`).join(" ") || "なし"}`,
+      "",
+      `**API の上限に当たったので止めた。** 終えなかった親：${what}。次の 10 分ごとの補いで作り直します。`,
+    ]);
+  }
 }
 
-await main();
+try {
+  await main();
+} finally {
+  reportUsage();
+}

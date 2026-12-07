@@ -269,3 +269,80 @@ export function autoMergeStep(pr: { draft: boolean; headSha: string; autoMergeBy
  * the bot merges it now, as scripts/review does.
  */
 export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));
+
+/**
+ * Which parents a run works out (#91). A run whose event says what changed works out only the parents it touches, so
+ * that a burst of events does not use up the App's rate limit: one parent issue opened, closed or relabeled is that
+ * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from a repository's epic-notify.yml,
+ * which carries only the repository and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
+ * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main. Only the
+ * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also
+ * picks up what the others left (a run cancelled while waiting, a run that hit the rate limit, a sub-issue linked by hand).
+ */
+export type Scope =
+  | { kind: "all"; why: string }
+  | { kind: "parents"; parents: number[]; why: string }
+  /** The issue itself if it is in Gasho.Epic, and its parent in Gasho.Epic. parentUrl undefined: look the parent up. */
+  | { kind: "issue"; repo: string; number: number; parentUrl?: string | null; why: string }
+  | { kind: "open-pulls"; why: string }
+  | { kind: "none"; why: string };
+
+const isIssueNumber = (n: unknown) => Number.isInteger(n) && (n as number) > 0;
+
+export function scopeOf(name: string, event: any): Scope {
+  switch (name) {
+    case "issues": {
+      const issue = event.issue;
+      const parentUrl = issue && "parent_issue_url" in issue ? (issue.parent_issue_url ?? null) : undefined;
+      return { kind: "issue", repo: EPIC, number: issue.number, parentUrl, why: `#${issue.number} ${event.action}` };
+    }
+    case "repository_dispatch": {
+      const { repo, number } = event.client_payload ?? {};
+      if (typeof repo !== "string" || !/^[A-Za-z0-9._-]+$/.test(repo) || !isIssueNumber(number)) {
+        return { kind: "none", why: `a notice the bot cannot read: ${JSON.stringify(event.client_payload ?? null)}` };
+      }
+      return { kind: "issue", repo, number, why: `from ${repo}#${number}` };
+    }
+    case "workflow_run": {
+      const run = event.workflow_run;
+      const parent = parentOfBranch(String(run?.head_branch ?? ""));
+      const why = `${run?.head_branch} at ${String(run?.head_sha ?? "").slice(0, 7)}`;
+      return parent === undefined ? { kind: "none", why: `${why}: not a branch of the bot` } : { kind: "parents", parents: [parent], why };
+    }
+    case "push":
+      return { kind: "open-pulls", why: `main at ${String(event.after ?? "").slice(0, 7)}` };
+    case "workflow_dispatch": {
+      const input = String(event.inputs?.issue ?? "").trim();
+      if (!input) return { kind: "all", why: "workflow_dispatch (every 10 minutes, or by hand)" };
+      const n = Number(input.replace(/^#/, ""));
+      return isIssueNumber(n) ? { kind: "parents", parents: [n], why: `workflow_dispatch for #${n}` } : { kind: "none", why: `not an issue number: ${input}` };
+    }
+    default:
+      return { kind: "all", why: name };
+  }
+}
+
+/** The number of an issue in Gasho.Epic from its API URL (a parent_issue_url), or undefined for any other repository. */
+export function epicIssueOfUrl(url: string | null | undefined): number | undefined {
+  const m = /\/repos\/([^/]+)\/([^/]+)\/issues\/([1-9][0-9]*)$/.exec(url ?? "");
+  return m && m[1] === OWNER && m[2] === EPIC ? Number(m[3]) : undefined;
+}
+
+/** The parents of an issue scope, in order and without repeats: the issue itself (in Gasho.Epic only), then its parent. */
+export function issueParents(scope: { repo: string; number: number }, parent: number | undefined): number[] {
+  const out = scope.repo === EPIC ? [scope.number] : [];
+  if (parent !== undefined && !out.includes(parent)) out.push(parent);
+  return out;
+}
+
+/** The lines that close a run's log and its job summary (#91): the API requests it made and what was left of the limits. */
+export function usageLines(clients: { name: string; usage: { calls: number; limits: Record<string, { limit: number; remaining: number; reset: number }> } }[]): string[] {
+  const lines: string[] = [];
+  for (const { name, usage } of clients) {
+    const limits = Object.entries(usage.limits)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([resource, l]) => `${resource} ${l.remaining}/${l.limit} left until ${new Date(l.reset * 1000).toISOString().slice(11, 16)} UTC`);
+    lines.push(`${name}: ${usage.calls} API request(s)${limits.length ? `; ${limits.join(", ")}` : ""}`);
+  }
+  return lines;
+}
