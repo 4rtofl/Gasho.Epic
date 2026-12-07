@@ -100,7 +100,7 @@ jobs:
       - id: app
         uses: actions/create-github-app-token@v3
         with:
-          client-id: TODO-EPIC-APP-CLIENT-ID # Gasho Epic（#86）。秘密ではない
+          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
           # ブランチと PR を作り、自動マージを有効にしてマージし、各リポジトリの sub-issue と比べるコミットを読む
