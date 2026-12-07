@@ -269,3 +269,61 @@ export function autoMergeStep(pr: { draft: boolean; headSha: string; autoMergeBy
  * the bot merges it now, as scripts/review does.
  */
 export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));
+
+/**
+ * Which parents a run works out, from its event (#87). Only the 10-minute run and a run started by hand with no issue
+ * work out every parent; the others, only the parents the event touches:
+ * - an issue in any repository (repository_dispatch) or in Gasho.Epic (issues): its parent in Gasho.Epic, looked up next;
+ *   an issue of Gasho.Epic may be a parent itself, so it is worked out too
+ * - CI that finished on epic/<n> (workflow_run): parent n
+ * - a push to main: the parents whose pull request is open, rebuilt on top of the new main
+ */
+export type Scope =
+  | { kind: "all" }
+  | { kind: "parents"; parents: number[] }
+  | { kind: "issue"; repo: string; number: number }
+  | { kind: "open-pulls" }
+  | { kind: "none"; why: string };
+
+export function scopeOf(name: string, event: any): Scope {
+  switch (name) {
+    case "workflow_dispatch": {
+      const issue = String(event?.inputs?.issue ?? "").trim();
+      if (!issue) return { kind: "all" };
+      const n = Number(issue.replace(/^#/, ""));
+      return Number.isInteger(n) && n > 0 ? { kind: "parents", parents: [n] } : { kind: "none", why: `the input is not an issue number: ${issue}` };
+    }
+    case "repository_dispatch": {
+      const repo = String(event?.client_payload?.repo ?? "");
+      const number = Number(event?.client_payload?.number);
+      if (!/^[A-Za-z0-9._-]+$/.test(repo) || !Number.isInteger(number) || number < 1) {
+        return { kind: "none", why: `the payload names no issue: ${JSON.stringify(event?.client_payload ?? null)}` };
+      }
+      return { kind: "issue", repo, number };
+    }
+    case "issues":
+      return { kind: "issue", repo: EPIC, number: event.issue.number };
+    case "workflow_run": {
+      const n = parentOfBranch(String(event?.workflow_run?.head_branch ?? ""));
+      return n === undefined ? { kind: "none", why: `${event?.workflow_run?.head_branch} is not a branch of the bot` } : { kind: "parents", parents: [n] };
+    }
+    case "push":
+      return { kind: "open-pulls" };
+    default:
+      return { kind: "none", why: `the event ${name} is not one the bot acts on` };
+  }
+}
+
+/** The parents of an issue to work out: its parent if that is in Gasho.Epic, and the issue itself if it is in Gasho.Epic. */
+export function parentsOfIssue(issue: { repo: string; number: number }, parent: { owner: string; repo: string; number: number } | undefined): number[] {
+  const out: number[] = [];
+  if (parent && parent.owner === OWNER && parent.repo === EPIC) out.push(parent.number);
+  if (issue.repo === EPIC && !out.includes(issue.number)) out.push(issue.number);
+  return out;
+}
+
+/** The parents whose bot pull request is open: open pull requests from epic/<n> of Gasho.Epic itself. */
+export function parentsWithOpenPull(pulls: { headRef: string; headRepo: string | undefined }[]): number[] {
+  const ns = pulls.filter((p) => p.headRepo === `${OWNER}/${EPIC}`).map((p) => parentOfBranch(p.headRef));
+  return [...new Set(ns.filter((n) => n !== undefined))].sort((a, b) => a - b);
+}

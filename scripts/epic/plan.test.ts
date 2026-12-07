@@ -13,6 +13,9 @@ import {
   commitMessage,
   isHandled,
   parentOfBranch,
+  parentsOfIssue,
+  parentsWithOpenPull,
+  scopeOf,
   parseGitmodules,
   prBody,
   prTitle,
@@ -230,5 +233,70 @@ describe("mergeableNow", () => {
   it("does not take other errors for it", () => {
     assert.equal(mergeableNow(new Error("GraphQL: Auto merge is not allowed for this repository")), false);
     assert.equal(mergeableNow(new Error("GraphQL: Pull request is in blocked status")), false);
+  });
+});
+
+describe("scopeOf", () => {
+  it("works out every parent only on the 10-minute run and a run by hand with no issue", () => {
+    assert.deepEqual(scopeOf("workflow_dispatch", { inputs: {} }), { kind: "all" });
+    assert.deepEqual(scopeOf("workflow_dispatch", {}), { kind: "all" });
+    assert.deepEqual(scopeOf("workflow_dispatch", { inputs: { issue: " " } }), { kind: "all" });
+  });
+  it("takes the issue given by hand", () => {
+    assert.deepEqual(scopeOf("workflow_dispatch", { inputs: { issue: "18" } }), { kind: "parents", parents: [18] });
+    assert.deepEqual(scopeOf("workflow_dispatch", { inputs: { issue: "#18" } }), { kind: "parents", parents: [18] });
+    assert.equal(scopeOf("workflow_dispatch", { inputs: { issue: "x" } }).kind, "none");
+  });
+  it("looks up the issue of a notice from another repository", () => {
+    assert.deepEqual(scopeOf("repository_dispatch", { client_payload: { repo: "Gasho.Hub", number: 12 } }), { kind: "issue", repo: "Gasho.Hub", number: 12 });
+    assert.deepEqual(scopeOf("repository_dispatch", { client_payload: { repo: "Gasho.Hub", number: "12" } }), { kind: "issue", repo: "Gasho.Hub", number: 12 });
+  });
+  it("does nothing for a notice that names no issue", () => {
+    assert.equal(scopeOf("repository_dispatch", {}).kind, "none");
+    assert.equal(scopeOf("repository_dispatch", { client_payload: { repo: "Gasho.Hub" } }).kind, "none");
+    assert.equal(scopeOf("repository_dispatch", { client_payload: { repo: "../x", number: 1 } }).kind, "none");
+  });
+  it("looks up an issue of Gasho.Epic", () => {
+    assert.deepEqual(scopeOf("issues", { action: "closed", issue: { number: 87 } }), { kind: "issue", repo: "Gasho.Epic", number: 87 });
+  });
+  it("takes the parent of the epic/<n> branch whose CI finished", () => {
+    assert.deepEqual(scopeOf("workflow_run", { workflow_run: { head_branch: "epic/73" } }), { kind: "parents", parents: [73] });
+    assert.equal(scopeOf("workflow_run", { workflow_run: { head_branch: "feat/87" } }).kind, "none");
+  });
+  it("takes the parents with an open pull request when main moves", () => {
+    assert.deepEqual(scopeOf("push", { ref: "refs/heads/main" }), { kind: "open-pulls" });
+  });
+  it("does nothing for any other event", () => {
+    assert.equal(scopeOf("schedule", {}).kind, "none");
+  });
+});
+
+describe("parentsOfIssue", () => {
+  const epicParent = { owner: "4rtofl", repo: "Gasho.Epic", number: 73 };
+  it("takes the parent in Gasho.Epic of an issue in another repository", () => {
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Hub", number: 12 }, epicParent), [73]);
+  });
+  it("takes nothing for an issue with no parent, or a parent outside Gasho.Epic", () => {
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Hub", number: 12 }, undefined), []);
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Hub", number: 12 }, { owner: "4rtofl", repo: "Gasho.Hub", number: 3 }), []);
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Hub", number: 12 }, { owner: "someone", repo: "Gasho.Epic", number: 3 }), []);
+  });
+  it("takes an issue of Gasho.Epic itself, and its parent", () => {
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Epic", number: 87 }, undefined), [87]);
+    assert.deepEqual(parentsOfIssue({ repo: "Gasho.Epic", number: 89 }, { owner: "4rtofl", repo: "Gasho.Epic", number: 87 }), [87, 89]);
+  });
+});
+
+describe("parentsWithOpenPull", () => {
+  it("reads the bot's branches of Gasho.Epic itself, once each, in order", () => {
+    const pulls = [
+      { headRef: "epic/77", headRepo: "4rtofl/Gasho.Epic" },
+      { headRef: "epic/73", headRepo: "4rtofl/Gasho.Epic" },
+      { headRef: "epic/73", headRepo: "4rtofl/Gasho.Epic" },
+      { headRef: "epic/5", headRepo: "someone/Gasho.Epic" },
+      { headRef: "feat/87-epic-fewer-calls", headRepo: "4rtofl/Gasho.Epic" },
+      { headRef: "epic/9", headRepo: undefined },
+    ];
+    assert.deepEqual(parentsWithOpenPull(pulls), [73, 77]);
   });
 });

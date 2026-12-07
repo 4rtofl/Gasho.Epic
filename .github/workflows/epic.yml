@@ -3,24 +3,30 @@
 # トリアージを通った（bump:* が付いた）親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった
 # sub-issue のマージのコミットに進める」コミットを 1 つ置き、PR を開く。PR のコミットには、ステータス `epic-acceptance` を
 # 付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの main に入った PR で閉じると通る。毎回 GitHub から
-# すべての親を作り直すので、何度動いても同じになる。
+# 親を作り直すので、何度動いても同じになる。作り直すのは、きっかけに関わる親だけ（#87）。すべての親を作り直すのは、10 分ごとの
+# 起動と、手で動かしたときだけ。
 #
 # bot の PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる（#81）。bot が、PR の
 # 自動マージ（squash）を、切れていれば毎回、Gasho Epic の App のトークンで有効にする。チェックがもう通っていれば、すぐに
 # マージする。App のトークンでマージするので、マージで動くほかのワークフローも動く。人が有効にした自動マージには触らない。
 # 止めたいときは、PR を Draft にするか閉じる。ルールセットは変えず、App はバイパスしない。epic/ 以外の PR は人がマージする。
 #
-# 動くとき：
-# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
+# 動くとき（かっこの中は、作り直す親）：
+# - 各リポジトリの Issue が立った・閉じた・開き直した（その Issue の親。親が無ければ何もしない。PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
 #   立てたときも、立ったことで知らせが来る。各リポジトリの epic-notify.yml が repository_dispatch で知らせる）
-# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした
-# - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても作り直す。それ以外の PR には、
-#   `epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
-# - main が進んだ（開いている PR を、新しい main の上に作り直す）
-# - 10 分ごと（補い）。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。すでにある Issue を
+# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした（その Issue と、その親）
+# - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても作り直す（親の n だけ）。それ
+#   以外の PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
+# - main が進んだ（PR の開いている親。開いている PR を、新しい main の上に作り直す）
+# - 10 分ごと（補い。すべての親）。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。すでにある Issue を
 #   手でつないだときは、これで拾う。Cloudflare の Worker（4rtofl/Gasho の infra/release-trigger）が、workflow_dispatch で
 #   起動する。GitHub Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
-# - 手で動かした（10 分を待たずにやり直すとき）
+# - 手で動かした（10 分を待たずにやり直すとき。番号を渡せばその親、空ならすべての親）
+#
+# 重なった知らせは、最新の 1 本だけが動く（concurrency）。捨てられた知らせの親は、10 分ごとの起動で作り直す（最大 10 分遅れる）。
+#
+# API の上限に当たったら、1 分以内に戻るなら待ってやり直し、それより長ければ、そこで止めて成功で終わる（ログと summary に、
+# 理由と戻る時刻を書く）。残りは、あとの起動が作り直す。呼んだ数（REST と GraphQL）と残りは、毎回 summary に出す（#87）。
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。workflow_run は、main のこのファイルと scripts/
 # だけを動かし、PR のコードは取ってこない。PR から読むのは、ブランチの名前とコミットだけ。
@@ -78,7 +84,7 @@ jobs:
         (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.full_name == github.repository &&
           startsWith(github.event.workflow_run.head_branch, 'epic/')))
-    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る（どの実行も、すべての親を作り直すので足りる）
+    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。捨てられた実行の親は、10 分ごとの起動が作り直す（#87）
     concurrency:
       group: epic
       cancel-in-progress: false
