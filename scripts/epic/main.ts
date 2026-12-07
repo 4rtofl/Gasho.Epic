@@ -9,6 +9,8 @@
 // request. The workflow runs one at a time (and drops all but the newest waiting run), so the last run sees the last state.
 // GitHub has no event for linking a sub-issue to a parent: a Cloudflare Worker (4rtofl/Gasho's infra/release-trigger)
 // also starts the workflow every 10 minutes to catch that.
+// For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
+// main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
@@ -24,17 +26,24 @@ import {
   CONTEXT,
   EPIC,
   OWNER,
+  APP_RELEASES,
+  VERSIONS,
   acceptance,
   branchOf,
+  bumpOf,
   commitMessage,
   isHandled,
+  nextSeries,
   parentOfBranch,
+  parseVersions,
   parseGitmodules,
   prBody,
   prTitle,
   targets,
+  versionsText,
   type Acceptance,
   type Change,
+  type SeriesChange,
   type SubIssue,
 } from "./plan.ts";
 
@@ -122,6 +131,19 @@ async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: 
   console.log(`${CONTEXT} on ${sha.slice(0, 7)}: ${a.state} ${a.description}`);
 }
 
+/** Whether any app has published the release `<series>.0` (a draft does not count). */
+async function seriesReleased(series: string): Promise<boolean> {
+  for (const { repo, prefix } of APP_RELEASES) {
+    try {
+      const r = await app.rest<{ draft: boolean }>("GET", `/repos/${OWNER}/${repo}/releases/tags/${prefix}${series}.0`);
+      if (!r.draft) return true;
+    } catch (e) {
+      if (!isStatus(e, 404)) throw e;
+    }
+  }
+  return false;
+}
+
 /** Brings the parent's branch, pull request and `epic-acceptance` in line with its sub-issues. */
 async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const tag = `#${parentNumber}`;
@@ -161,24 +183,28 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     // behind or identical: main already points at a later commit, which has this work too
   }
 
+  // bump:minor and bump:major raise the series in versions.json in the same commit (#14).
+  const versionsNow = await app.text(`${REPO}/contents/${VERSIONS}?ref=${mainSha}`);
+  if (versionsNow === undefined) throw new Error(`main has no ${VERSIONS}`);
+  const now = parseVersions(versionsNow);
+  const bump = bumpOf(labels);
+  const next = bump === "minor" || bump === "major" ? nextSeries(now, bump, parentNumber, await seriesReleased(now.series)) : undefined;
+  const series: SeriesChange | undefined = next && { from: now.series, to: next.series };
+
   const a = acceptance(subs);
   console.log(`${tag}: ${changes.length} submodule(s) to move, ${a.state} (${a.description})`);
   if (changes.length === 0 && !open) return console.log(`${tag}: nothing to move and no pull request; nothing to do`);
 
   const branch = branchOf(parentNumber);
-  const message = commitMessage(parent, changes);
+  const message = commitMessage(parent, changes, series);
   // With an open pull request, the branch is rebuilt even with no changes, so it never keeps an older state.
   let headSha = open?.head.sha;
   if (dryRun) {
     console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}:\n${message}`);
   } else {
-    const tree =
-      changes.length === 0
-        ? { sha: mainTree }
-        : await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, {
-            base_tree: mainTree,
-            tree: changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to })),
-          });
+    const items: object[] = changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to }));
+    if (next) items.push({ path: VERSIONS, mode: "100644", type: "blob", content: versionsText(next) });
+    const tree = items.length === 0 ? { sha: mainTree } : await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, { base_tree: mainTree, tree: items });
     let head: { sha: string; tree: string; parents: string[]; message: string } | undefined;
     try {
       const ref = await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/${branch}`);
@@ -199,7 +225,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   const title = prTitle(parent);
-  const body = prBody(parent, subs, changes, kept);
+  const body = prBody(parent, subs, changes, kept, series);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);

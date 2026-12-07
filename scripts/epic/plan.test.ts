@@ -3,6 +3,10 @@ import { describe, it } from "node:test";
 import {
   MARKER,
   acceptance,
+  bumpOf,
+  nextSeries,
+  parseVersions,
+  versionsText,
   classify,
   commitMessage,
   isHandled,
@@ -139,5 +143,59 @@ describe("texts", () => {
     assert.match(body, /- \[ \] 4rtofl\/Gasho\.Web#5：画面\n/);
     assert.match(body, /- ~~4rtofl\/Gasho\.Hub#6：やめた~~/);
     assert.match(body, /\| Gasho\.Hub \| `0000000` \| \[`2222222`\]/);
+  });
+});
+
+describe("versions.json", () => {
+  it("reads the series and the issue, and writes them back the same", () => {
+    const text = '{\n  "series": "1.3",\n  "issue": 6\n}\n';
+    assert.deepEqual(parseVersions(text), { series: "1.3", issue: 6 });
+    assert.equal(versionsText(parseVersions(text)), text);
+  });
+  it("refuses a series that is not x.y and a missing issue", () => {
+    assert.throws(() => parseVersions('{"series": "1.3.0", "issue": 6}'));
+    assert.throws(() => parseVersions('{"series": "1.3"}'));
+  });
+  it("matches the file on main", async () => {
+    const { readFileSync } = await import("node:fs");
+    const v = parseVersions(readFileSync(new URL("../../versions.json", import.meta.url), "utf8"));
+    assert.match(v.series, /^\d+\.\d+$/);
+  });
+});
+
+describe("bumpOf", () => {
+  it("takes the largest bump", () => {
+    assert.equal(bumpOf(["bump:patch", "bump:minor"]), "minor");
+    assert.equal(bumpOf(["bump:major", "bump:minor"]), "major");
+    assert.equal(bumpOf(["EpicGames"]), undefined);
+  });
+});
+
+describe("nextSeries", () => {
+  const now = { series: "1.3", issue: 6 };
+  it("raises y for minor and x for major once the series came out", () => {
+    assert.deepEqual(nextSeries(now, "minor", 20, true), { series: "1.4", issue: 20 });
+    assert.deepEqual(nextSeries(now, "major", 20, true), { series: "2.0", issue: 20 });
+    assert.deepEqual(nextSeries({ series: "2.0", issue: 20 }, "major", 21, true), { series: "3.0", issue: 21 });
+  });
+  it("keeps a series that has not come out for minor, and an x.0 for major", () => {
+    assert.equal(nextSeries(now, "minor", 20, false), undefined);
+    assert.equal(nextSeries({ series: "2.0", issue: 20 }, "major", 21, false), undefined);
+    assert.equal(nextSeries({ series: "2.0", issue: 20 }, "minor", 21, false), undefined);
+  });
+  it("raises x for major even when an x.y has not come out", () => {
+    assert.deepEqual(nextSeries({ series: "1.4", issue: 20 }, "major", 21, false), { series: "2.0", issue: 21 });
+  });
+  it("keeps it for patch and when this parent set it already", () => {
+    assert.equal(nextSeries(now, "patch", 20, true), undefined);
+    assert.equal(nextSeries(now, undefined, 20, true), undefined);
+    assert.equal(nextSeries({ series: "1.4", issue: 20 }, "minor", 20, true), undefined);
+  });
+  it("puts the series in the commit and the body", () => {
+    const parent = { number: 20, title: "t" };
+    const series = { from: "1.3", to: "1.4" };
+    assert.match(commitMessage(parent, [], series), /^submodule を更新し、系列を 1\.4 にする（#20）\n[\s\S]*versions\.json: 1\.3 → 1\.4/);
+    assert.match(prBody(parent, [], [], [], series), /## 版の系列/);
+    assert.doesNotMatch(prBody(parent, [], [], []), /## 版の系列/);
   });
 });

@@ -78,6 +78,28 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 3. リポジトリの設定の「Allow auto-merge」
 4. main のルールセット（PR と必須のチェック）
 
+## 版
+
+どのリポジトリも、版は x.y.z です。x は大型の変更（言語・フレームワークの刷新など）、y は機能の追加、z は軽微な修正で上げます。y が上がれば z を 0 に、x が上がれば y と z を 0 に戻します（#6）。
+
+- アプリ（gasho-daemon・gasho-hub・gasho-web・Mobile・GPUI）は、x.y を揃えます。揃える x.y（系列）は、このリポジトリの [`versions.json`](versions.json) にあります。`series` が系列で、`issue` はその系列にした Issue です
+- 各リポジトリの `scripts/release.ts` は、リリースのたびに `https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/versions.json` を読みます
+  - 系列が、最後のリリースの x.y より新しければ、`<系列>.0` を出します。そのリポジトリに変更が無くても出します
+  - 同じなら、変更があるときだけ z を上げます。`enhancement` のラベルで y は上げません
+  - 古いとき、読めないときは、リリースを止めます
+- z は揃えません。各リポジトリが自分の修正ごとに上げます
+- Mobile・GPUI は、最初のリリースから系列に合わせます
+- 揃えないもの：Gasho.Plugins の各プラグインと plugin-sdk（Gasho.Web の `plugin-sdk-v*`）。それぞれの版で数えます。上げ方の決まりは同じです
+
+### 系列を上げる
+
+系列は手で書き換えません。`bump:minor`・`bump:major` の親の Issue の submodule の更新の PR（上の「bot が更新する」）に、bot が系列を上げる変更を入れます。
+
+- `bump:minor` は y を上げ、`bump:major` は x を上げて y を 0 にします。`bump:patch` では上げません
+- 系列が上がるのは、その PR が main に入ったとき、つまり sub-issue の作業がすべて各リポジトリの main に入ったあとです
+- 上げるのは、今の系列がもう出たとき（gasho-daemon・gasho-hub・gasho-web のどれかが `<系列>.0` を出したとき）だけです。まだ出ていなければ、その親の作業も今の系列に入るので、`bump:minor` では上げません。`bump:major` は、今の系列が x.0 なら上げず、それ以外なら x を上げます。リリースの前に `bump:minor` の Issue がいくつ入っても、y は 1 つしか上がらず、出ない版はできません
+- 最初の系列は 1.3 です（#14）
+
 ## submodule の更新
 
 submodule は、追加したときや最後に更新したときのコミットを指したままです。各リポジトリの最新に追いつかせ続けることはしません。このリポジトリの submodule が指すのは、「この組み合わせで揃っている」と確かめたコミットです。
