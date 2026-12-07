@@ -124,7 +124,9 @@ submodule は、追加したときや最後に更新したときのコミット�
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
 - PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます（#81）。bot が、Gasho Epic の App で PR の自動マージ（squash）を有効にします（切れていれば、動くたびに有効にし直します）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。止めたいときは、PR を Draft にするか閉じます（自動マージを外すだけでは、次に bot が動くと有効に戻ります）。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします
+- bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
+- bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
 
 bot には、次を用意します。
 

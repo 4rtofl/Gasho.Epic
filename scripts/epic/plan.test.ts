@@ -11,7 +11,11 @@ import {
   versionsText,
   classify,
   commitMessage,
+  epicIssueOfUrl,
   isHandled,
+  issueParents,
+  scopeOf,
+  usageLines,
   parentOfBranch,
   parseGitmodules,
   prBody,
@@ -230,5 +234,63 @@ describe("mergeableNow", () => {
   it("does not take other errors for it", () => {
     assert.equal(mergeableNow(new Error("GraphQL: Auto merge is not allowed for this repository")), false);
     assert.equal(mergeableNow(new Error("GraphQL: Pull request is in blocked status")), false);
+  });
+});
+
+describe("scopeOf", () => {
+  it("an issue in Gasho.Epic: that issue, with the parent from the event", () => {
+    const event = { action: "reopened", issue: { number: 73, parent_issue_url: null } };
+    assert.deepEqual(scopeOf("issues", event), { kind: "issue", repo: "Gasho.Epic", number: 73, parentUrl: null, why: "#73 reopened" });
+  });
+  it("an issue event with no parent_issue_url leaves the parent to look up", () => {
+    const s = scopeOf("issues", { action: "opened", issue: { number: 5 } });
+    assert.equal(s.kind === "issue" && s.parentUrl, undefined);
+  });
+  it("a sub-issue's notice: the issue in its repository", () => {
+    assert.deepEqual(scopeOf("repository_dispatch", { client_payload: { repo: "Gasho.Hub", number: 5 } }), { kind: "issue", repo: "Gasho.Hub", number: 5, why: "from Gasho.Hub#5" });
+  });
+  it("a notice it cannot read: nothing", () => {
+    assert.equal(scopeOf("repository_dispatch", { client_payload: { repo: "../x", number: 5 } }).kind, "none");
+    assert.equal(scopeOf("repository_dispatch", { client_payload: { repo: "Gasho.Hub", number: "5" } }).kind, "none");
+    assert.equal(scopeOf("repository_dispatch", {}).kind, "none");
+  });
+  it("CI on epic/<n>: parent n; on any other branch: nothing", () => {
+    assert.deepEqual(scopeOf("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: "abcdef0123" } }), { kind: "parents", parents: [73], why: "epic/73 at abcdef0" });
+    assert.equal(scopeOf("workflow_run", { workflow_run: { head_branch: "feat/91" } }).kind, "none");
+  });
+  it("main moving: the parents with an open pull request", () => {
+    assert.equal(scopeOf("push", { after: "abc" }).kind, "open-pulls");
+  });
+  it("workflow_dispatch: every parent, or the one given", () => {
+    assert.equal(scopeOf("workflow_dispatch", { inputs: { issue: "" } }).kind, "all");
+    assert.equal(scopeOf("workflow_dispatch", {}).kind, "all");
+    assert.deepEqual(scopeOf("workflow_dispatch", { inputs: { issue: "#73" } }), { kind: "parents", parents: [73], why: "workflow_dispatch for #73" });
+    assert.equal(scopeOf("workflow_dispatch", { inputs: { issue: "x" } }).kind, "none");
+  });
+});
+
+describe("epicIssueOfUrl", () => {
+  it("reads issues of Gasho.Epic and nothing else", () => {
+    assert.equal(epicIssueOfUrl("https://api.github.com/repos/4rtofl/Gasho.Epic/issues/90"), 90);
+    assert.equal(epicIssueOfUrl("https://api.github.com/repos/4rtofl/Gasho.Hub/issues/90"), undefined);
+    assert.equal(epicIssueOfUrl(null), undefined);
+  });
+});
+
+describe("issueParents", () => {
+  it("the issue itself only in Gasho.Epic, then its parent, once", () => {
+    assert.deepEqual(issueParents({ repo: "Gasho.Epic", number: 91 }, 90), [91, 90]);
+    assert.deepEqual(issueParents({ repo: "Gasho.Hub", number: 5 }, 73), [73]);
+    assert.deepEqual(issueParents({ repo: "Gasho.Hub", number: 5 }, undefined), []);
+  });
+});
+
+describe("usageLines", () => {
+  it("the requests and what was left of each limit", () => {
+    const lines = usageLines([
+      { name: "App", usage: { calls: 12, limits: { graphql: { limit: 5000, remaining: 4990, reset: 0 }, core: { limit: 5000, remaining: 4321, reset: 3600 } } } },
+      { name: "Statuses", usage: { calls: 0, limits: {} } },
+    ]);
+    assert.deepEqual(lines, ["App: 12 API request(s); core 4321/5000 left until 01:00 UTC, graphql 4990/5000 left until 00:00 UTC", "Statuses: 0 API request(s)"]);
   });
 });
