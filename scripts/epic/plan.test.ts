@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   MARKER,
   acceptance,
+  autoMergeStep,
   bumpOf,
+  mergeableNow,
   nextSeries,
   parseVersions,
   versionsText,
@@ -197,5 +199,35 @@ describe("nextSeries", () => {
     assert.match(commitMessage(parent, [], series), /^submodule を更新し、系列を 1\.4 にする（#20）\n[\s\S]*versions\.json: 1\.3 → 1\.4/);
     assert.match(prBody(parent, [], [], [], series), /## 版の系列/);
     assert.doesNotMatch(prBody(parent, [], [], []), /## 版の系列/);
+  });
+});
+
+describe("autoMergeStep", () => {
+  const head = "c".repeat(40);
+  const pr = (over: Partial<Parameters<typeof autoMergeStep>[0]> = {}) => ({ draft: false, headSha: head, autoMerge: false, ...over });
+
+  it("turns auto-merge on when it is off and the head is the bot's commit", () => {
+    assert.deepEqual(autoMergeStep(pr(), head), { kind: "enable" });
+  });
+  it("leaves auto-merge someone turned on already, whoever it was", () => {
+    assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "4rna-y" }), head).kind, "leave");
+    assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "gasho-triage" }), head).kind, "leave");
+  });
+  it("leaves a draft: that is how a person holds the pull request back", () => {
+    assert.equal(autoMergeStep(pr({ draft: true }), head).kind, "leave");
+  });
+  it("leaves a head the bot did not put there", () => {
+    assert.equal(autoMergeStep(pr({ headSha: "d".repeat(40) }), head).kind, "leave");
+  });
+});
+
+describe("mergeableNow", () => {
+  it("knows GitHub's refusal of auto-merge for a pull request that can be merged already", () => {
+    assert.equal(mergeableNow(new Error('GraphQL: Pull request Pull request is in clean status')), true);
+    assert.equal(mergeableNow(new Error("GraphQL: Pull request is in unstable status")), true);
+  });
+  it("does not take other errors for it", () => {
+    assert.equal(mergeableNow(new Error("GraphQL: Auto merge is not allowed for this repository")), false);
+    assert.equal(mergeableNow(new Error("GraphQL: Pull request is in blocked status")), false);
   });
 });

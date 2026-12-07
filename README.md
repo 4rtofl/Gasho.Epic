@@ -112,6 +112,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - bot は、ブランチ `epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置き、PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
+- PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます（#81）。bot が、Gasho Triage の App で PR の自動マージ（squash）を有効にします（切れていれば、動くたびに有効にし直します）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。止めたいときは、PR を Draft にするか閉じます（自動マージを外すだけでは、次に bot が動くと有効に戻ります）。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとに見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします
 

@@ -247,3 +247,25 @@ export function prBody(
   );
   return lines.join("\n");
 }
+
+/** What the bot does about auto-merge on its open pull request (#81). */
+export type AutoMergeStep = { kind: "enable" } | { kind: "leave"; why: string };
+
+/**
+ * The bot turns on auto-merge (squash) on its own pull request whenever it is off, so the pull request merges once the
+ * required checks (`scripts` and `epic-acceptance`) pass, with no one looking. It leaves it alone when someone turned it
+ * on already (a person's choice of method stays), when the pull request is a draft (how a person holds it back), and
+ * when the head is not the commit the bot just put there (another push came; the next run sees it).
+ */
+export function autoMergeStep(pr: { draft: boolean; headSha: string; autoMergeBy?: string | null; autoMerge: boolean }, botHead: string): AutoMergeStep {
+  if (pr.draft) return { kind: "leave", why: "Draft なので、人が止めている" };
+  if (pr.autoMerge) return { kind: "leave", why: `自動マージは、もう有効（${pr.autoMergeBy ?? "だれか"}）` };
+  if (pr.headSha !== botHead) return { kind: "leave", why: `head が bot の置いたコミット（${short(botHead)}）でない` };
+  return { kind: "enable" };
+}
+
+/**
+ * Whether GitHub refused auto-merge because the pull request can be merged already (the required checks passed): then
+ * the bot merges it now, as scripts/review does.
+ */
+export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));

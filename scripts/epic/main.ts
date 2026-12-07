@@ -12,6 +12,9 @@
 // For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
 // main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
+// The bot turns on auto-merge (squash) on its pull request whenever it is off (#81): it merges with no one looking once
+// the required checks (`scripts` and `epic-acceptance`) pass. A person holds it back by making it a draft or closing it;
+// auto-merge someone turned on already stays as it is.
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
@@ -29,10 +32,12 @@ import {
   APP_RELEASES,
   VERSIONS,
   acceptance,
+  autoMergeStep,
   branchOf,
   bumpOf,
   commitMessage,
   isHandled,
+  mergeableNow,
   nextSeries,
   parentOfBranch,
   parseVersions,
@@ -117,6 +122,37 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
 async function pullsOf(parent: number): Promise<Pull[]> {
   const head = encodeURIComponent(`${OWNER}:${branchOf(parent)}`);
   return app.rest<Pull[]>("GET", `${REPO}/pulls?head=${head}&state=all&sort=created&direction=desc&per_page=10`);
+}
+
+/** Turns on auto-merge (squash) on the bot's open pull request when it is off (#81), pinned to the bot's commit. */
+async function autoMerge(number: number, botHead: string, dryRun: boolean) {
+  const data = await app.graphql<any>(
+    `query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) { id state isDraft headRefOid autoMergeRequest { enabledBy { login } } }
+      }
+    }`,
+    { owner: OWNER, name: EPIC, number },
+  );
+  const p = data.repository.pullRequest;
+  if (p.state !== "OPEN") return;
+  const step = autoMergeStep({ draft: p.isDraft, headSha: p.headRefOid, autoMerge: p.autoMergeRequest != null, autoMergeBy: p.autoMergeRequest?.enabledBy?.login }, botHead);
+  if (step.kind === "leave") return console.log(`auto-merge of #${number}: left as it is (${step.why})`);
+  if (dryRun) return console.log(`would turn on auto-merge (squash) of #${number} at ${botHead.slice(0, 7)}`);
+  try {
+    await app.graphql(
+      `mutation($id: ID!, $oid: GitObjectID!) {
+        enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $oid }) { clientMutationId }
+      }`,
+      { id: p.id, oid: botHead },
+    );
+    return console.log(`turned on auto-merge (squash) of #${number} at ${botHead.slice(0, 7)}: it merges once the required checks pass`);
+  } catch (e) {
+    if (!mergeableNow(e)) throw e;
+  }
+  // GitHub refuses auto-merge when the required checks passed already; merge now, still only that commit.
+  await app.rest("PUT", `${REPO}/pulls/${number}/merge`, { merge_method: "squash", sha: botHead });
+  console.log(`merged #${number} at ${botHead.slice(0, 7)}: the required checks had passed`);
 }
 
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
@@ -243,6 +279,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     console.log(`updated ${open.html_url}`);
   }
   if (headSha) await setStatus(headSha, a, parent.html_url, dryRun);
+  // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
+  if (pr && headSha) await autoMerge(pr.number, headSha, dryRun);
 }
 
 /** Every parent to work out: the open ones the bot handles, and those whose pull request is open (to fail it if not). */
