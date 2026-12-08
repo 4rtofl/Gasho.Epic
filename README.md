@@ -55,7 +55,6 @@ gh api graphql \
 |---|---|---|---|
 | トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| 軽微な修正のレビュー（patch review。各リポジトリが切り替えたら消す） | [`patch-review.yml`](.github/workflows/patch-review.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 
 ## Issue のトリアージ
@@ -113,11 +112,11 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
    ```
 
    squash 以外でマージするリポジトリは、`with: { merge-method: merge }` を足します
-2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）。`PATCH_REVIEW_SIGW_KEY` は要りません
+2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）
 3. リポジトリの設定の「Allow auto-merge」
 4. 既定のブランチのルールセット（PR と必須のチェック）
 
-切り替えるときは、`.github/workflows/patch-review.yml` を消して、上のファイルを置きます。すべてのリポジトリが切り替えたら、このリポジトリの [`.github/workflows/patch-review.yml`](.github/workflows/patch-review.yml) と `scripts/review/`（Claude が `bump:patch` の PR をレビューする、前のやり方。#6 の作業 7）を消します。
+前は、閉じる Issue がすべて `bump:patch` の PR だけを、Claude がレビューしてから自動マージしていました（#6 の作業 7 の patch review）。#180 で、すべてのリポジトリがこのやり方に切り替え、patch review は消しました。
 
 ## 版
 

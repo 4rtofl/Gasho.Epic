@@ -43,7 +43,7 @@
 # bot が main の上に作るので、このファイルは main と同じになる。scripts/ は、どのきっかけでも main のものを動かす。
 #
 # トークンは Gasho Epic の App（#86）のもの。API の上限はインストールごとに数えるので、呼び出しの多いこの bot だけを
-# Gasho Triage（トリアージと patch review）から分け、上限に当たっても、ほかの bot を止めないようにしている。
+# Gasho Triage（トリアージと sub PR の自動マージ）から分け、上限に当たっても、ほかの bot を止めないようにしている。
 name: Epic
 
 on:
