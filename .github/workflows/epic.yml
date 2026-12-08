@@ -15,6 +15,14 @@
 #   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる
 #   - `bump:minor`・`bump:major`：bot が CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今のコミットに CODEOWNERS
 #     の Approve が付くまで通らない。Approve が付くとマージされる
+# - `bump:minor`・`bump:major` の PR は、sub-issue がすべて main に入ると、決まった規則（scripts/epic/rules.ts）で、sub PR の
+#   差分から `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分ける（#215・#216）。規則で決め、Claude には
+#   決めさせない。head が変わったときだけ決め直す（API の呼び出しを抑えるため）。振り分けは PR の本文の「レビューの振り分け」に
+#   出す。人がラベルを付け替えたら、それに従う。bot は自分で人から自動へは変えない
+#   - `review:human`：今までどおり、CODEOWNERS の Approve を待つ
+#   - `review:auto`：下の job `auto-review` が、Claude で軽くレビューし、答えを PR にレビューのコメントで書く。リポジトリの変数
+#     EPIC_AUTO_REVIEW が `on` なら、approve で epic-acceptance を通し、人に回すと答えたら `review:human` にする。`on` でない
+#     （無いときも）あいだは、試しに並べて走らせるだけで、`review:auto` でも CODEOWNERS の Approve を待ち、答えはコメントにだけ出る
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
 #
@@ -31,7 +39,8 @@
 #   これで拾う。Cloudflare の Worker（4rtofl/Gasho の infra/release-trigger）が、workflow_dispatch で起動する。GitHub
 #   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
-# - epic/<n> の PR にレビューが付いた・外された（pull_request_review）、`hold` を付け外しした（pull_request）。親 n を作り直す
+# - epic/<n> の PR にレビューが付いた・外された（pull_request_review。自動レビューの答えも）、`hold` を付け外しした・人が
+#   `review:auto`・`review:human` を付け外しした（pull_request）。親 n を作り直す
 #
 # どの実行も、使った API の回数と残りの回数を、ログと job の Summary に出す。API の上限（403・429 の rate limit）に
 # 当たったら、その時点で作り直しを止め、終えなかった親をログ（警告）と Summary に出して、成功で終える。
@@ -56,7 +65,7 @@ on:
     types: [completed]
   push:
     branches: [main]
-  # epic/<n> の PR の Approve（#180）と、`hold` の付け外し
+  # epic/<n> の PR の Approve（#180）と自動レビューの答え（#216）、`hold`・`review:*` の付け外し
   pull_request_review:
     types: [submitted, dismissed]
   pull_request:
@@ -92,7 +101,7 @@ jobs:
 
   epic:
     # Issue のラベルは bump:* のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
-    # PR のラベルは hold のときだけ
+    # PR のラベルは hold のときと、人が review:auto・review:human を付け外ししたとき（bot が付けたときは動かない）
     if: >-
       (github.event_name != 'issues' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
@@ -104,7 +113,9 @@ jobs:
       ((github.event_name != 'pull_request_review' && github.event_name != 'pull_request') ||
         (github.event.pull_request.head.repo.full_name == github.repository &&
           startsWith(github.event.pull_request.head.ref, 'epic/') &&
-          (github.event_name != 'pull_request' || github.event.label.name == 'hold')))
+          (github.event_name != 'pull_request' || github.event.label.name == 'hold' ||
+            ((github.event.label.name == 'review:auto' || github.event.label.name == 'review:human') &&
+              github.event.sender.type != 'Bot'))))
     # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。取り消された実行の親は、10 分ごとの補いが拾う
     concurrency:
       group: epic
@@ -114,6 +125,9 @@ jobs:
     permissions:
       contents: read
       statuses: write # epic-acceptance を付ける
+    outputs:
+      # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
+      reviews: ${{ steps.epic.outputs.reviews }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -136,7 +150,72 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-      - run: node scripts/epic/main.ts
+      - id: epic
+        run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           STATUS_TOKEN: ${{ github.token }}
+          # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
+          EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
+
+  # review:auto の Epic の PR を、Claude で軽くレビューする（#215・#216。中身は scripts/epic/review.ts）。答えは PR にレビューの
+  # コメントで書くだけで、ラベルや epic-acceptance は、答えのレビューで動く次の epic が変える。
+  # Claude は Workload Identity Federation で呼ぶ（Gasho.Plugins の UI/UX review と同じ。鍵は置かない）。job の OIDC トークンを、
+  # Anthropic の federation rule で取り替える。リポジトリの変数 ANTHROPIC_FEDERATION_RULE_ID・ANTHROPIC_ORGANIZATION_ID（と、
+  # 要るなら ANTHROPIC_SERVICE_ACCOUNT_ID・ANTHROPIC_WORKSPACE_ID）が無いとき、Claude を呼べなかったときは、そう書いて、
+  # 人のレビューに回す（epic-acceptance を誤って通さない）。
+  # Claude に読ませる Issue・差分はだれでも書けるので、このトークンでは push もマージもできないようにしておく。
+  # PR のきっかけ（pull_request・pull_request_review）の実行では動かさない。その実行は PR のマージのコミットで動き、OIDC
+  # トークンの主体が main にならないので、federation rule を main の実行だけに絞れなくなる。答えの無い PR は、次の main の
+  # 実行（CI のあと・知らせ・10 分ごとの補い）が、また自動レビューに回す。
+  auto-review:
+    needs: epic
+    if: >-
+      needs.epic.result == 'success' && needs.epic.outputs.reviews != '' && needs.epic.outputs.reviews != '[]' &&
+      github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.epic.outputs.reviews) }}
+    # 同じ PR の自動レビューは 1 つずつ。あとの実行は、答えがもうあれば何もしない
+    concurrency:
+      group: epic-review-${{ matrix.pr }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # Workload Identity Federation で Claude を呼ぶ OIDC トークンを取るため
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
+          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          # レビューのコメントを書き、追いかけの Issue を立て、各リポジトリの sub PR の差分を読むだけ
+          permission-contents: read
+          permission-pull-requests: write
+          permission-issues: write
+      - run: node scripts/epic/review.ts "$PR" "$KEY"
+        env:
+          PR: ${{ matrix.pr }}
+          KEY: ${{ matrix.key }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
+          # 空なら claude-opus-5-5
+          EPIC_REVIEW_MODEL: ${{ vars.EPIC_REVIEW_MODEL }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}

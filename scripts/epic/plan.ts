@@ -254,7 +254,14 @@ export function commitMessage(parent: { number: number; title: string }, changes
   return lines.join("\n");
 }
 
-/** The pull request's body: what closes, the acceptance checklist, and what moves. */
+/** How a bump:minor or bump:major pull request is reviewed (lane.ts): its section of the body, its lane, and whether the automatic side is on. */
+export interface LaneText {
+  section: string;
+  lane: "auto" | "human";
+  active: boolean;
+}
+
+/** The pull request's body: what closes, the acceptance checklist, what moves, and (lane) how it is reviewed. */
 export function prBody(
   parent: { number: number; title: string },
   subs: SubIssue[],
@@ -262,6 +269,7 @@ export function prBody(
   kept: { path: string; why: string }[],
   series?: SeriesChange,
   bump?: string,
+  lane?: LaneText,
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -288,12 +296,22 @@ export function prBody(
     lines.push("", "## 版の系列", "");
     lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
+  if (lane) lines.push("", lane.section);
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
+  const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
-  else {
+  else if (!lane) {
     lines.push(
-      `${bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い"}ので、Draft が外れると、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+      `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+    );
+  } else if (lane.lane === "auto" && lane.active) {
+    lines.push(
+      `${asBump}で \`review:auto\` なので、bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
+    );
+  } else {
+    lines.push(
+      `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
     );
   }
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
