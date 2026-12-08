@@ -84,6 +84,17 @@ export function isCandidate(parent: { state: string; title: string; labels: stri
 }
 
 /**
+ * The bot's pull request that was closed without merging, when it is the bot's latest (newest first, as `pulls` lists
+ * them): the bot does not open another for the parent. Only the bot's pull requests (with MARKER in the body) count. A
+ * pull request a person opened on epic/<n> before the bot (4rtofl/Gasho.Epic#69 for #68) and closed is left out, and the
+ * bot opens its own.
+ */
+export function closedBotPull<P extends { body: string | null; merged_at: string | null; state: string }>(pulls: P[]): P | undefined {
+  const last = pulls.find((p) => (p.body ?? "").includes(MARKER));
+  return last && last.state === "closed" && !last.merged_at ? last : undefined;
+}
+
+/**
  * What the bot does with a parent (#180). It keeps a draft pull request on epic/<n> from the time the parent is opened:
  * before triage (the `triage` label and no sub-issues yet) and after, while a sub-issue is in another repository. It
  * closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be in Gasho.Epic, and of a

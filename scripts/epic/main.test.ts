@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { MARKER } from "./plan.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
 type Route = (req: IncomingMessage, path: string, body: string) => Reply | undefined;
@@ -226,6 +227,25 @@ describe("main.ts", () => {
     assert.match(r.stdout, /auto-merge of #9: left as it is \(Draft である\)/);
     // No sub-issues to read: the only GraphQL request is the one about auto-merge
     assert.equal(r.asked.filter((a) => a === "POST /graphql").length, 1);
+  });
+
+  it("opens its own pull request past one a person opened on epic/<n> and closed (#68, #69)", async () => {
+    const gh = fake({ parents: [issue(68, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { state: "closed", body: "by hand" } });
+    const r = await run("workflow_dispatch", { inputs: { issue: "68" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [pr] = gh.posted("/pulls") as { draft: boolean; head: string }[];
+    assert.equal(pr.head, "epic/68");
+    assert.equal(pr.draft, true);
+    assert.doesNotMatch(r.stdout, /closed without merging/);
+  });
+
+  it("does not open another after the bot's own pull request was closed without merging", async () => {
+    const gh = fake({ parents: [issue(68, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { state: "closed", body: `${MARKER}\nCloses #68` } });
+    const r = await run("workflow_dispatch", { inputs: { issue: "68" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(gh.posted("/pulls").length, 0);
+    assert.equal(gh.posted("/git/commits").length, 0);
+    assert.match(r.stdout, /pull\/9 was closed without merging; not opening another for #68/);
   });
 
   it("closes the draft of a parent whose sub-issues are all in Gasho.Epic", async () => {

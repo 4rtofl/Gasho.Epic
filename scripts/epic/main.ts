@@ -43,6 +43,7 @@ import {
   autoMergeStep,
   branchOf,
   bumpOf,
+  closedBotPull,
   commitMessage,
   epicIssueOfUrl,
   HOLD_LABEL,
@@ -308,10 +309,9 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     if (stance.kind === "close" && open.draft) return closeDraft(open, stance.why, dryRun);
     return setStatus(open.head.sha, { state: "failure", description: `親の ${tag} には PR を開かない：${stance.why}`.slice(0, 140) }, parent.html_url, dryRun);
   }
-  const latest = pulls[0];
-  if (!open && latest && !latest.merged_at) {
-    return console.log(`${latest.html_url} was closed without merging; not opening another for ${tag}`);
-  }
+  // A closed pull request stops a new one only when it is the bot's: one a person opened and closed is left out (#68).
+  const closed = open ? undefined : closedBotPull(pulls);
+  if (closed) return console.log(`${closed.html_url} was closed without merging; not opening another for ${tag}`);
 
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
