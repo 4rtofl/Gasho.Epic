@@ -71,6 +71,72 @@ const unhandled: Route = (_req, path) => {
   if (path.startsWith(`${EPIC}/pulls?head=`)) return { body: [] };
 };
 
+
+const MAIN = "d".repeat(40);
+const TREE = "e".repeat(40);
+const NEW = "f".repeat(40);
+
+/** A done (CLOSED) or open sub-issue in Gasho.Hub, as GraphQL gives it. */
+const hubSub = (state: "OPEN" | "CLOSED") => ({
+  number: 5,
+  title: "hub",
+  state,
+  stateReason: state === "CLOSED" ? "COMPLETED" : null,
+  closedAt: state === "CLOSED" ? "2026-12-08T00:00:00Z" : null,
+  repository: { name: "Gasho.Hub", defaultBranchRef: { name: "main" } },
+  timelineItems: {
+    nodes: state === "CLOSED" ? [{ closer: { __typename: "PullRequest", number: 6, merged: true, mergedAt: "2026-12-08T00:00:00Z", baseRefName: "main", mergeCommit: { oid: "1".repeat(40) } } }] : [],
+  },
+});
+
+/**
+ * A small Gasho.Epic for reconcile: parents, their sub-issues, and at most one pull request (#9 on epic/<n>, its head at
+ * NEW). Remembers what was written.
+ */
+function fake(o: { parents: ReturnType<typeof issue>[]; subs: unknown[]; pull?: Record<string, unknown>; autoMergeBy?: string; reviews?: unknown[] }) {
+  const writes: { method: string; path: string; body: any }[] = [];
+  const mutations: string[] = [];
+  const pull: Record<string, any> | undefined = o.pull && { number: 9, state: "open", title: "t", body: "", merged_at: null, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/9`, node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: "epic/x", repo: { full_name: "4rtofl/Gasho.Epic" } }, ...o.pull };
+  const route: Route = (req, path, body) => {
+    const json = body ? JSON.parse(body) : undefined;
+    if (req.method !== "GET" && path !== "/graphql") writes.push({ method: req.method ?? "", path, body: json });
+    if (path.startsWith(`${EPIC}/issues?state=open`)) return { body: o.parents };
+    const m = /^\/repos\/4rtofl\/Gasho\.Epic\/issues\/(\d+)$/.exec(path);
+    if (m) return { body: o.parents.find((p) => p.number === Number(m[1])) };
+    if (path.startsWith(`${EPIC}/pulls?head=`)) return { body: pull ? [pull] : [] };
+    if (path.startsWith(`${EPIC}/pulls?state=open&base=main`)) return { body: [] };
+    if (path === "/graphql") {
+      const q: string = json.query;
+      if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
+      if (q.trim().startsWith("mutation")) {
+        mutations.push(q);
+        return { body: { data: {} } };
+      }
+      const draft = pull ? pull.draft && !mutations.some((x) => x.includes("markPullRequestReadyForReview")) : true;
+      return { body: { data: { repository: { pullRequest: { id: "PR_9", state: "OPEN", isDraft: draft, headRefOid: NEW, autoMergeRequest: o.autoMergeBy ? { enabledBy: { login: o.autoMergeBy } } : null } } } } };
+    }
+    if (path === `${EPIC}/git/ref/heads/main`) return { body: { object: { sha: MAIN } } };
+    if (path === `${EPIC}/git/commits/${MAIN}`) return { body: { tree: { sha: TREE } } };
+    if (path.startsWith(`${EPIC}/git/trees/`)) return { body: { tree: [] } };
+    if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: "" };
+    if (path === `${EPIC}/contents/versions.json?ref=${MAIN}`) return { body: '{ "series": "1.5", "issue": 1 }' };
+    if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
+    if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
+    if (path.startsWith(`${EPIC}/git/ref/heads/epic/`)) return pull ? { body: { object: { sha: NEW } } } : { status: 404, body: { message: "Not Found" } };
+    if (path === `${EPIC}/git/commits/${NEW}`) return { body: { sha: NEW, tree: { sha: "0".repeat(40) }, parents: [{ sha: MAIN }], message: "old" } };
+    if (path === `${EPIC}/git/commits`) return { body: { sha: NEW } };
+    if (path === `${EPIC}/git/refs` || path.startsWith(`${EPIC}/git/refs/heads/`)) return { body: {} };
+    if (path === `${EPIC}/pulls` && req.method === "POST") return { body: { ...json, number: 9, state: "open", merged_at: null, html_url: "https://github.com/4rtofl/Gasho.Epic/pull/9", node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: json.head, repo: { full_name: "4rtofl/Gasho.Epic" } } } };
+    if (path === `${EPIC}/pulls/9`) return { body: pull ?? {} };
+    if (path.startsWith(`${EPIC}/pulls/9/reviews`)) return { body: o.reviews ?? [] };
+    if (path === `${EPIC}/pulls/9/requested_reviewers`) return { body: {} };
+    if (path.startsWith(`${EPIC}/commits/${NEW}/statuses`)) return { body: [] };
+    if (path === `${EPIC}/statuses/${NEW}`) return { body: {} };
+  };
+  const of = (method: string, part: string) => writes.filter((w) => w.method === method && (part.endsWith("/") ? w.path.includes(part) : w.path.endsWith(part))).map((w) => w.body);
+  return { route, mutations, posted: (part: string) => of("POST", part), patched: (part: string) => of("PATCH", part) };
+}
+
 describe("main.ts", () => {
   it("reopening one parent works out that parent only", async () => {
     const r = await run("issues", { action: "reopened", issue: { ...issue(73), parent_issue_url: null } }, unhandled);
@@ -137,24 +203,98 @@ describe("main.ts", () => {
   });
 
   it("reads main, .gitmodules and versions.json once a run, whatever the number of parents", async () => {
-    const sha = "d".repeat(40);
-    const r = await run("workflow_dispatch", { inputs: {} }, (_req, path) => {
-      if (path.startsWith(`${EPIC}/issues?state=open`)) return { body: [issue(73, ["bump:patch"], 1), issue(74, ["bump:patch"], 1)] };
-      if (path.startsWith(`${EPIC}/pulls?state=open&base=main`)) return { body: [] };
-      if (/^\/repos\/4rtofl\/Gasho\.Epic\/issues\/7[34]$/.test(path)) return { body: issue(Number(path.slice(-2)), ["bump:patch"], 1) };
-      if (path.startsWith(`${EPIC}/pulls?head=`)) return { body: [] };
-      if (path === "/graphql") return { body: { data: { repository: { issue: { subIssues: { nodes: [] } } } } } };
-      if (path === `${EPIC}/git/ref/heads/main`) return { body: { object: { sha } } };
-      if (path === `${EPIC}/git/commits/${sha}`) return { body: { tree: { sha: "e".repeat(40) } } };
-      if (path.startsWith(`${EPIC}/git/trees/`)) return { body: { tree: [] } };
-      if (path === `${EPIC}/contents/.gitmodules?ref=${sha}`) return { body: "" };
-      if (path === `${EPIC}/contents/versions.json?ref=${sha}`) return { body: '{ "series": "1.5", "issue": 73 }' };
-    });
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1), issue(74, ["bump:patch"], 1)], subs: [hubSub("OPEN")] });
+    const r = await run("workflow_dispatch", { inputs: {} }, gh.route);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /#74: nothing to move and no pull request/);
     for (const part of ["/git/ref/heads/main", "/contents/.gitmodules", "/contents/versions.json", "/git/trees/"]) {
       assert.equal(r.asked.filter((a) => a.includes(part)).length, 1, part);
     }
+  });
+
+  it("opens a draft with an empty commit for a parent that waits for triage (#180)", async () => {
+    const gh = fake({ parents: [issue(73, ["triage"], 0)], subs: [] });
+    const r = await run("issues", { action: "opened", issue: { ...issue(73, ["triage"], 0), parent_issue_url: null } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/git/commits"), [{ message: "submodule を更新する: 進めるものは無い（#73）\n\n#73 の sub-issue の作業で、main の submodule より先に進めるものは無い。", tree: TREE, parents: [MAIN] }]);
+    assert.deepEqual(gh.posted("/git/refs"), [{ ref: "refs/heads/epic/73", sha: NEW }]);
+    const [pr] = gh.posted("/pulls") as { draft: boolean; head: string; body: string }[];
+    assert.equal(pr.draft, true);
+    assert.equal(pr.head, "epic/73");
+    assert.match(pr.body, /\nCloses #73\n/);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
+    assert.deepEqual(gh.mutations, []);
+    assert.match(r.stdout, /auto-merge of #9: left as it is \(Draft である\)/);
+    // No sub-issues to read: the only GraphQL request is the one about auto-merge
+    assert.equal(r.asked.filter((a) => a === "POST /graphql").length, 1);
+  });
+
+  it("closes the draft of a parent whose sub-issues are all in Gasho.Epic", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:minor"], 1)], subs: [{ ...hubSub("OPEN"), repository: { name: "Gasho.Epic", defaultBranchRef: { name: "main" } } }], pull: { draft: true } });
+    const r = await run("workflow_dispatch", { inputs: { issue: "73" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.patched(`/pulls/9`), [{ state: "closed" }]);
+    assert.equal(gh.posted("/git/commits").length, 0);
+  });
+
+  it("closes the draft of a parent closed as not planned, and does not open one for an [EpicGames] parent", async () => {
+    const closed = { ...issue(73, ["bump:minor"], 1), state: "closed", state_reason: "not_planned" };
+    const gh = fake({ parents: [closed], subs: [], pull: { draft: true } });
+    const r = await run("workflow_dispatch", { inputs: { issue: "73" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.patched(`/pulls/9`), [{ state: "closed" }]);
+
+    const games = fake({ parents: [issue(73, ["EpicGames"], 2)], subs: [] });
+    const g = await run("issues", { action: "opened", issue: { ...issue(73, ["EpicGames"], 2), parent_issue_url: null } }, games.route);
+    assert.equal(g.code, 0, g.stderr);
+    assert.equal(games.posted("/pulls").length, 0);
+    assert.ok(!g.asked.includes("POST /graphql"), g.asked.join("\n"));
+  });
+
+  it("marks a bump:patch draft ready once every sub-issue is on main, and turns on auto-merge", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true } });
+    const r = await run("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")), gh.mutations.join("\n"));
+    assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), gh.mutations.join("\n"));
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.ok(!r.asked.some((a) => a.includes("/reviews")));
+  });
+
+  it("keeps a draft with the hold label, and turns no auto-merge on", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, labels: [{ name: "hold" }] } });
+    const r = await run("pull_request", { action: "labeled", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.mutations, []);
+    assert.match(r.stdout, /#9 stays a draft/);
+  });
+
+  it("turns off auto-merge when hold is put on a pull request out of draft", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, labels: [{ name: "hold" }] }, autoMergeBy: "gasho-epic" });
+    const r = await run("pull_request", { action: "labeled", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(gh.mutations.some((m) => m.includes("disablePullRequestAutoMerge")), gh.mutations.join("\n"));
+  });
+
+  it("asks the code owners for a review of a bump:minor pull request, and passes once they approve the head", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true } });
+    const r = await run("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.equal(status.state, "pending");
+    assert.match(status.description, /@4rna-y）の Approve を待つ/);
+    assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge is on while it waits");
+
+    const approved = fake({
+      parents: [issue(73, ["bump:minor"], 1)],
+      subs: [hubSub("CLOSED")],
+      pull: { draft: false, requested_reviewers: [] },
+      reviews: [{ user: { login: "4rna-y" }, state: "APPROVED", commit_id: NEW }],
+    });
+    const a = await run("pull_request_review", { action: "submitted", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, approved.route);
+    assert.equal(a.code, 0, a.stderr);
+    assert.equal((approved.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.deepEqual(approved.posted("/requested_reviewers"), []);
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {
