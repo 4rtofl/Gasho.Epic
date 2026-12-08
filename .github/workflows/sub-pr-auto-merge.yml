@@ -1,0 +1,73 @@
+# sub PR の自動マージ（#180。親は #175）。中身は scripts/sub-pr/。各リポジトリの .github/workflows/sub-pr-auto-merge.yml
+# が、自分の PR で、これを呼ぶ（README の「軽微な修正の自動マージ」）。patch-review.yml に代わる。
+#
+# - 対象：同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの。無ければ、有効にしたとたんに
+#   CI を待たずにマージされるので。#33）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、Gasho.Epic
+#   の親につながった sub-issue のもの。bump:* は問わない。ほかの PR は、人が見てマージする
+# - 対象なら、Gasho Triage の App が自動マージを有効にする。必須のチェックがもう通っていれば、すぐにマージする。App の
+#   トークンでマージするので、マージで動くほかのワークフロー（epic-notify など）も動く
+# - 本文の書き換えなどで対象でなくなれば、bot が有効にした自動マージを外す。人が有効にした自動マージには触らない
+# - Claude は呼ばない。レビューは、Gasho.Epic の submodule の更新の PR（epic/<親の番号>）でまとめてする（#175）
+#
+# pull_request_target は使わない（public なリポジトリでは GitHub が止める）。呼ぶ側は pull_request で呼ぶ。fork からの PR
+# には secret が渡らないので、動かない。PR のコードは取ってこず、Gasho.Epic の main の scripts/ だけを動かす。
+name: Sub PR auto-merge
+
+on:
+  workflow_call:
+    inputs:
+      merge-method:
+        description: squash・merge・rebase のどれでマージするか
+        type: string
+        default: squash
+    secrets:
+      app-private-key:
+        description: Gasho Triage の App の秘密鍵（TRIAGE_APP_PRIVATE_KEY）
+        required: true
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.action != 'edited' || github.event.changes.body != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: sub-pr-auto-merge-${{ github.event.pull_request.number || github.event.inputs.pr }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: 4rtofl/Gasho.Epic
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.app-private-key }}
+          owner: 4rtofl
+          # 閉じる Issue の親（Gasho.Epic の Issue）を読むので、Gasho.Epic も入れる
+          repositories: |
+            ${{ github.event.repository.name }}
+            Gasho.Epic
+          # 閉じる Issue と親を読み、自動マージを有効にしてマージする
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+      - run: node scripts/sub-pr/main.ts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SUB_PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          MERGE_METHOD: ${{ inputs.merge-method }}

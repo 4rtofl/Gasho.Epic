@@ -1,0 +1,3 @@
+# 既定のレビュアー（#180）。Epic の bot は、bump:minor・bump:major の submodule の更新の PR（epic/<親の番号>）で、
+# `*` の行の人にレビューを依頼し、その人の Approve が今のコミットに付くまで epic-acceptance を通さない。
+* @4rna-y

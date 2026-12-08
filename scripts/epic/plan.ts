@@ -8,7 +8,6 @@ export const EPIC = "Gasho.Epic";
 export const CONTEXT = "epic-acceptance";
 /** The hidden marker of the bot's pull requests. */
 export const MARKER = "<!-- gasho-epic-submodules -->";
-const BUMP_LABELS = ["bump:major", "bump:minor", "bump:patch"];
 /** The file with the series (the x.y the apps share) and the parent that set it (#14). */
 export const VERSIONS = "versions.json";
 
@@ -66,9 +65,42 @@ export function parentOfBranch(ref: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** Only parents that went through triage (or that a person gave a bump:* label) get a submodule pull request. */
-export function isHandled(parent: { state: string; labels: string[]; subIssues: number }): boolean {
-  return parent.state === "open" && parent.subIssues > 0 && parent.labels.some((l) => BUMP_LABELS.includes(l));
+/** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
+export const HOLD_LABEL = "hold";
+/** The label the issue templates put on a new issue; triage takes it off (#12). */
+export const TRIAGE_LABEL = "triage";
+
+/** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
+export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
+
+/**
+ * Whether an issue may have an Epic pull request (#180), from what the list of issues tells: open, not an `[EpicGames]`
+ * parent, and with sub-issues, or waiting for triage (the `triage` label, no sub-issues yet). reconcile then looks at
+ * where the sub-issues are (parentStance).
+ */
+export function isCandidate(parent: { state: string; title: string; labels: string[]; subIssues: number }): boolean {
+  if (parent.state !== "open" || isEpicGames(parent)) return false;
+  return parent.subIssues > 0 || parent.labels.includes(TRIAGE_LABEL);
+}
+
+/**
+ * What the bot does with a parent (#180). It keeps a draft pull request on epic/<n> from the time the parent is opened:
+ * before triage (the `triage` label and no sub-issues yet) and after, while a sub-issue is in another repository. It
+ * closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be in Gasho.Epic, and of a
+ * parent closed as not planned. Anything else (closed as completed, no sub-issues and no `triage`: a sub-issue in
+ * Gasho.Epic, an old issue) gets no pull request, and an open one fails `epic-acceptance`.
+ */
+export type Stance = { kind: "handled" } | { kind: "close"; why: string } | { kind: "skip"; why: string };
+
+export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[] }): Stance {
+  if (isEpicGames(parent)) return { kind: "close", why: "[EpicGames] の親（sub-issue が Gasho.Epic の Issue）には PR を開かない" };
+  if (parent.state !== "open") {
+    return String(parent.stateReason ?? "").toLowerCase() === "not_planned" ? { kind: "close", why: "親が not planned で閉じた" } : { kind: "skip", why: "親が閉じている" };
+  }
+  if (parent.subRepos.length > 0) {
+    return parent.subRepos.every((r) => r === EPIC) ? { kind: "close", why: "sub-issue がすべて Gasho.Epic の中にある" } : { kind: "handled" };
+  }
+  return parent.labels.includes(TRIAGE_LABEL) ? { kind: "handled" } : { kind: "skip", why: "sub-issue が無く、トリアージを待ってもいない" };
 }
 
 /** The submodules in .gitmodules: the path and the repository (the last part of the URL, without .git). */
@@ -154,6 +186,7 @@ const ref = (s: SubIssue) => `${s.repo}#${s.number}`;
 
 /** `epic-acceptance`: every sub-issue that counts is done. Not planned ones do not count. */
 export function acceptance(subs: SubIssue[]): Acceptance {
+  if (subs.length === 0) return { state: "pending", description: "sub-issue がまだ無い（トリアージを待つ）" };
   const verdicts = subs.map((s) => ({ s, v: classify(s) }));
   const counted = verdicts.filter(({ v }) => v.kind !== "excluded");
   const done = counted.filter(({ v }) => v.kind === "done").length;
@@ -215,9 +248,11 @@ export function prBody(
   changes: Change[],
   kept: { path: string; why: string }[],
   series?: SeriesChange,
+  bump?: string,
 ): string {
-  const lines = [MARKER, `#${parent.number} の sub-issue の作業が main に入ったので、submodule を更新します。`, "", `Closes #${parent.number}`, ""];
+  const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
+  if (subs.length === 0) lines.push("sub-issue はまだありません。トリアージで sub-issue が立つと、ここに並びます。");
   for (const s of subs) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
@@ -240,6 +275,15 @@ export function prBody(
     lines.push("", "## 版の系列", "");
     lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
+  lines.push("", "## マージ", "");
+  lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
+  if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  else {
+    lines.push(
+      `${bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い"}ので、Draft が外れると、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+    );
+  }
+  lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
     "",
     "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、10 分ごとの見直しで拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします。</sub>",
@@ -248,20 +292,86 @@ export function prBody(
   return lines.join("\n");
 }
 
-/** What the bot does about auto-merge on its open pull request (#81). */
-export type AutoMergeStep = { kind: "enable" } | { kind: "leave"; why: string };
+/** What the bot does about auto-merge on its open pull request (#81, #180). */
+export type AutoMergeStep = { kind: "enable" } | { kind: "disable"; why: string } | { kind: "leave"; why: string };
 
 /**
- * The bot turns on auto-merge (squash) on its own pull request whenever it is off, so the pull request merges once the
- * required checks (`scripts` and `epic-acceptance`) pass, with no one looking. It leaves it alone when someone turned it
- * on already (a person's choice of method stays), when the pull request is a draft (how a person holds it back), and
- * when the head is not the commit the bot just put there (another push came; the next run sees it).
+ * The bot turns on auto-merge (squash) on its own pull request whenever it is off, once the pull request is out of
+ * draft, so that it merges once the required checks (`scripts` and `epic-acceptance`) pass, with no one looking. For a
+ * bump:minor or bump:major parent, `epic-acceptance` waits for an approval too (gate). It leaves it alone when someone
+ * turned it on already (a person's choice of method stays), while the pull request is a draft (the bot marks it ready
+ * once every sub-issue is on main), and when the head is not the commit the bot just put there (another push came; the
+ * next run sees it). The `hold` label holds the pull request back: no auto-merge, and auto-merge on already is turned off.
  */
-export function autoMergeStep(pr: { draft: boolean; headSha: string; autoMergeBy?: string | null; autoMerge: boolean }, botHead: string): AutoMergeStep {
-  if (pr.draft) return { kind: "leave", why: "Draft なので、人が止めている" };
+export function autoMergeStep(pr: { draft: boolean; hold?: boolean; headSha: string; autoMergeBy?: string | null; autoMerge: boolean }, botHead: string): AutoMergeStep {
+  if (pr.hold) return pr.autoMerge ? { kind: "disable", why: `\`${HOLD_LABEL}\` のラベルがある` } : { kind: "leave", why: `\`${HOLD_LABEL}\` のラベルがある` };
+  if (pr.draft) return { kind: "leave", why: "Draft である" };
   if (pr.autoMerge) return { kind: "leave", why: `自動マージは、もう有効（${pr.autoMergeBy ?? "だれか"}）` };
   if (pr.headSha !== botHead) return { kind: "leave", why: `head が bot の置いたコミット（${short(botHead)}）でない` };
   return { kind: "enable" };
+}
+
+/** Whether the bot marks its draft ready for review (#180): every sub-issue that counts is on main, and no `hold`. */
+export const markReady = (pr: { draft: boolean; hold: boolean }, subs: Acceptance) => pr.draft && !pr.hold && subs.state === "success";
+
+/** Whether the parent's pull request waits for a CODEOWNERS approval: all but bump:patch (one with no bump:* too). */
+export const needsApproval = (bump: string | undefined) => bump !== "patch";
+
+/** The users the CODEOWNERS on main gives every file: the last rule for `*`. Teams are left out. */
+export function parseCodeowners(text: string): string[] {
+  let owners: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/#.*/, "").trim();
+    const [pattern, ...rest] = line.split(/\s+/);
+    if (pattern !== "*" && pattern !== "/*" && pattern !== "**") continue;
+    owners = rest.filter((o) => /^@[A-Za-z0-9-]+$/.test(o)).map((o) => o.slice(1));
+  }
+  return owners;
+}
+
+export interface Review {
+  user: string;
+  /** APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING */
+  state: string;
+  commit: string;
+}
+
+export type Approval = { kind: "approved"; by: string } | { kind: "changes_requested"; by: string } | { kind: "waiting" };
+
+/**
+ * Whether a code owner approved the head commit: the latest review (in order, as GitHub lists them) of each code owner
+ * that is not a comment. A request for changes from any of them stands until they review again; an approval of an
+ * earlier commit does not count.
+ */
+export function approvalOf(reviews: Review[], owners: string[], head: string): Approval {
+  const latest = new Map<string, Review>();
+  for (const r of reviews) {
+    const user = r.user.toLowerCase();
+    if (!owners.some((o) => o.toLowerCase() === user) || r.state === "COMMENTED" || r.state === "PENDING") continue;
+    latest.set(user, r);
+  }
+  const all = [...latest.values()];
+  const changes = all.find((r) => r.state === "CHANGES_REQUESTED");
+  if (changes) return { kind: "changes_requested", by: changes.user };
+  const approved = all.find((r) => r.state === "APPROVED" && r.commit === head);
+  return approved ? { kind: "approved", by: approved.user } : { kind: "waiting" };
+}
+
+/** `epic-acceptance` with the approval: for bump:minor and bump:major, success waits for a code owner's approval (#180). */
+export function gate(subs: Acceptance, need: boolean, approval: Approval, owners: string[]): Acceptance {
+  if (!need || subs.state !== "success") return subs;
+  if (approval.kind === "approved") return { state: "success", description: clip(`${subs.description}。@${approval.by} が Approve した`) };
+  if (approval.kind === "changes_requested") return { state: "pending", description: clip(`@${approval.by} が変更を求めた。今のコミットに Approve が付くと通る`) };
+  if (owners.length === 0) return { state: "pending", description: "Approve が要るが、CODEOWNERS に人がいない" };
+  return { state: "pending", description: clip(`今のコミットへの CODEOWNERS（${owners.map((o) => `@${o}`).join("・")}）の Approve を待つ`) };
+}
+
+/** The code owners the bot asks for a review: those not asked already and with no review of the head commit. */
+export function reviewersToRequest(owners: string[], requested: string[], reviews: Review[], head: string): string[] {
+  const lower = (s: string) => s.toLowerCase();
+  return owners.filter(
+    (o) => !requested.some((r) => lower(r) === lower(o)) && !reviews.some((r) => lower(r.user) === lower(o) && r.commit === head && r.state !== "PENDING"),
+  );
 }
 
 /**
@@ -307,6 +417,14 @@ export function scopeOf(name: string, event: any): Scope {
       const run = event.workflow_run;
       const parent = parentOfBranch(String(run?.head_branch ?? ""));
       const why = `${run?.head_branch} at ${String(run?.head_sha ?? "").slice(0, 7)}`;
+      return parent === undefined ? { kind: "none", why: `${why}: not a branch of the bot` } : { kind: "parents", parents: [parent], why };
+    }
+    case "pull_request_review":
+    case "pull_request": {
+      // An approval (or a dismissed one) and the `hold` label on an Epic pull request (#180)
+      const pr = event.pull_request;
+      const parent = pr?.head?.repo?.full_name === `${OWNER}/${EPIC}` ? parentOfBranch(String(pr?.head?.ref ?? "")) : undefined;
+      const why = `${name} ${event.action} on #${pr?.number} (${pr?.head?.ref})`;
       return parent === undefined ? { kind: "none", why: `${why}: not a branch of the bot` } : { kind: "parents", parents: [parent], why };
     }
     case "push":

@@ -1,14 +1,22 @@
 # submodule の更新の bot（#13）。中身は scripts/epic/。
 #
-# トリアージを通った（bump:* が付いた）親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった
-# sub-issue のマージのコミットに進める」コミットを 1 つ置き、PR を開く。PR のコミットには、ステータス `epic-acceptance` を
-# 付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの main に入った PR で閉じると通る。毎回 GitHub から
-# 作り直すので、何度動いても同じになる。
+# Gasho.Epic の親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった sub-issue のマージの
+# コミットに進める」コミットを 1 つ置き、PR を開く（#180）。レビューは、各リポジトリの PR（sub PR）ではなく、この PR で
+# まとめてする（#175）。毎回 GitHub から作り直すので、何度動いても同じになる。
 #
-# bot の PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる（#81）。bot が、PR の
-# 自動マージ（squash）を、切れていれば毎回、Gasho Epic の App のトークンで有効にする。チェックがもう通っていれば、すぐに
-# マージする。App のトークンでマージするので、マージで動くほかのワークフローも動く。人が有効にした自動マージには触らない。
-# 止めたいときは、PR を Draft にするか閉じる。ルールセットは変えず、App はバイパスしない。epic/ 以外の PR は人がマージする。
+# - 親の Issue が立ったら（テンプレートの `triage` が付き、sub-issue がまだ無いトリアージ前も）、空のコミットを置いて Draft の
+#   PR を開く。本文は `Closes #<親>` と sub-issue のチェックリスト
+# - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親、
+#   not planned で閉じた親の Draft の PR は閉じる
+# - PR のコミットには、ステータス `epic-acceptance` を付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの
+#   main に入った PR で閉じると通る。そうなったら、bot が Draft を外す
+# - Draft を外したら、Gasho Epic の App のトークンで、自動マージ（squash）を有効にする（切れていれば毎回。#81）。チェックが
+#   もう通っていれば、すぐにマージする。App のトークンでマージするので、マージで動くほかのワークフローも動く
+#   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる
+#   - `bump:minor`・`bump:major`：bot が CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今のコミットに CODEOWNERS
+#     の Approve が付くまで通らない。Approve が付くとマージされる
+# - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
+#   しない。epic/ 以外の PR は人がマージする
 #
 # 動くときと、作り直す親（#91）。API の上限に当たらないよう、きっかけのわかる実行は、関わる親だけを作り直す：
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
@@ -23,12 +31,16 @@
 #   これで拾う。Cloudflare の Worker（4rtofl/Gasho の infra/release-trigger）が、workflow_dispatch で起動する。GitHub
 #   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
+# - epic/<n> の PR にレビューが付いた・外された（pull_request_review）、`hold` を付け外しした（pull_request）。親 n を作り直す
 #
 # どの実行も、使った API の回数と残りの回数を、ログと job の Summary に出す。API の上限（403・429 の rate limit）に
 # 当たったら、その時点で作り直しを止め、終えなかった親をログ（警告）と Summary に出して、成功で終える。
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。workflow_run は、main のこのファイルと scripts/
 # だけを動かし、PR のコードは取ってこない。PR から読むのは、ブランチの名前とコミットだけ。
+# pull_request_review・pull_request は、PR のマージのコミットのこのファイルで動く。fork からの PR には secret が渡らず、
+# GITHUB_TOKEN も読み取りだけになるので、job は、このリポジトリの epic/ のブランチの PR のときだけ動かす。epic/ のブランチは
+# bot が main の上に作るので、このファイルは main と同じになる。scripts/ は、どのきっかけでも main のものを動かす。
 #
 # トークンは Gasho Epic の App（#86）のもの。API の上限はインストールごとに数えるので、呼び出しの多いこの bot だけを
 # Gasho Triage（トリアージと patch review）から分け、上限に当たっても、ほかの bot を止めないようにしている。
@@ -44,6 +56,11 @@ on:
     types: [completed]
   push:
     branches: [main]
+  # epic/<n> の PR の Approve（#180）と、`hold` の付け外し
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request:
+    types: [labeled, unlabeled]
   workflow_dispatch:
     inputs:
       issue:
@@ -74,7 +91,8 @@ jobs:
             -f description="Epic の submodule の更新の PR ではない" -f target_url="$RUN" --jq '"\(.context): \(.state)"'
 
   epic:
-    # ラベルは bump:* のときだけ。CI のあとは、epic/<n> の PR のときだけ
+    # Issue のラベルは bump:* のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
+    # PR のラベルは hold のときだけ
     if: >-
       (github.event_name != 'issues' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
@@ -82,7 +100,11 @@ jobs:
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.full_name == github.repository &&
-          startsWith(github.event.workflow_run.head_branch, 'epic/')))
+          startsWith(github.event.workflow_run.head_branch, 'epic/'))) &&
+      ((github.event_name != 'pull_request_review' && github.event_name != 'pull_request') ||
+        (github.event.pull_request.head.repo.full_name == github.repository &&
+          startsWith(github.event.pull_request.head.ref, 'epic/') &&
+          (github.event_name != 'pull_request' || github.event.label.name == 'hold')))
     # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。取り消された実行の親は、10 分ごとの補いが拾う
     concurrency:
       group: epic
@@ -108,7 +130,8 @@ jobs:
           client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # ブランチと PR を作り、自動マージを有効にしてマージし、各リポジトリの sub-issue と比べるコミットを読む。
+          # ブランチと PR を作り、Draft を外し、レビューを依頼し、自動マージを有効にしてマージし、各リポジトリの sub-issue と
+          # 比べるコミットを読む。
           # Issues の書き込みは、App がマージした PR の `Closes #<親>` で親の Issue を閉じるため（#102）
           permission-contents: write
           permission-pull-requests: write

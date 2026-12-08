@@ -54,7 +54,8 @@ gh api graphql \
 | bot | ワークフロー | App | secret |
 |---|---|---|---|
 | トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| 軽微な修正のレビュー（patch review） | [`patch-review.yml`](.github/workflows/patch-review.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| 軽微な修正のレビュー（patch review。各リポジトリが切り替えたら消す） | [`patch-review.yml`](.github/workflows/patch-review.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 
 ## Issue のトリアージ
@@ -71,22 +72,52 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 ## 軽微な修正の自動マージ
 
-閉じる Issue がすべて `bump:patch` の PR は、Claude がレビューし、合格なら人が見ずにマージします（#6 の作業 7）。中身は [`.github/workflows/patch-review.yml`](.github/workflows/patch-review.yml) と `scripts/review/` で、各リポジトリの `.github/workflows/patch-review.yml` が、自分の PR でこれを呼びます。
+レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの submodule の更新の PR（`epic/<親の番号>`。下の「bot が更新する」）でまとめてします（#175）。sub PR は、必須のチェックが通ると、人が見ずにマージされます（#180）。中身は [`.github/workflows/sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。
 
-- 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの `bump:patch` で、`.github/` を変えず、変えるファイルが 50 以下のものです。ほかの PR は、人が見てマージします
-- Claude（sigw 経由）が、PR と閉じる Issue と差分と変えたあとのファイルを読み、Issue の範囲に収まった軽微な修正かを決めます。bot（Gasho Triage）が、結果を PR にコメントします
-- 合格なら、bot がレビューしたコミットのまま自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、上の submodule の更新に進みます。チェックが落ちればマージされません
-- push や本文の書き換えがあると、bot は自分が有効にした自動マージを外して、レビューし直します
-- Approve は必須にしません。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしません
-- sigw は、ワークフローを動かしたのが Org のメンバーのときだけ鍵を出します。bot が push したとき（Chusai など）はレビューできないので、メンバーが Actions の「Patch review」を PR の番号を入れて手で動かします
-- Claude に読ませる内容は、手元で `GH_TOKEN=$(gh auth token) node scripts/review/main.ts prompt 4rtofl/<リポジトリ> <PR の番号>` で見られます（Claude は呼びません）
+- 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、このリポジトリの親につながった sub-issue のものです。`bump:*` は問いません。ほかの PR は、人が見てマージします
+- 対象なら、bot（Gasho Triage）が自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、下の submodule の更新に進みます。チェックが落ちればマージされません。チェックがもう通っていれば、すぐにマージします
+- 本文の書き換えなどで対象でなくなると、bot は自分が有効にした自動マージを外します。人が有効にした自動マージには触りません
+- 既定のブランチのルールセットに必須のチェックが無いと、有効にしたとたんに CI を待たずにマージされるので、対象にしません（#33）
+- Claude は呼びません。Approve も必須にしません。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしません
+- sub PR を止めたいときは、Draft にするか、自動マージを外します（bot は、push や本文の書き換え、Ready for review で動いたときに、また有効にします）
+- 手元では `GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>` で、対象かどうかと、bot がすることが見られます（何も書き換えません）
 
 入れるリポジトリでは、次を用意します。
 
-1. `.github/workflows/patch-review.yml`（Gasho.Plugins のものを写す）
-2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）と `PATCH_REVIEW_SIGW_KEY`（「Org ユーザーを識別する」にした sigw キー。トリアージの `TRIAGE_SIGW_KEY` と同じキーでよい）
+1. `.github/workflows/sub-pr-auto-merge.yml`
+
+   ```yaml
+   # sub-issue を閉じる PR の自動マージ（4rtofl/Gasho.Epic#180）。中身と対象の決まりは、4rtofl/Gasho.Epic の
+   # .github/workflows/sub-pr-auto-merge.yml と scripts/sub-pr/ にある。
+   name: Sub PR auto-merge
+
+   on:
+     pull_request:
+       types: [opened, reopened, synchronize, ready_for_review, edited]
+     workflow_dispatch:
+       inputs:
+         pr:
+           description: 見直す PR の番号
+           required: true
+           type: number
+
+   permissions: {}
+
+   jobs:
+     auto-merge:
+       uses: 4rtofl/Gasho.Epic/.github/workflows/sub-pr-auto-merge.yml@main
+       permissions:
+         contents: read
+       secrets:
+         app-private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+   ```
+
+   squash 以外でマージするリポジトリは、`with: { merge-method: merge }` を足します
+2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）。`PATCH_REVIEW_SIGW_KEY` は要りません
 3. リポジトリの設定の「Allow auto-merge」
-4. main のルールセット（PR と必須のチェック）
+4. 既定のブランチのルールセット（PR と必須のチェック）
+
+切り替えるときは、`.github/workflows/patch-review.yml` を消して、上のファイルを置きます。すべてのリポジトリが切り替えたら、このリポジトリの [`.github/workflows/patch-review.yml`](.github/workflows/patch-review.yml) と `scripts/review/`（Claude が `bump:patch` の PR をレビューする、前のやり方。#6 の作業 7）を消します。
 
 ## 版
 
@@ -116,16 +147,22 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 ### bot が更新する
 
-トリアージを通った（`bump:*` が付いた）親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が submodule を更新します。
+このリポジトリの親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が、ブランチ `epic/<親の番号>` の PR で submodule を更新します。レビューは、この PR でまとめてします（#175・#180）。
 
+- 親の Issue が立つと（テンプレートで立てて `triage` が付いた、トリアージ前のものも）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
+- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。トリアージで sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot が閉じた PR は、bot は開き直しません（要るなら、人が開き直します）
 - sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
-- bot は、ブランチ `epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置き、PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
+- bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
-- PR は、必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます（#81）。bot が、Gasho Epic の App で PR の自動マージ（squash）を有効にします（切れていれば、動くたびに有効にし直します）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。止めたいときは、PR を Draft にするか閉じます（自動マージを外すだけでは、次に bot が動くと有効に戻ります）。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
+- sub-issue がすべて main に入ると、bot が Draft を外します。そのあとは、親の `bump:*` で分かれます
+  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
+  - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
+- 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
+- 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
-- bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだときは、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
+- bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだとき（トリアージが sub-issue をつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
 
 bot には、次を用意します。
@@ -136,11 +173,12 @@ bot には、次を用意します。
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
+4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）
 
 ### 手で更新するとき
 
 - 各リポジトリでリリースしたとき（タグを打ったとき）。リリースしたコミットを指すように更新します
-- `bump:*` の付いていない親の Issue（bot を入れる前の Epic など）の作業が、関わるリポジトリのすべてで main に入ったとき
+- bot が PR を開かない親の Issue（bot を入れる前の Epic など）の作業が、関わるリポジトリのすべてで main に入ったとき
 - 上のどちらでもなくても、調べものなどで新しいコードが要るときは、手元で `git submodule update --remote` してかまいません。ただし、コミットするのは上の 2 つのときだけにします
 
 ### 守ること

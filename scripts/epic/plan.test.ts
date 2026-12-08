@@ -12,7 +12,14 @@ import {
   classify,
   commitMessage,
   epicIssueOfUrl,
-  isHandled,
+  approvalOf,
+  gate,
+  isCandidate,
+  markReady,
+  needsApproval,
+  parentStance,
+  parseCodeowners,
+  reviewersToRequest,
   issueParents,
   scopeOf,
   usageLines,
@@ -41,14 +48,36 @@ const submodules = [
   { path: "Gasho.Web", repo: "Gasho.Web" },
 ];
 
-describe("isHandled", () => {
-  it("takes open parents with sub-issues and a bump:* label", () => {
-    assert.equal(isHandled({ state: "open", labels: ["bump:minor"], subIssues: 2 }), true);
+describe("isCandidate", () => {
+  const p = (over: Partial<Parameters<typeof isCandidate>[0]> = {}) => ({ state: "open", title: "t", labels: ["bump:minor"], subIssues: 2, ...over });
+  it("takes open parents with sub-issues, with or without a bump:* label, and parents waiting for triage", () => {
+    assert.equal(isCandidate(p()), true);
+    assert.equal(isCandidate(p({ labels: [] })), true);
+    assert.equal(isCandidate(p({ labels: ["triage"], subIssues: 0 })), true);
   });
   it("leaves the rest", () => {
-    assert.equal(isHandled({ state: "open", labels: ["EpicGames"], subIssues: 2 }), false);
-    assert.equal(isHandled({ state: "closed", labels: ["bump:minor"], subIssues: 2 }), false);
-    assert.equal(isHandled({ state: "open", labels: ["bump:minor"], subIssues: 0 }), false);
+    assert.equal(isCandidate(p({ labels: ["EpicGames"] })), false);
+    assert.equal(isCandidate(p({ title: "[EpicGames] x" })), false);
+    assert.equal(isCandidate(p({ state: "closed" })), false);
+    assert.equal(isCandidate(p({ subIssues: 0 })), false);
+  });
+});
+
+describe("parentStance", () => {
+  const p = (over: Partial<Parameters<typeof parentStance>[0]> = {}) => ({ state: "open", stateReason: null, title: "t", labels: ["bump:minor"], subRepos: ["Gasho.Hub", "Gasho.Epic"], ...over });
+  it("handles an open parent with a sub-issue in another repository, and one waiting for triage", () => {
+    assert.deepEqual(parentStance(p()), { kind: "handled" });
+    assert.deepEqual(parentStance(p({ labels: ["triage"], subRepos: [] })), { kind: "handled" });
+  });
+  it("closes the draft of a parent of Gasho.Epic only, of an [EpicGames] parent and of one closed as not planned", () => {
+    assert.equal(parentStance(p({ subRepos: ["Gasho.Epic"] })).kind, "close");
+    assert.equal(parentStance(p({ labels: ["EpicGames"] })).kind, "close");
+    assert.equal(parentStance(p({ title: "[EpicGames] x", labels: [] })).kind, "close");
+    assert.equal(parentStance(p({ state: "closed", stateReason: "not_planned" })).kind, "close");
+  });
+  it("skips a parent closed as completed, and an issue with no sub-issues that waits for no triage", () => {
+    assert.equal(parentStance(p({ state: "closed", stateReason: "completed" })).kind, "skip");
+    assert.equal(parentStance(p({ subRepos: [] })).kind, "skip");
   });
 });
 
@@ -121,6 +150,9 @@ describe("acceptance", () => {
     assert.equal(acceptance([sub(), sub({ number: 2, stateReason: "DUPLICATE", closer: undefined })]).state, "failure");
     assert.equal(acceptance([sub({ stateReason: "NOT_PLANNED", closer: undefined })]).state, "failure");
   });
+  it("waits for triage while there is no sub-issue", () => {
+    assert.equal(acceptance([]).state, "pending");
+  });
   it("keeps the description within GitHub's 140 characters", () => {
     const many = Array.from({ length: 30 }, (_, i) => sub({ number: 1000 + i, closer: undefined }));
     assert.ok(acceptance(many).description.length <= 140);
@@ -149,6 +181,12 @@ describe("texts", () => {
     assert.match(body, /- \[ \] 4rtofl\/Gasho\.Web#5：画面\n/);
     assert.match(body, /- ~~4rtofl\/Gasho\.Hub#6：やめた~~/);
     assert.match(body, /\| Gasho\.Hub \| `0000000` \| \[`2222222`\]/);
+    assert.match(body, /`hold` のラベル/);
+  });
+  it("says how it merges: patch on its own, minor and major after an approval", () => {
+    assert.match(prBody(parent, [sub()], [], [], undefined, "patch"), /`bump:patch` なので、Draft が外れたあと/);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、Draft が外れると、bot が CODEOWNERS にレビューを依頼します/);
+    assert.match(prBody(parent, [], [], []), /sub-issue はまだありません/);
   });
 });
 
@@ -218,11 +256,70 @@ describe("autoMergeStep", () => {
     assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "gasho-triage" }), head).kind, "leave");
     assert.equal(autoMergeStep(pr({ autoMerge: true, autoMergeBy: "gasho-epic" }), head).kind, "leave");
   });
-  it("leaves a draft: that is how a person holds the pull request back", () => {
+  it("leaves a draft: the bot marks it ready once every sub-issue is on main", () => {
     assert.equal(autoMergeStep(pr({ draft: true }), head).kind, "leave");
+  });
+  it("holds back with the hold label: no auto-merge, and auto-merge on already goes off", () => {
+    assert.equal(autoMergeStep(pr({ hold: true }), head).kind, "leave");
+    assert.equal(autoMergeStep(pr({ hold: true, autoMerge: true, autoMergeBy: "gasho-epic" }), head).kind, "disable");
   });
   it("leaves a head the bot did not put there", () => {
     assert.equal(autoMergeStep(pr({ headSha: "d".repeat(40) }), head).kind, "leave");
+  });
+});
+
+describe("markReady", () => {
+  const done = { state: "success" as const, description: "" };
+  it("marks the draft ready once every sub-issue is on main, unless held", () => {
+    assert.equal(markReady({ draft: true, hold: false }, done), true);
+    assert.equal(markReady({ draft: true, hold: true }, done), false);
+    assert.equal(markReady({ draft: true, hold: false }, { state: "pending", description: "" }), false);
+    assert.equal(markReady({ draft: false, hold: false }, done), false);
+  });
+});
+
+describe("approval", () => {
+  const head = "c".repeat(40);
+  const old = "d".repeat(40);
+  const done = { state: "success" as const, description: "すべての sub-issue が main に入った（2/2）" };
+  it("needs an approval for all but bump:patch", () => {
+    assert.equal(needsApproval("patch"), false);
+    assert.equal(needsApproval("minor"), true);
+    assert.equal(needsApproval("major"), true);
+    assert.equal(needsApproval(undefined), true);
+  });
+  it("reads the users of the last rule for every file in CODEOWNERS", () => {
+    assert.deepEqual(parseCodeowners("# owners\n* @someone\n\n* @4rna-y @4rtofl/team # comment\ndocs/ @x\n"), ["4rna-y"]);
+    assert.deepEqual(parseCodeowners(""), []);
+  });
+  it("counts a code owner's approval of the head commit only", () => {
+    assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "approved", by: "4rna-y" });
+    assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: old }], ["4rna-y"], head), { kind: "waiting" });
+    assert.deepEqual(approvalOf([{ user: "someone", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "waiting" });
+  });
+  it("lets the latest review count, a comment aside, and a request for changes stand", () => {
+    const reviews = [
+      { user: "4rna-y", state: "APPROVED", commit: head },
+      { user: "4rna-y", state: "COMMENTED", commit: head },
+    ];
+    assert.equal(approvalOf(reviews, ["4rna-y"], head).kind, "approved");
+    assert.equal(approvalOf([...reviews, { user: "4rna-y", state: "CHANGES_REQUESTED", commit: head }], ["4rna-y"], head).kind, "changes_requested");
+    assert.equal(approvalOf([{ user: "4rna-y", state: "CHANGES_REQUESTED", commit: old }, { user: "4rna-y", state: "APPROVED", commit: head }], ["4rna-y"], head).kind, "approved");
+    assert.equal(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: head }, { user: "4rna-y", state: "DISMISSED", commit: head }], ["4rna-y"], head).kind, "waiting");
+  });
+  it("holds epic-acceptance until the approval", () => {
+    assert.equal(gate(done, true, { kind: "waiting" }, ["4rna-y"]).state, "pending");
+    assert.match(gate(done, true, { kind: "waiting" }, ["4rna-y"]).description, /@4rna-y/);
+    assert.equal(gate(done, true, { kind: "changes_requested", by: "4rna-y" }, ["4rna-y"]).state, "pending");
+    assert.equal(gate(done, true, { kind: "approved", by: "4rna-y" }, ["4rna-y"]).state, "success");
+    assert.deepEqual(gate(done, false, { kind: "waiting" }, ["4rna-y"]), done);
+    assert.equal(gate({ state: "pending", description: "1/2" }, true, { kind: "approved", by: "4rna-y" }, ["4rna-y"]).state, "pending");
+  });
+  it("asks the code owners who were not asked and did not review the head commit", () => {
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], [], head), ["4rna-y"]);
+    assert.deepEqual(reviewersToRequest(["4rna-y"], ["4rna-y"], [], head), []);
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], [{ user: "4rna-y", state: "COMMENTED", commit: head }], head), []);
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], [{ user: "4rna-y", state: "APPROVED", commit: old }], head), ["4rna-y"]);
   });
 });
 
@@ -257,6 +354,17 @@ describe("scopeOf", () => {
   it("CI on epic/<n>: parent n; on any other branch: nothing", () => {
     assert.deepEqual(scopeOf("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: "abcdef0123" } }), { kind: "parents", parents: [73], why: "epic/73 at abcdef0" });
     assert.equal(scopeOf("workflow_run", { workflow_run: { head_branch: "feat/91" } }).kind, "none");
+  });
+  it("a review or the hold label on epic/<n>: parent n; on any other pull request: nothing", () => {
+    const pr = (ref: string, repo = "4rtofl/Gasho.Epic") => ({ number: 9, head: { ref, repo: { full_name: repo } } });
+    assert.deepEqual(scopeOf("pull_request_review", { action: "submitted", pull_request: pr("epic/73") }), {
+      kind: "parents",
+      parents: [73],
+      why: "pull_request_review submitted on #9 (epic/73)",
+    });
+    assert.equal(scopeOf("pull_request", { action: "labeled", pull_request: pr("epic/73") }).kind, "parents");
+    assert.equal(scopeOf("pull_request_review", { action: "submitted", pull_request: pr("feat/1") }).kind, "none");
+    assert.equal(scopeOf("pull_request_review", { action: "submitted", pull_request: pr("epic/73", "someone/Gasho.Epic") }).kind, "none");
   });
   it("main moving: the parents with an open pull request", () => {
     assert.equal(scopeOf("push", { after: "abc" }).kind, "open-pulls");

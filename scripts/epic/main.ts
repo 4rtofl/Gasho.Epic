@@ -1,9 +1,13 @@
 // The submodule-update bot (4rtofl/Gasho.Epic#13), run by .github/workflows/epic.yml.
 //
-// For a parent issue in Gasho.Epic that went through triage (it has a bump:* label) and has sub-issues, the bot keeps
-// one pull request on the branch epic/<parent>: one commit on top of main that moves each submodule to the merge commit
-// of its last done sub-issue. The commit status `epic-acceptance` on that pull request says whether every sub-issue
-// that counts is done. Each run works the state out again from GitHub, so running it twice changes nothing.
+// For a parent issue in Gasho.Epic, the bot keeps one pull request on the branch epic/<parent>: one commit on top of
+// main that moves each submodule to the merge commit of its last done sub-issue. The pull request is where the parent's
+// work is reviewed, all at once (#175, #180): it opens as a draft when the parent is opened (an empty commit before
+// triage), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
+// one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only, and of a parent closed as
+// not planned. The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
+// and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved the head commit; the bot asks
+// them for the review. Each run works the state out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
@@ -15,14 +19,14 @@
 // For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
 // main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
-// The bot turns on auto-merge (squash) on its pull request whenever it is off (#81): it merges with no one looking once
-// the required checks (`scripts` and `epic-acceptance`) pass. A person holds it back by making it a draft or closing it;
-// auto-merge someone turned on already stays as it is (whoever it was: the Gasho Triage App, which ran this bot before
-// #86, too).
+// The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
+// looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
+// it back: the bot neither marks it ready nor turns auto-merge on, and turns off auto-merge that is on. Otherwise,
+// auto-merge someone turned on already stays as it is.
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
-//                                        (--any: also for a parent without a bump:* label, to look at it)
+//                                        (--any: also for a parent that gets no pull request, to look at it)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan).
@@ -41,7 +45,16 @@ import {
   bumpOf,
   commitMessage,
   epicIssueOfUrl,
-  isHandled,
+  HOLD_LABEL,
+  approvalOf,
+  gate,
+  isCandidate,
+  isEpicGames,
+  markReady,
+  needsApproval,
+  parentStance,
+  parseCodeowners,
+  reviewersToRequest,
   issueParents,
   mergeableNow,
   nextSeries,
@@ -55,7 +68,9 @@ import {
   usageLines,
   versionsText,
   type Acceptance,
+  type Approval,
   type Change,
+  type Review,
   type Scope,
   type SeriesChange,
   type SubIssue,
@@ -71,6 +86,7 @@ interface Issue {
   number: number;
   title: string;
   state: string;
+  state_reason?: string | null;
   html_url: string;
   labels: { name: string }[];
   sub_issues_summary?: { total: number };
@@ -83,6 +99,10 @@ interface Pull {
   body: string | null;
   merged_at: string | null;
   html_url: string;
+  draft?: boolean;
+  node_id?: string;
+  labels?: { name: string }[];
+  requested_reviewers?: { login: string }[];
   head: { sha: string; ref: string; repo: { full_name: string } | null };
 }
 
@@ -134,8 +154,11 @@ async function pullsOf(parent: number): Promise<Pull[]> {
   return app.rest<Pull[]>("GET", `${REPO}/pulls?head=${head}&state=all&sort=created&direction=desc&per_page=10`);
 }
 
-/** Turns on auto-merge (squash) on the bot's open pull request when it is off (#81), pinned to the bot's commit. */
-async function autoMerge(number: number, botHead: string, dryRun: boolean) {
+/**
+ * Turns on auto-merge (squash) on the bot's open pull request when it is off and the pull request is out of draft
+ * (#81, #180), pinned to the bot's commit. With the `hold` label, turns auto-merge off instead.
+ */
+async function autoMerge(number: number, botHead: string, hold: boolean, dryRun: boolean) {
   const data = await app.graphql<any>(
     `query($owner: String!, $name: String!, $number: Int!) {
       repository(owner: $owner, name: $name) {
@@ -146,8 +169,13 @@ async function autoMerge(number: number, botHead: string, dryRun: boolean) {
   );
   const p = data.repository.pullRequest;
   if (p.state !== "OPEN") return;
-  const step = autoMergeStep({ draft: p.isDraft, headSha: p.headRefOid, autoMerge: p.autoMergeRequest != null, autoMergeBy: p.autoMergeRequest?.enabledBy?.login }, botHead);
+  const step = autoMergeStep({ draft: p.isDraft, hold, headSha: p.headRefOid, autoMerge: p.autoMergeRequest != null, autoMergeBy: p.autoMergeRequest?.enabledBy?.login }, botHead);
   if (step.kind === "leave") return console.log(`auto-merge of #${number}: left as it is (${step.why})`);
+  if (step.kind === "disable") {
+    if (dryRun) return console.log(`would turn off auto-merge of #${number} (${step.why})`);
+    await app.graphql(`mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: p.id });
+    return console.log(`turned off auto-merge of #${number} (${step.why})`);
+  }
   if (dryRun) return console.log(`would turn on auto-merge (squash) of #${number} at ${botHead.slice(0, 7)}`);
   try {
     await app.graphql(
@@ -163,6 +191,51 @@ async function autoMerge(number: number, botHead: string, dryRun: boolean) {
   // GitHub refuses auto-merge when the required checks passed already; merge now, still only that commit.
   await app.rest("PUT", `${REPO}/pulls/${number}/merge`, { merge_method: "squash", sha: botHead });
   console.log(`merged #${number} at ${botHead.slice(0, 7)}: the required checks had passed`);
+}
+
+/** Marks the bot's draft ready for review (#180). */
+async function ready(pr: Pull, dryRun: boolean) {
+  if (dryRun) return console.log(`would mark #${pr.number} ready for review`);
+  const id = pr.node_id ?? (await app.rest<Pull>("GET", `${REPO}/pulls/${pr.number}`)).node_id;
+  await app.graphql(`mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }`, { id });
+  console.log(`marked #${pr.number} ready for review: every sub-issue is on main`);
+}
+
+/** Closes the bot's draft of a parent that gets no pull request (#180). */
+async function closeDraft(pr: Pull, why: string, dryRun: boolean) {
+  if (dryRun) return console.log(`would close ${pr.html_url} (${why})`);
+  await app.rest("PATCH", `${REPO}/pulls/${pr.number}`, { state: "closed" });
+  console.log(`closed ${pr.html_url}: ${why}`);
+}
+
+let codeowners: Promise<string[]> | undefined;
+/** The code owners of every file, from .github/CODEOWNERS on main: read once a run, and only when needed. */
+const codeownersOnce = () =>
+  (codeowners ??= mainOnce().then(async ({ sha }) => parseCodeowners((await app.text(`${REPO}/contents/.github/CODEOWNERS?ref=${sha}`)) ?? "")));
+
+/**
+ * For a parent that needs an approval (bump:minor, bump:major), once every sub-issue is on main: whether a code owner
+ * approved the head commit, and a review request to the code owners not asked yet (#180).
+ */
+async function approval(pr: Pull, head: string, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
+  const owners = await codeownersOnce();
+  const reviews: Review[] = (await app.all<{ user: { login: string } | null; state: string; commit_id: string }>(`${REPO}/pulls/${pr.number}/reviews`)).map((r) => ({
+    user: r.user?.login ?? "",
+    state: r.state,
+    commit: r.commit_id,
+  }));
+  const result = approvalOf(reviews, owners, head);
+  if (result.kind !== "approved" && !pr.draft) {
+    const ask = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head);
+    if (ask.length > 0) {
+      if (dryRun) console.log(`would ask ${ask.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
+      else {
+        await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: ask });
+        console.log(`asked ${ask.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
+      }
+    }
+  }
+  return { approval: result, owners };
 }
 
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
@@ -222,17 +295,24 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const labels = parent.labels.map((l) => l.name);
   const pulls = await pullsOf(parentNumber);
   const open = pulls.find((p) => p.state === "open");
-  if (!isHandled({ state: parent.state, labels: any ? [...labels, "bump:patch"] : labels, subIssues: parent.sub_issues_summary?.total ?? 0 })) {
-    console.log(`${tag} is not handled (open, a bump:* label and sub-issues are needed)`);
-    if (open) await setStatus(open.head.sha, { state: "failure", description: `親の ${tag} が開いていないか、bump:* か sub-issue が無い` }, parent.html_url, dryRun);
-    return;
+  // Where the sub-issues are decides whether the parent has a pull request (#180): read them only when that is open.
+  const total = parent.sub_issues_summary?.total ?? 0;
+  const subs = parent.state === "open" && total > 0 && !isEpicGames({ title: parent.title, labels }) ? await subIssues(parentNumber) : [];
+  const stance = any
+    ? ({ kind: "handled" } as const)
+    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: subs.map((s) => s.repo) });
+  if (stance.kind !== "handled") {
+    console.log(`${tag} gets no pull request: ${stance.why}`);
+    if (!open) return;
+    // Only the bot's draft is closed; a pull request out of draft (from before #180, or marked ready) only fails.
+    if (stance.kind === "close" && open.draft) return closeDraft(open, stance.why, dryRun);
+    return setStatus(open.head.sha, { state: "failure", description: `親の ${tag} には PR を開かない：${stance.why}`.slice(0, 140) }, parent.html_url, dryRun);
   }
   const latest = pulls[0];
   if (!open && latest && !latest.merged_at) {
-    return console.log(`a person closed ${latest.html_url} without merging; not opening another for ${tag}`);
+    return console.log(`${latest.html_url} was closed without merging; not opening another for ${tag}`);
   }
 
-  const subs = await subIssues(parentNumber);
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
   const changes: Change[] = [];
@@ -255,13 +335,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const next = bump === "minor" || bump === "major" ? nextSeries(now, bump, parentNumber, await seriesReleasedOnce(now.series)) : undefined;
   const series: SeriesChange | undefined = next && { from: now.series, to: next.series };
 
-  const a = acceptance(subs);
-  console.log(`${tag}: ${changes.length} submodule(s) to move, ${a.state} (${a.description})`);
-  if (changes.length === 0 && !open) return console.log(`${tag}: nothing to move and no pull request; nothing to do`);
+  const subsDone = acceptance(subs);
+  console.log(`${tag}: ${changes.length} submodule(s) to move, ${subsDone.state} (${subsDone.description})`);
 
   const branch = branchOf(parentNumber);
   const message = commitMessage(parent, changes, series);
-  // With an open pull request, the branch is rebuilt even with no changes, so it never keeps an older state.
+  // The branch is built even with no changes (#180): an empty commit on main opens the draft when the parent is opened,
+  // and an open pull request never keeps an older state.
   let headSha = open?.head.sha;
   if (dryRun) {
     console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}:\n${message}`);
@@ -289,13 +369,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   const title = prTitle(parent);
-  const body = prBody(parent, subs, changes, kept, series);
+  const body = prBody(parent, subs, changes, kept, series, bump);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);
   } else if (!open) {
     try {
-      pr = await app.rest<Pull>("POST", `${REPO}/pulls`, { title, body, head: branch, base: "main" });
+      pr = await app.rest<Pull>("POST", `${REPO}/pulls`, { title, body, head: branch, base: "main", draft: true });
       console.log(`opened ${pr.html_url}`);
     } catch (e) {
       if (!isStatus(e, 422)) throw e;
@@ -306,15 +386,33 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     await app.rest("PATCH", `${REPO}/pulls/${open.number}`, { title, body });
     console.log(`updated ${open.html_url}`);
   }
-  if (headSha) await setStatus(headSha, a, parent.html_url, dryRun);
+  if (!pr || !headSha) return; // a dry run for a parent with no pull request yet
+
+  // Out of draft once every sub-issue is on main, unless held (#180).
+  const hold = (pr.labels ?? []).some((l) => l.name === HOLD_LABEL);
+  const draft = pr.draft ?? false;
+  if (markReady({ draft, hold }, subsDone)) {
+    await ready(pr, dryRun);
+    pr = { ...pr, draft: false };
+  } else if (draft) console.log(`#${pr.number} stays a draft${hold ? ` (\`${HOLD_LABEL}\`)` : ""}`);
+
+  // bump:minor and bump:major wait for a code owner's approval of the head commit (#180).
+  let a: Acceptance = subsDone;
+  if (needsApproval(bump) && subsDone.state === "success") {
+    const { approval: got, owners } = await approval(pr, headSha, dryRun);
+    a = gate(subsDone, true, got, owners);
+  }
+  await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
-  if (pr && headSha) await autoMerge(pr.number, headSha, dryRun);
+  await autoMerge(pr.number, headSha, hold, dryRun);
 }
 
 /** Every parent to work out: the open ones the bot handles, and those whose pull request is open (to fail it if not). */
 async function allParents(): Promise<number[]> {
   const issues = await app.all<Issue>(`${REPO}/issues?state=open`);
-  const handled = issues.filter((i) => !i.pull_request && isHandled({ state: i.state, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 }));
+  const handled = issues.filter(
+    (i) => !i.pull_request && isCandidate({ state: i.state, title: i.title, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 }),
+  );
   return [...new Set([...handled.map((i) => i.number), ...(await openPullParents())])].sort((a, b) => a - b);
 }
 
