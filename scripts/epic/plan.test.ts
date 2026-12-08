@@ -5,6 +5,7 @@ import {
   acceptance,
   autoMergeStep,
   bumpOf,
+  closedBotPull,
   mergeableNow,
   nextSeries,
   parseVersions,
@@ -60,6 +61,25 @@ describe("isCandidate", () => {
     assert.equal(isCandidate(p({ title: "[EpicGames] x" })), false);
     assert.equal(isCandidate(p({ state: "closed" })), false);
     assert.equal(isCandidate(p({ subIssues: 0 })), false);
+  });
+});
+
+describe("closedBotPull", () => {
+  const pull = (body: string | null, state: string, merged_at: string | null = null) => ({ body, state, merged_at });
+  const bot = `${MARKER}\nCloses #68`;
+  it("stops a new pull request when the bot's latest was closed without merging", () => {
+    const closed = pull(bot, "closed");
+    assert.equal(closedBotPull([closed]), closed);
+    assert.equal(closedBotPull([pull("by hand", "closed"), closed]), closed);
+  });
+  it("leaves out a pull request a person opened on epic/<n> and closed (#68, #69)", () => {
+    assert.equal(closedBotPull([pull("by hand", "closed")]), undefined);
+    assert.equal(closedBotPull([pull(null, "closed")]), undefined);
+    assert.equal(closedBotPull([]), undefined);
+  });
+  it("does not stop one when the bot's latest was merged or is open", () => {
+    assert.equal(closedBotPull([pull(bot, "closed", "2026-12-07T00:00:00Z"), pull(bot, "closed")]), undefined);
+    assert.equal(closedBotPull([pull(bot, "open"), pull(bot, "closed")]), undefined);
   });
 });
 

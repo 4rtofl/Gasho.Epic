@@ -149,7 +149,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 このリポジトリの親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が、ブランチ `epic/<親の番号>` の PR で submodule を更新します。レビューは、この PR でまとめてします（#175・#180）。
 
 - 親の Issue が立つと（テンプレートで立てて `triage` が付いた、トリアージ前のものも）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
-- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。トリアージで sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot が閉じた PR は、bot は開き直しません（要るなら、人が開き直します）
+- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。トリアージで sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
 - sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
