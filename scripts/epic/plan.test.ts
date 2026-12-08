@@ -163,7 +163,11 @@ describe("texts", () => {
   const parent = { number: 18, title: "[EpicGames] 画面に版を出す" };
   const changes = [{ path: "Gasho.Hub", repo: "Gasho.Hub", from: "0".repeat(40), to: "2".repeat(40), pr: 11 }];
   it("titles the pull request after the parent", () => {
-    assert.equal(prTitle(parent), "submodule を更新する（#18）：画面に版を出す");
+    assert.equal(prTitle(parent), "画面に版を出す（#18）");
+    assert.equal(prTitle({ number: 165, title: "ホームに出す通知の種類を、設定で選べるようにする" }), "ホームに出す通知の種類を、設定で選べるようにする（#165）");
+    const long = prTitle({ number: 1, title: "あ".repeat(300) });
+    assert.equal(long.length, 200);
+    assert.ok(long.endsWith("…（#1）"));
   });
   it("writes the same commit message for the same changes", () => {
     assert.equal(commitMessage(parent, changes), commitMessage(parent, [...changes]));
