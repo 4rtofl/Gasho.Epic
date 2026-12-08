@@ -212,10 +212,12 @@ export interface Change {
 const short = (sha: string) => sha.slice(0, 7);
 const issueLink = (repo: string, n: number) => (repo === EPIC ? `#${n}` : `${OWNER}/${repo}#${n}`);
 
+/** The parent's title and number, within 200 characters: a long title is cut, the number stays. */
 export function prTitle(parent: { number: number; title: string }): string {
   const title = parent.title.replace(/^\[EpicGames\]\s*/, "");
-  const text = `submodule を更新する（#${parent.number}）：${title}`;
-  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+  const suffix = `（#${parent.number}）`;
+  const room = 200 - suffix.length;
+  return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}${suffix}`;
 }
 
 /**
