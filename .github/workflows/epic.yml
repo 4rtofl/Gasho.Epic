@@ -160,14 +160,15 @@ jobs:
 
   # review:auto の Epic の PR を、Claude で軽くレビューする（#215・#216。中身は scripts/epic/review.ts）。答えは PR にレビューの
   # コメントで書くだけで、ラベルや epic-acceptance は、答えのレビューで動く次の epic が変える。
-  # Claude は Workload Identity Federation で呼ぶ（Gasho.Plugins の UI/UX review と同じ。鍵は置かない）。job の OIDC トークンを、
-  # Anthropic の federation rule で取り替える。リポジトリの変数 ANTHROPIC_FEDERATION_RULE_ID・ANTHROPIC_ORGANIZATION_ID（と、
-  # 要るなら ANTHROPIC_SERVICE_ACCOUNT_ID・ANTHROPIC_WORKSPACE_ID）が無いとき、Claude を呼べなかったときは、そう書いて、
-  # 人のレビューに回す（epic-acceptance を誤って通さない）。
+  # Claude は sigw を通して呼ぶ。secret の EPIC_REVIEW_SIGW_API_KEY には、自動レビュー専用の普通の sigw キーと、名前を
+  # 付けた個人トークンをつないだもの（sgk_….sgu_…）を入れる。使った分は、その個人トークンの持ち主に付く。triage の
+  # 「Org ユーザーを識別する」キー（OIDC の取り替え）は使わない：この job を動かす実行の actor は、どれも bot で、
+  # GITHUB_MEMBERS にいないので断られる。secret が無いとき、Claude を呼べなかったときは、そう書いて、人のレビューに回す
+  # （epic-acceptance を誤って通さない）。
   # Claude に読ませる Issue・差分はだれでも書けるので、このトークンでは push もマージもできないようにしておく。
-  # PR のきっかけ（pull_request・pull_request_review）の実行では動かさない。その実行は PR のマージのコミットで動き、OIDC
-  # トークンの主体が main にならないので、federation rule を main の実行だけに絞れなくなる。答えの無い PR は、次の main の
-  # 実行（CI のあと・知らせ・10 分ごとの補い）が、また自動レビューに回す。
+  # PR のきっかけ（pull_request・pull_request_review）の実行では動かさない。その実行は PR のマージのコミットで動くので、
+  # secret は main の scripts と workflow でだけ使うようにする。答えの無い PR は、次の main の実行（CI のあと・知らせ・
+  # 10 分ごとの補い）が、また自動レビューに回す。
   auto-review:
     needs: epic
     if: >-
@@ -186,7 +187,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write # Workload Identity Federation で Claude を呼ぶ OIDC トークンを取るため
     steps:
       - uses: actions/checkout@v7
         with:
@@ -215,7 +215,5 @@ jobs:
           EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
           # 空なら claude-opus-5-5
           EPIC_REVIEW_MODEL: ${{ vars.EPIC_REVIEW_MODEL }}
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.EPIC_REVIEW_SIGW_API_KEY }} # sgk_….sgu_…
+          ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic

@@ -232,11 +232,14 @@ Claude を呼べないとき（下の変数が無い・呼び出しに失敗し�
 | リポジトリの変数 | 意味 |
 |---|---|
 | `EPIC_AUTO_REVIEW` | `on` で自動の側を有効にする（`review:auto` は自動レビューの approve で通る）。無い・ほかの値なら、試しに並べて走らせる |
-| `ANTHROPIC_FEDERATION_RULE_ID`・`ANTHROPIC_ORGANIZATION_ID` | Claude を Workload Identity Federation で呼ぶための federation rule（`fdrl_…`）と、Claude Console の組織の ID。秘密ではない |
-| `ANTHROPIC_SERVICE_ACCOUNT_ID`・`ANTHROPIC_WORKSPACE_ID` | 要るときだけ。rule のサービスアカウント（`svac_…`）と、rule が 2 つ以上のワークスペースにかかるときのワークスペース（`wrkspc_…`） |
 | `EPIC_REVIEW_MODEL` | 自動レビューのモデル。無ければ `claude-opus-5-5` |
 
-Claude は、Gasho.Plugins の UI/UX review と同じく、Workload Identity Federation で呼びます（鍵は置きません）。job の GitHub の OIDC トークン（audience は `https://api.anthropic.com`）を、Claude Console の federation rule で取り替えます。rule は、このリポジトリの main で動く実行のトークン（subject が `repo:4rtofl/Gasho.Epic:ref:refs/heads/main`）だけを受け入れるようにします。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。Draft を外すのは bot のきっかけ（repository_dispatch・workflow_run・Worker の workflow_dispatch）で動いた実行なので、トリアージの sigw キー（`TRIAGE_SIGW_KEY`）は使いません。
+Claude は sigw を通して呼びます（送り先は triage と同じ `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
+
+1. sigw で、目的を「Gasho Epic の自動レビュー」にした普通の sigw キーを発行する（「Org ユーザーを識別する」は入れない）。Anthropic の API キーを登録し、使えるモデルを `claude-opus-5-5`（`EPIC_REVIEW_MODEL` を使うならそれも）に絞り、月の上限額を決める
+2. 名前を付けた個人トークンを発行し、キーとつないだ `sgk_….sgu_…` を secret `EPIC_REVIEW_SIGW_API_KEY` に入れる。使った分は、その個人トークンの持ち主に付く
+
+triage の「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
 
 bot には、次を用意します。
 
@@ -247,7 +250,7 @@ bot には、次を用意します。
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
 4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）。ラベルの `review:auto`・`review:human` は、無ければ bot が作ります
-5. 自動レビューを動かすなら、上の「試しに並べて走らせる・自動の側を有効にする」のリポジトリの変数と、Claude Console の federation rule
+5. 自動レビューを動かすなら、上の「試しに並べて走らせる・自動の側を有効にする」の sigw のキー（secret `EPIC_REVIEW_SIGW_API_KEY`）と、リポジトリの変数
 
 ### 手で更新するとき
 

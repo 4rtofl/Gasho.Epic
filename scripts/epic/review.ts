@@ -5,19 +5,18 @@
 // and the bot reads the answer (lane.ts) and acts on it. With the automatic side on (EPIC_AUTO_REVIEW), an approval with
 // follow-ups also opens those issues in Gasho.Epic with `triage`.
 //
-// Claude is called through Workload Identity Federation (the job's GitHub OIDC token, exchanged for an Anthropic access
-// token), as Gasho.Plugins' UI/UX review does: no key is kept. When the variables for it are missing, or Claude fails,
-// the review says so and the pull request goes to a person (`epic-acceptance` never passes by mistake).
+// Claude is called through sigw (ANTHROPIC_BASE_URL), with a plain sigw key for this review joined to a named personal
+// token (`sgk_….sgu_…`, the secret EPIC_REVIEW_SIGW_API_KEY): the runs that ask for a review are all started by bots,
+// which sigw's OIDC exchange (the one triage uses) would refuse. When the key is missing, or Claude fails, the review
+// says so and the pull request goes to a person (`epic-acceptance` never passes by mistake).
 //
 //   node scripts/epic/review.ts <pr> <key>     review the Epic pull request <pr> about the sub PRs <key> (lane.ts reviewKey)
 //   node scripts/epic/review.ts prompt <pr>    print what Claude would read; writes nothing, calls no Claude
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token: pull requests and issues write), EPIC_AUTO_REVIEW, EPIC_REVIEW_MODEL,
-// ANTHROPIC_FEDERATION_RULE_ID, ANTHROPIC_ORGANIZATION_ID, ANTHROPIC_SERVICE_ACCOUNT_ID, ANTHROPIC_WORKSPACE_ID, and the
-// job's ACTIONS_ID_TOKEN_REQUEST_URL / ACTIONS_ID_TOKEN_REQUEST_TOKEN (permissions: id-token: write).
+// ANTHROPIC_API_KEY (the sigw key `sgk_….sgu_…`), ANTHROPIC_BASE_URL (sigw's Anthropic endpoint).
 
 import Anthropic from "@anthropic-ai/sdk";
-import { oidcFederationProvider } from "@anthropic-ai/sdk/lib/credentials/oidc-federation";
 import { appendFileSync } from "node:fs";
 import { env, github, type GitHub } from "../lib/github.ts";
 import { autoReviewActive, laneOf, parseState, reviewKey, verdictOf, type PullReview } from "./lane.ts";
@@ -27,7 +26,6 @@ import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, followupIssue, reviewBo
 const MODEL = process.env.EPIC_REVIEW_MODEL || "claude-opus-5-5";
 const ACTIVE = autoReviewActive(process.env.EPIC_AUTO_REVIEW);
 const REPO = `/repos/${OWNER}/${EPIC}`;
-const AUDIENCE = "https://api.anthropic.com";
 
 const app: GitHub = github(env("GH_TOKEN"));
 
@@ -117,38 +115,15 @@ async function gather(pr: Pull): Promise<{ input: ReviewInput; key: string; pare
   return { input: { parent: { number: parent, title: p.title, body: p.body }, subIssues, pulls }, key: reviewKey(done), parent };
 }
 
-/** A fresh GitHub OIDC token for every exchange: they live about five minutes, and Anthropic takes each one once. */
-async function githubIdentityToken(): Promise<string> {
-  const url = new URL(env("ACTIONS_ID_TOKEN_REQUEST_URL"));
-  url.searchParams.set("audience", AUDIENCE);
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${env("ACTIONS_ID_TOKEN_REQUEST_TOKEN")}` } });
-  if (!res.ok) throw new Error(`GitHub OIDC token request failed: ${res.status} ${res.statusText}`);
-  const body = (await res.json()) as { value?: unknown };
-  if (typeof body.value !== "string" || !body.value) throw new Error("GitHub OIDC token response has no value");
-  return body.value;
-}
-
-/** Why Claude cannot be called here, or undefined when everything for Workload Identity Federation is there. */
+/** Why Claude cannot be called here, or undefined when the sigw key and its endpoint are there. */
 function missingCredentials(): string | undefined {
-  const missing = ["ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID"].filter((n) => !process.env[n]);
-  if (missing.length) return `Claude を呼ぶための変数（${missing.join("・")}）が、このリポジトリに無い`;
-  if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) return "GitHub の OIDC トークンを取れない（job に `id-token: write` が無い）";
+  const missing = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"].filter((n) => !process.env[n]);
+  if (missing.length) return `Claude を呼ぶための sigw の鍵（secret \`EPIC_REVIEW_SIGW_API_KEY\`）か、その送り先（${missing.join("・")}）が無い`;
   return undefined;
 }
 
 async function askClaude(userMessage: string) {
-  const client = new Anthropic({
-    // With credentials given, the SDK reads no ANTHROPIC_API_KEY: a leftover key cannot take over.
-    credentials: oidcFederationProvider({
-      identityTokenProvider: githubIdentityToken,
-      federationRuleId: env("ANTHROPIC_FEDERATION_RULE_ID"),
-      organizationId: env("ANTHROPIC_ORGANIZATION_ID"),
-      serviceAccountId: process.env.ANTHROPIC_SERVICE_ACCOUNT_ID || undefined,
-      workspaceId: process.env.ANTHROPIC_WORKSPACE_ID || undefined,
-      baseURL: "https://api.anthropic.com",
-      fetch,
-    }),
-  });
+  const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY"), baseURL: env("ANTHROPIC_BASE_URL") });
   const message = await client.beta.messages
     .stream({
       model: MODEL,
