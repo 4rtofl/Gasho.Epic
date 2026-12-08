@@ -156,13 +156,90 @@ submodule は、追加したときや最後に更新したときのコミット�
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
 - sub-issue がすべて main に入ると、bot が Draft を外します。そのあとは、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
-  - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
+  - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
+    - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
+    - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
 - GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだとき（トリアージが sub-issue をつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
+
+### Epic の PR のレビューの振り分け
+
+`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、今までどおり、必須のチェックが通ると自動でマージされます。
+
+1. 必須の条件（H1〜H12）に 1 つでも当たれば、人のレビュー
+2. 当たらなければ、点数（S1〜S18）を足し、**5 点以上なら人のレビュー**、4 点以下なら自動レビュー
+3. 自動レビューが「人に回す」と答えたら、人のレビューに戻す（H13）
+
+| 必須の条件 | 判定のしかた |
+|---|---|
+| H1 `bump:major` | 親のラベル |
+| H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`versions.json`（この規則のファイルも）、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
+| H3 DB のスキーマ・migration | Hub `go/internal/{migrations,hubdb}` |
+| H4 protocol から名前が消えた・型が変わった | Daemon の `protocol.schema.json` を sub PR の前後で比べる（定義・プロパティ・`anyOf` の型・enum の値が消えた、必須になった、型・`$ref`・`const` が変わった）。schema を変えていなければ、protocol のファイルの消えた名前で見る |
+| H5 plugin-sdk の公開名が消えた | Web `packages/plugin-sdk/src` の export・`SDK_EXPORTS` |
+| H6 自己更新・インストーラー・リリース | `selfupdate`・`install`・`release`・`latest` など、`infra/install/`、`scripts/release*`、Daemon `daemon/src/install.rs` |
+| H7 接続の認証・接続元の制限 | Hub `go/internal/{auth,origins,netallow}`、Web `go/internal/netallow` |
+| H8 遠隔からファイル・シェルに届く経路 | Daemon `daemon/src/{media,files,folders,shells,terminal}`・`terminal-host/src`、Hub `go/internal/{media,files}`、Web `go/internal/files`、Plugins `remote-control-shell/src/daemon` |
+| H9 権限確認の答えを変える | Daemon `daemon/src/{permissions,hook_relay,tool_hold,accounts}`、または足した行に `"decision"`・`allow_always`・`bypass_permissions`・`skip_permissions`・`dangerously*` |
+| H10 workflow の権限・secret・トークン | workflow の差分に `permissions:`・`secrets.`・`id-token`・`create-github-app-token`・`contents: write`・`pull_request_target` |
+| H11 not planned で閉じた sub-issue がある | 範囲を削ったので、親の終わりの条件を満たすかは人が決める |
+| H12 途中の経過 | `hold` が付いたことがある、`epic/<n>` に bot 以外が push した、Epic の PR に人のコメントがある |
+
+| 点数 | 点 |
+|---|---|
+| S1 リリース済みのリポジトリでの本体の変更行 | 300 未満 0／1,000 未満 +1／3,000 未満 +2／それ以上 +3 |
+| S2 触ったリリース済みのリポジトリの数 | 2 つ +1／3 つ以上 +2 |
+| S3 リリースの無いリポジトリ（今は GPUI・Mobile）だけを触った | −2（リリースのタグの有無で決めるので、リリースが出たら外れる） |
+| S4 試験が少ない（リリース済みの本体が 200 行を超え、試験が本体の 15% 未満） | +1 |
+| S5 protocol に足しただけ／S6 plugin-sdk に足しただけ | 各 +1 |
+| S7 セッションの中核（Daemon `daemon/src/{launch,managed,sessions,hibernate,asleep,screen,daemon}`、Hub `go/internal/{relay,ws,store}`） | +1 |
+| S8 保存される設定／S9 リリース済みの画面（Web `apps/web/src`、Plugins `*/src/web`） | 各 +1 |
+| S10 依存の新規追加（版上げは 0）／S11 プロセスの起動／S12 ファイルの削除・上書き／S13 `unsafe`・FFI／S14 HTML に入る経路／S15 受け口の追加 | 各 +1 |
+| S16 workflow の変更（H10 でないもの）／S17 権限・資格情報の語 | 各 +1 |
+| S18 親の Issue type が Feature | +1 |
+
+- 同じ指標は、ファイルがいくつ当たっても 1 回だけ数えます。行数と語は、本体のファイルだけで数えます（試験・lock・生成物・文書は除く）。語は sub PR が足した行だけで見ます。Rust は、`#[test]` を含む hunk と、`#[cfg(test)]` の `mod tests {` から先を試験として数えます
+- Issue の本文・コメント・差分の中身は、人のレビューに回す材料にだけ使い、自動に下げる材料には使いません
+- 振り分けは、head が変わったときだけやり直します（sub PR の差分を読むと API の呼び出しが増えるため。#90・#91）。結果は PR の本文の節「レビューの振り分け」（当たった指標・点・閾値・待っているもの）と、ラベル `review:auto`・`review:human` に出ます。ラベルが無ければ、bot が作ります
+- **振り分けを変えるとき**は、ラベルを付け替えます。`review:human` を付ければ人のレビュー、`review:auto` を付ければ自動レビューになり、bot はそれに従い続けます。bot は、自分で人から自動へは変えません（自動から人へは、head が変わって規則の答えが人になったとき・自動レビューが人に回したときに変えます）
+- 手元では `GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>` で、振り分けと本文が見られます（何も書き換えません）
+
+#### 自動レビュー
+
+`review:auto` の PR は、`epic.yml` の job `auto-review`（中身は `scripts/epic/review.ts`）が、親の Issue・sub-issue・sub PR の差分を Claude に読ませて、軽くレビューします。見るのは次の 4 つだけで、書き方や命名の好みは見ません。
+
+1. 各 sub-issue の「完了の条件」を、マージされた差分が満たしているか
+2. sub-issue の「対象外」や範囲の外に手を入れていないか
+3. 新しく足した振る舞いに試験があるか
+4. リポジトリをまたぐ変更で、protocol の使い方が揃っているか
+
+答えは、Epic の PR にレビューのコメントで書きます。bot は、自分（Gasho Epic）が書いた答えだけを読みます。
+
+- **approve**：`epic-acceptance` が通り、自動マージでマージされます
+- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てて `triage` を付けます（各リポジトリの Issue は立てません）
+- **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
+
+Claude を呼べないとき（下の変数が無い・呼び出しに失敗した）は、自動レビューを飛ばしたとコメントし、人のレビューに回します。`epic-acceptance` を誤って通しません。やり直すときは、`review:auto` を付け直します。手元では `GH_TOKEN=$(gh auth token) node scripts/epic/review.ts prompt <Epic の PR の番号>` で、Claude に読ませるものが見られます（Claude は呼びません）。
+
+#### 試しに並べて走らせる・自動の側を有効にする
+
+入れ始めは、振り分けと自動レビューを走らせても、`review:auto` の PR も今までどおり CODEOWNERS の Approve を待ちます。自動レビューの答えはコメントにだけ出て、ラベルも `epic-acceptance` も変えません。人の判断と並べて見て、10 件ほどで食い違いが少なければ、リポジトリの変数で自動の側を有効にします（コードは変えません）。
+
+| リポジトリの変数 | 意味 |
+|---|---|
+| `EPIC_AUTO_REVIEW` | `on` で自動の側を有効にする（`review:auto` は自動レビューの approve で通る）。無い・ほかの値なら、試しに並べて走らせる |
+| `EPIC_REVIEW_MODEL` | 自動レビューのモデル。無ければ `claude-opus-5-5` |
+
+Claude は sigw を通して呼びます（送り先は triage と同じ `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
+
+1. sigw で、目的を「Gasho Epic の自動レビュー」にした普通の sigw キーを発行する（「Org ユーザーを識別する」は入れない）。Anthropic の API キーを登録し、使えるモデルを `claude-opus-5-5`（`EPIC_REVIEW_MODEL` を使うならそれも）に絞り、月の上限額を決める
+2. 名前を付けた個人トークンを発行し、キーとつないだ `sgk_….sgu_…` を secret `EPIC_REVIEW_SIGW_API_KEY` に入れる。使った分は、その個人トークンの持ち主に付く
+
+triage の「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
 
 bot には、次を用意します。
 
@@ -172,7 +249,8 @@ bot には、次を用意します。
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
-4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）
+4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）。ラベルの `review:auto`・`review:human` は、無ければ bot が作ります
+5. 自動レビューを動かすなら、上の「試しに並べて走らせる・自動の側を有効にする」の sigw のキー（secret `EPIC_REVIEW_SIGW_API_KEY`）と、リポジトリの変数
 
 ### 手で更新するとき
 

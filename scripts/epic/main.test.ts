@@ -30,7 +30,7 @@ const rateLimited: Reply = {
 };
 
 /** Runs main.ts for the event against a server that answers with the route; returns what it asked and printed. */
-async function run(name: string, event: unknown, route: Route) {
+async function run(name: string, event: unknown, route: Route, extra: Record<string, string> = {}) {
   const asked: string[] = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -47,7 +47,10 @@ async function run(name: string, event: unknown, route: Route) {
   const dir = mkdtempSync(join(tmpdir(), "epic-main-test-"));
   writeFileSync(join(dir, "event.json"), JSON.stringify(event));
   writeFileSync(join(dir, "summary.md"), "");
+  writeFileSync(join(dir, "output"), "");
   const env = {
+    ...extra,
+    GITHUB_OUTPUT: join(dir, "output"),
     PATH: process.env.PATH,
     GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     GH_TOKEN: "app",
@@ -62,7 +65,7 @@ async function run(name: string, event: unknown, route: Route) {
     });
   });
   server.close();
-  return { ...result, asked, summary: readFileSync(join(dir, "summary.md"), "utf8") };
+  return { ...result, asked, summary: readFileSync(join(dir, "summary.md"), "utf8"), output: readFileSync(join(dir, "output"), "utf8") };
 }
 
 /** A parent the bot does not handle (no bump:* label) and with no pull request: two requests, and it stops. */
@@ -94,10 +97,18 @@ const hubSub = (state: "OPEN" | "CLOSED") => ({
  * A small Gasho.Epic for reconcile: parents, their sub-issues, and at most one pull request (#9 on epic/<n>, its head at
  * NEW). Remembers what was written.
  */
-function fake(o: { parents: ReturnType<typeof issue>[]; subs: unknown[]; pull?: Record<string, unknown>; autoMergeBy?: string; reviews?: unknown[] }) {
+function fake(o: {
+  parents: ReturnType<typeof issue>[];
+  subs: unknown[];
+  pull?: Record<string, unknown>;
+  autoMergeBy?: string;
+  reviews?: unknown[];
+  /** The files of the sub PR Gasho.Hub#6 (#216). */
+  files?: unknown[];
+}) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
-  const pull: Record<string, any> | undefined = o.pull && { number: 9, state: "open", title: "t", body: "", merged_at: null, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/9`, node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: "epic/x", repo: { full_name: "4rtofl/Gasho.Epic" } }, ...o.pull };
+  const pull: Record<string, any> | undefined = o.pull && { number: 9, state: "open", title: "t", body: "", merged_at: null, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/9`, node_id: "PR_9", labels: [], requested_reviewers: [], user: { login: "gasho-epic[bot]", type: "Bot" }, head: { sha: NEW, ref: "epic/x", repo: { full_name: "4rtofl/Gasho.Epic" } }, ...o.pull };
   const route: Route = (req, path, body) => {
     const json = body ? JSON.parse(body) : undefined;
     if (req.method !== "GET" && path !== "/graphql") writes.push({ method: req.method ?? "", path, body: json });
@@ -109,6 +120,7 @@ function fake(o: { parents: ReturnType<typeof issue>[]; subs: unknown[]; pull?: 
     if (path === "/graphql") {
       const q: string = json.query;
       if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
+      if (q.includes("labels: timelineItems")) return { body: { data: { repository: { pullRequest: { labels: { nodes: [] }, pushes: { nodes: [] }, talk: { nodes: [] } } } } } };
       if (q.trim().startsWith("mutation")) {
         mutations.push(q);
         return { body: { data: {} } };
@@ -123,6 +135,10 @@ function fake(o: { parents: ReturnType<typeof issue>[]; subs: unknown[]; pull?: 
     if (path === `${EPIC}/contents/versions.json?ref=${MAIN}`) return { body: '{ "series": "1.5", "issue": 1 }' };
     if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
     if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
+    if (path.startsWith("/repos/4rtofl/Gasho.Hub/pulls/6/files")) return { body: o.files ?? [] };
+    if (path.startsWith("/repos/4rtofl/Gasho.Hub/releases?")) return { body: [{ draft: false }] };
+    if (path.startsWith(`${EPIC}/labels/`)) return { status: 404, body: { message: "Not Found" } };
+    if (path === `${EPIC}/labels` || path.startsWith(`${EPIC}/issues/9/labels`)) return { body: [] };
     if (path.startsWith(`${EPIC}/git/ref/heads/epic/`)) return pull ? { body: { object: { sha: NEW } } } : { status: 404, body: { message: "Not Found" } };
     if (path === `${EPIC}/git/commits/${NEW}`) return { body: { sha: NEW, tree: { sha: "0".repeat(40) }, parents: [{ sha: MAIN }], message: "old" } };
     if (path === `${EPIC}/git/commits`) return { body: { sha: NEW } };
@@ -135,7 +151,7 @@ function fake(o: { parents: ReturnType<typeof issue>[]; subs: unknown[]; pull?: 
     if (path === `${EPIC}/statuses/${NEW}`) return { body: {} };
   };
   const of = (method: string, part: string) => writes.filter((w) => w.method === method && (part.endsWith("/") ? w.path.includes(part) : w.path.endsWith(part))).map((w) => w.body);
-  return { route, mutations, posted: (part: string) => of("POST", part), patched: (part: string) => of("PATCH", part) };
+  return { route, asked: () => writes, mutations, posted: (part: string) => of("POST", part), patched: (part: string) => of("PATCH", part), deleted: (part: string) => of("DELETE", part) };
 }
 
 describe("main.ts", () => {
@@ -315,6 +331,75 @@ describe("main.ts", () => {
     assert.equal(a.code, 0, a.stderr);
     assert.equal((approved.posted("/statuses/") as { state: string }[])[0].state, "success");
     assert.deepEqual(approved.posted("/requested_reviewers"), []);
+  });
+
+  // #216: the review lanes of bump:minor and bump:major
+  const minor = (o: Partial<Parameters<typeof fake>[0]> = {}) =>
+    fake({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, ...o });
+  const ciDone = { workflow_run: { head_branch: "epic/73", head_sha: NEW } };
+  const RISKY = [{ filename: "go/internal/files/files.go", status: "modified", additions: 3, deletions: 0, patch: "@@ -1 +1 @@\n+x" }];
+  const SMALL = [{ filename: "go/internal/x/x.go", status: "modified", additions: 3, deletions: 0, patch: "@@ -1 +1 @@\n+x" }];
+
+  it("routes a bump:minor pull request by its sub PRs: a hard rule makes it review:human, shown in the body", async () => {
+    const gh = minor({ files: RISKY });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
+    assert.deepEqual(gh.posted("/labels").find((l: any) => l?.name === "review:human")?.color, "d93f0b");
+    const [body] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body.body, /## レビューの振り分け[\s\S]*H8 遠隔からマシンのファイル・シェルに届く経路/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    assert.match((gh.posted("/statuses/")[0] as { description: string }).description, /^review:human：今のコミットへの CODEOWNERS/);
+    assert.equal(r.output, "reviews=[]\n");
+  });
+
+  it("runs review:auto side by side while EPIC_AUTO_REVIEW is not on: the automatic review is asked for, the code owners still approve", async () => {
+    const gh = minor({ files: SMALL });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:auto"] }]);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    assert.match((gh.posted("/statuses/")[0] as { description: string }).description, /^review:auto（試し）：/);
+    assert.match(r.output, /^reviews=\[\{"pr":9,"parent":73,"key":"[0-9a-f]{16}","head":"f{40}"\}\]$/m);
+  });
+
+  it("with EPIC_AUTO_REVIEW on, review:auto waits for the automatic review instead of the code owners, and passes on its approval", async () => {
+    const gh = minor({ files: SMALL });
+    const r = await run("workflow_run", ciDone, gh.route, { EPIC_AUTO_REVIEW: "on" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/requested_reviewers"), []);
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.deepEqual([status.state, status.description], ["pending", "review:auto：自動レビューを待つ"]);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    const key = /"key":"([0-9a-f]{16})"/.exec(body)![1];
+
+    // The automatic review answered approve: the bot reads it (only the bot's own) and passes epic-acceptance, with the
+    // route kept from the body (no sub PR read again: the head did not change).
+    const approved = minor({
+      files: SMALL,
+      pull: { draft: false, requested_reviewers: [], body, labels: [{ name: "review:auto" }] },
+      reviews: [
+        { id: 1, user: { login: "someone", type: "User" }, state: "COMMENTED", commit_id: NEW, body: `<!-- gasho-epic-auto-review {"kind":"approve","key":"${key}","head":"x"} -->`, submitted_at: "2026-12-08T09:00:00Z" },
+        { id: 2, user: { login: "gasho-epic[bot]", type: "Bot" }, state: "COMMENTED", commit_id: NEW, body: `<!-- gasho-epic-auto-review {"kind":"approve","key":"${key}","head":"x"} -->`, submitted_at: "2026-12-08T10:00:00Z" },
+      ],
+    });
+    const a = await run("pull_request_review", { action: "submitted", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, approved.route, { EPIC_AUTO_REVIEW: "on" });
+    assert.equal(a.code, 0, a.stderr);
+    assert.equal((approved.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.ok(!a.asked.some((x) => x.includes("/pulls/6/files")), "the route was not worked out again");
+    assert.equal(a.output, "reviews=[]\n");
+
+    // The answer "a person" makes it review:human and asks the code owners (H13).
+    const human = minor({
+      files: SMALL,
+      pull: { draft: false, requested_reviewers: [], body, labels: [{ name: "review:auto" }] },
+      reviews: [{ id: 2, user: { login: "gasho-epic[bot]", type: "Bot" }, state: "COMMENTED", commit_id: NEW, body: `<!-- gasho-epic-auto-review {"kind":"human","key":"${key}","head":"x"} -->`, submitted_at: "2026-12-08T10:00:00Z" }],
+    });
+    const h = await run("pull_request_review", { action: "submitted", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, human.route, { EPIC_AUTO_REVIEW: "on" });
+    assert.equal(h.code, 0, h.stderr);
+    assert.deepEqual(human.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
+    assert.equal(human.deleted("/issues/9/labels/").length, 1);
+    assert.deepEqual(human.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {

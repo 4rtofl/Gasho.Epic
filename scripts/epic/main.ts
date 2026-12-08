@@ -18,6 +18,11 @@
 // Things every parent reads the same (main, .gitmodules, versions.json, the releases) are read once a run.
 // For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
 // main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
+// For a bump:minor or bump:major parent, once every sub-issue is on main, the bot routes the pull request to the
+// automatic review (`review:auto`) or to a person (`review:human`) by the rules of rules.ts (route.ts, lane.ts; #215,
+// #216), worked out again only when the head changes, and keeps the route in the body. review:auto pull requests are
+// handed to the next job (`auto-review`, review.ts) through the step's output `reviews`. With EPIC_AUTO_REVIEW on,
+// review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -29,9 +34,30 @@
 //                                        (--any: also for a parent that gets no pull request, to look at it)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
-// repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan).
+// repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan), EPIC_AUTO_REVIEW (`on`:
+// the automatic side is on), GITHUB_OUTPUT (where `reviews` goes).
 
 import { appendFileSync, readFileSync } from "node:fs";
+import {
+  HISTORY_QUERY,
+  LANES,
+  asksOwners,
+  autoReviewActive,
+  decideLane,
+  historyOf,
+  laneGate,
+  laneSection,
+  needsAutoReview,
+  parseState,
+  reviewKey,
+  verdictOf,
+  type Lane,
+  type LaneDecision,
+  type LaneState,
+  type PullReview,
+} from "./lane.ts";
+import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
+import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
 import {
   CONTEXT,
@@ -43,6 +69,7 @@ import {
   autoMergeStep,
   branchOf,
   bumpOf,
+  classify,
   closedBotPull,
   commitMessage,
   epicIssueOfUrl,
@@ -71,6 +98,7 @@ import {
   type Acceptance,
   type Approval,
   type Change,
+  type LaneText,
   type Review,
   type Scope,
   type SeriesChange,
@@ -92,6 +120,7 @@ interface Issue {
   labels: { name: string }[];
   sub_issues_summary?: { total: number };
   pull_request?: unknown;
+  type?: { name: string } | null;
 }
 interface Pull {
   number: number;
@@ -104,6 +133,7 @@ interface Pull {
   node_id?: string;
   labels?: { name: string }[];
   requested_reviewers?: { login: string }[];
+  user?: { login: string; type: string } | null;
   head: { sha: string; ref: string; repo: { full_name: string } | null };
 }
 
@@ -214,29 +244,174 @@ let codeowners: Promise<string[]> | undefined;
 const codeownersOnce = () =>
   (codeowners ??= mainOnce().then(async ({ sha }) => parseCodeowners((await app.text(`${REPO}/contents/.github/CODEOWNERS?ref=${sha}`)) ?? "")));
 
+interface RestReview {
+  id: number;
+  user: { login: string; type: string } | null;
+  state: string;
+  commit_id: string;
+  body: string | null;
+  submitted_at?: string;
+  html_url?: string;
+}
+
+/** The reviews of a pull request, read once per pull request a run. */
+const reviewsCache = new Map<number, Promise<RestReview[]>>();
+const reviewsOf = (number: number) => reviewsCache.get(number) ?? reviewsCache.set(number, app.all<RestReview>(`${REPO}/pulls/${number}/reviews`)).get(number)!;
+
 /**
  * For a parent that needs an approval (bump:minor, bump:major), once every sub-issue is on main: whether a code owner
- * approved the head commit, and a review request to the code owners not asked yet (#180).
+ * approved the head commit, and a review request to the code owners not asked yet (#180) when ask says so (lane.ts:
+ * not for review:auto with the automatic side on).
  */
-async function approval(pr: Pull, head: string, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
+async function approval(pr: Pull, head: string, ask: boolean, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
   const owners = await codeownersOnce();
-  const reviews: Review[] = (await app.all<{ user: { login: string } | null; state: string; commit_id: string }>(`${REPO}/pulls/${pr.number}/reviews`)).map((r) => ({
-    user: r.user?.login ?? "",
-    state: r.state,
-    commit: r.commit_id,
-  }));
+  const reviews: Review[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id }));
   const result = approvalOf(reviews, owners, head);
-  if (result.kind !== "approved" && !pr.draft) {
-    const ask = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head);
-    if (ask.length > 0) {
-      if (dryRun) console.log(`would ask ${ask.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
+  if (result.kind !== "approved" && !pr.draft && ask) {
+    const want = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head);
+    if (want.length > 0) {
+      if (dryRun) console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
       else {
-        await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: ask });
-        console.log(`asked ${ask.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
+        await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: want });
+        console.log(`asked ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
       }
     }
   }
   return { approval: result, owners };
+}
+
+// ---- The review lanes of bump:minor and bump:major (#215, #216; lane.ts, route.ts) ----
+
+/** Whether the automatic side is on (the repository variable EPIC_AUTO_REVIEW is `on`); off, it runs side by side only. */
+const ACTIVE = autoReviewActive(process.env.EPIC_AUTO_REVIEW);
+
+/** The Epic pull requests the automatic review is to look at, for the job after this one (epic.yml's `auto-review`). */
+const reviewQueue: { pr: number; parent: number; key: string; head: string }[] = [];
+
+const releasedRepos = new Map<string, Promise<boolean>>();
+/** Whether a repository has published a release (a draft does not count): S1–S4. Read once a run. */
+const repoReleasedOnce = (repo: string) =>
+  releasedRepos.get(repo) ??
+  releasedRepos
+    .set(
+      repo,
+      app.rest<{ draft: boolean }[]>("GET", `/repos/${OWNER}/${repo}/releases?per_page=10`).then((rs) => rs.some((r) => !r.draft)),
+    )
+    .get(repo)!;
+
+/** Daemon's protocol.schema.json before and after a sub PR: at the parent of its merge commit, and at the merge commit. */
+async function schemaAround(repo: string, commit: string): Promise<{ before?: string; after?: string }> {
+  const c = await app.rest<{ parents: { sha: string }[] }>("GET", `/repos/${OWNER}/${repo}/commits/${commit}`);
+  const path = `/repos/${OWNER}/${repo}/contents/${PROTOCOL_SCHEMA.path}`;
+  const parent = c.parents[0]?.sha;
+  return { before: parent ? await app.text(`${path}?ref=${parent}`) : undefined, after: await app.text(`${path}?ref=${commit}`) };
+}
+
+/** The sub PRs of the done sub-issues, each once, with the commit each merged as. */
+function donePulls(subs: SubIssue[]): { repo: string; number: number; commit: string }[] {
+  const out: { repo: string; number: number; commit: string }[] = [];
+  for (const s of subs) {
+    const v = classify(s);
+    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit });
+  }
+  return out;
+}
+
+/** Works the route out from GitHub (route.ts): the sub PRs' files, the schema, the releases and the pull request's timeline. */
+async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull): Promise<Routing> {
+  const pulls: SubPull[] = [];
+  for (const p of donePulls(subs)) {
+    const files = (await app.all<PullFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)).map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      additions: f.additions,
+      deletions: f.deletions,
+      patch: f.patch,
+    }));
+    const schema = p.repo === PROTOCOL_SCHEMA.repo && files.some((f) => f.filename === PROTOCOL_SCHEMA.path) ? await schemaAround(p.repo, p.commit) : undefined;
+    pulls.push({ repo: p.repo, number: p.number, files, schema });
+  }
+  const released: Record<string, boolean> = {};
+  for (const repo of new Set(pulls.map((p) => p.repo))) if (!NOT_AN_APP.includes(repo)) released[repo] = await repoReleasedOnce(repo);
+  const timeline = await app.graphql<any>(HISTORY_QUERY, { owner: OWNER, name: EPIC, number: pr.number });
+  return route({
+    bump,
+    issueType: parent.type?.name,
+    subs: subs.map((s) => ({ repo: s.repo, number: s.number, stateReason: s.stateReason })),
+    pulls,
+    released,
+    history: historyOf(timeline.repository.pullRequest),
+  });
+}
+
+let labelsMade: Promise<void> | undefined;
+/** Makes the labels review:auto and review:human when the repository has none yet. */
+const makeLabelsOnce = () =>
+  (labelsMade ??= (async () => {
+    for (const l of Object.values(LANES)) {
+      try {
+        await app.rest("GET", `${REPO}/labels/${encodeURIComponent(l.name)}`);
+      } catch (e) {
+        if (!isStatus(e, 404)) throw e;
+        await app.rest("POST", `${REPO}/labels`, { name: l.name, color: l.color, description: l.description });
+        console.log(`made the label ${l.name}`);
+      }
+    }
+  })());
+
+/** Puts the lane's label on the pull request and takes the other off. */
+async function setLane(pr: Pull, labels: string[], lane: Lane, dryRun: boolean) {
+  const want = LANES[lane].name;
+  const other = LANES[lane === "auto" ? "human" : "auto"].name;
+  if (labels.includes(want) && !labels.includes(other)) return;
+  if (dryRun) return console.log(`would label #${pr.number} ${want}`);
+  await makeLabelsOnce();
+  if (!labels.includes(want)) await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [want] });
+  if (labels.includes(other)) {
+    try {
+      await app.rest("DELETE", `${REPO}/issues/${pr.number}/labels/${encodeURIComponent(other)}`);
+    } catch (e) {
+      if (!isStatus(e, 404)) throw e;
+    }
+  }
+  console.log(`labeled #${pr.number} ${want}`);
+}
+
+interface LaneOutcome {
+  state: LaneState;
+  decision: LaneDecision;
+  text: LaneText;
+}
+
+/**
+ * The review lane of a bump:minor or bump:major pull request once every sub-issue is on main (#216). The route is kept in
+ * the body and worked out again only when the head changes (#90, #91: reading the sub PRs takes API requests). The
+ * label goes on before the body is written, so that a run stopped in between leaves the bot's label, not a person's.
+ */
+async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, head: string, dryRun: boolean): Promise<LaneOutcome> {
+  const prev = parseState(pr.body);
+  const key = reviewKey(donePulls(subs));
+  let routing: Routing;
+  if (prev && prev.head === head && prev.key === key) routing = prev.routing;
+  else {
+    routing = await routeOf(parent, subs, bump, pr);
+    console.log(`#${pr.number}: routed to ${routing.route} (${[...routing.hard.map((h) => h.id), ...routing.score.map((s) => `${s.id}${s.points}`)].join(" ") || "nothing hit"}; ${routing.total} points)`);
+  }
+  const bot = pr.user?.login ?? "";
+  const reviews: PullReview[] = (await reviewsOf(pr.number)).map((r) => ({
+    id: r.id,
+    user: r.user?.login ?? "",
+    userType: r.user?.type ?? "",
+    body: r.body ?? "",
+    submittedAt: r.submitted_at ?? "",
+    url: r.html_url,
+  }));
+  const labels = (pr.labels ?? []).map((l) => l.name);
+  const decision = decideLane({ routing, labels, prev, verdict: verdictOf(reviews, bot, key), now: new Date().toISOString(), active: ACTIVE });
+  await setLane(pr, labels, decision.lane, dryRun);
+  const state: LaneState = { head, routing, key, label: decision.lane, person: decision.person, personAt: decision.personAt };
+  const owners = await codeownersOnce();
+  return { state, decision, text: { section: laneSection(state, decision, { active: ACTIVE, owners }), lane: decision.lane, active: ACTIVE } };
 }
 
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
@@ -368,8 +543,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     }
   }
 
+  // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
+  // gets it on the next run (its CI starts one).
+  const lane = open && headSha && needsApproval(bump) && subsDone.state === "success" ? await reviewLane(parent, subs, bump, open, headSha, dryRun) : undefined;
+
   const title = prTitle(parent);
-  const body = prBody(parent, subs, changes, kept, series, bump);
+  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);
@@ -397,10 +576,18 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   } else if (draft) console.log(`#${pr.number} stays a draft${hold ? ` (\`${HOLD_LABEL}\`)` : ""}`);
 
   // bump:minor and bump:major wait for a code owner's approval of the head commit (#180).
+  // review:auto with the automatic side on waits for the automatic review instead (#216).
   let a: Acceptance = subsDone;
   if (needsApproval(bump) && subsDone.state === "success") {
-    const { approval: got, owners } = await approval(pr, headSha, dryRun);
+    const { approval: got, owners } = await approval(pr, headSha, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
     a = gate(subsDone, true, got, owners);
+    if (lane) {
+      a = laneGate(subsDone, a, lane.decision, { active: ACTIVE, approval: got });
+      if (needsAutoReview(lane.decision, pr.draft ?? false)) {
+        reviewQueue.push({ pr: pr.number, parent: parentNumber, key: lane.state.key, head: headSha });
+        console.log(`#${pr.number}: the automatic review is to look at it${ACTIVE ? "" : " (side by side: its answer goes in a comment only)"}`);
+      }
+    }
   }
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
@@ -459,6 +646,13 @@ function summary(lines: string[]) {
   if (file) appendFileSync(file, lines.map((l) => `${l}\n`).join(""));
 }
 
+/** Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), as a JSON list. */
+function writeReviewQueue() {
+  const file = process.env.GITHUB_OUTPUT;
+  if (file) appendFileSync(file, `reviews=${JSON.stringify(reviewQueue)}\n`);
+  if (reviewQueue.length > 0) summary(["", "### 自動レビュー", "", ...reviewQueue.map((r) => `- #${r.pr}（親 #${r.parent}、\`${r.head.slice(0, 7)}\`）`)]);
+}
+
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
   if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
@@ -503,5 +697,6 @@ async function main() {
 try {
   await main();
 } finally {
+  writeReviewQueue();
   reportUsage();
 }
