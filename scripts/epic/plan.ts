@@ -378,7 +378,7 @@ export function reviewersToRequest(owners: string[], requested: string[], review
 
 /**
  * Whether GitHub refused auto-merge because the pull request can be merged already (the required checks passed): then
- * the bot merges it now, as scripts/review does.
+ * the bot merges it now, as scripts/sub-pr does.
  */
 export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));
 

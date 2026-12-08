@@ -1,5 +1,5 @@
 // The sub PR auto-merge (4rtofl/Gasho.Epic#180), run by .github/workflows/sub-pr-auto-merge.yml, which each repository
-// calls from its own pull requests. It replaces the patch review (scripts/review): no Claude reads the pull request; the
+// calls from its own pull requests. It replaced the patch review (#6, work 7): no Claude reads the pull request; the
 // review is on the Epic pull request that moves the submodules (#175).
 //
 //   node scripts/sub-pr/main.ts           act on the pull request SUB_PR of GITHUB_REPOSITORY
