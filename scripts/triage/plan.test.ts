@@ -12,7 +12,7 @@ import {
   validateResult,
   type TriageResult,
 } from "./plan.ts";
-import { RESULT_SCHEMA, buildUserMessage } from "./prompt.ts";
+import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage } from "./prompt.ts";
 
 const answer = (over: Partial<TriageResult> = {}): TriageResult => ({
   decision: "triage",
@@ -169,5 +169,8 @@ describe("prompt", () => {
       existing: [],
     });
     assert.equal(text.match(/<\/issue>/g)?.length, 1);
+  });
+  it("asks for a Gasho.Epic sub-issue that fixes CONTRIBUTING.md when the issue changes how to contribute", () => {
+    assert.match(SYSTEM_PROMPT, /貢献の流れ[^\n]*を変えるなら、Gasho\.Epic の sub-issue を書き、その完了の条件に、Gasho\.Epic の CONTRIBUTING\.md/);
   });
 });
