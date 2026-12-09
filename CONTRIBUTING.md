@@ -12,6 +12,7 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 4. そのリポジトリにブランチを作り、PR（sub PR）を出す。必須のチェックが通ると、自動でマージされる
 5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。sub-issue がすべて閉じると、`bump:*` とレビューの振り分けに従ってマージされる
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
+7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業に `triage` を付ける。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
 ## Issue
 
