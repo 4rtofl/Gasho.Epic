@@ -124,6 +124,7 @@ import {
   type Acceptance,
   type Approval,
   type Change,
+  type ClosingPull,
   type LaneText,
   type Review,
   type Scope,
@@ -174,7 +175,7 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
             nodes { ... on ClosedEvent { closer {
               __typename
               ... on PullRequest { number merged mergedAt baseRefName mergeCommit { oid } }
-              ... on Commit { oid }
+              ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName mergeCommit { oid } } } }
             } } }
           }
         }
@@ -187,6 +188,7 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
   const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent });
   return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
+    const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
     return {
       repo: n.repository.name,
       number: n.number,
@@ -197,9 +199,10 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
       closedAt: n.closedAt ?? undefined,
       closer:
         c?.__typename === "PullRequest"
-          ? { kind: "pull_request", number: c.number, merged: c.merged, baseRefName: c.baseRefName, mergeCommit: c.mergeCommit?.oid, mergedAt: c.mergedAt ?? undefined }
+          ? pull(c)
           : c?.__typename === "Commit"
-            ? { kind: "commit", oid: c.oid }
+            // the merge commit of the closing pull request, at times (#234): classify finds the pull request in pulls
+            ? { kind: "commit", oid: c.oid, pulls: (c.associatedPullRequests?.nodes ?? []).map(pull) }
             : undefined,
     };
   });

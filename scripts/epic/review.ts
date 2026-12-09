@@ -4,7 +4,8 @@
 // asks Claude about the four light criteria (review-plan.ts), and writes the answer as a review comment
 // on the pull request. It changes no label and no status: the comment brings the Epic bot back (pull_request_review),
 // and the bot reads the answer (lane.ts) and acts on it. With the automatic side on (EPIC_AUTO_REVIEW), an approval with
-// follow-ups also opens those issues in Gasho.Epic with `triage`.
+// follow-ups also opens those issues in Gasho.Epic, without `triage` and mentioning the code owners (the `*` line of
+// .github/CODEOWNERS on main), who put `triage` on them after reading them (#257).
 //
 // Claude is called through sigw (ANTHROPIC_BASE_URL), with a plain sigw key for this review joined to a named personal
 // token (`sgk_….sgu_…`, the secret EPIC_REVIEW_SIGW_API_KEY): the runs that ask for a review are all started by bots,
@@ -22,7 +23,7 @@ import { appendFileSync } from "node:fs";
 import { env, github, type GitHub } from "../lib/github.ts";
 import { carriedForReview, parseCarry } from "./carry.ts";
 import { autoReviewActive, laneOf, parseState, reviewKey, verdictOf, type PullReview } from "./lane.ts";
-import { EPIC, OWNER, classify, parentOfBranch, type SubIssue } from "./plan.ts";
+import { EPIC, OWNER, classify, parentOfBranch, parseCodeowners, type SubIssue } from "./plan.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, followupIssue, reviewBody, skippedBody, validateResult, type ReviewInput, type ReviewMeta } from "./review-plan.ts";
 
 const MODEL = process.env.EPIC_REVIEW_MODEL || "claude-opus-5-5";
@@ -206,8 +207,9 @@ async function review(number: number, wantKey: string) {
   const { result, model } = answer;
   const opened: { number: number; title: string }[] = [];
   if (result.verdict === "approve_with_followups" && ACTIVE) {
+    const owners = parseCodeowners((await app.text(`${REPO}/contents/.github/CODEOWNERS?ref=main`)) ?? "");
     for (const f of result.followups) {
-      const issue = await app.rest<{ number: number; title: string }>("POST", `${REPO}/issues`, followupIssue(f, number, parent));
+      const issue = await app.rest<{ number: number; title: string }>("POST", `${REPO}/issues`, followupIssue(f, number, parent, owners));
       opened.push({ number: issue.number, title: issue.title });
       console.log(`opened #${issue.number}: ${issue.title}`);
     }

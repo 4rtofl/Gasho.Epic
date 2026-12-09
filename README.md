@@ -23,29 +23,9 @@ git clone --recurse-submodules https://github.com/4rtofl/Gasho.Epic.git
 
 clone 済みなら、`git submodule update --init` で、このリポジトリが指すコミットに合わせます。
 
-## Issue の分け方
+## 貢献する
 
-- 変更は、どのリポジトリのものでも、1 つのリポジトリの中で閉じるものでも、このリポジトリの Issue から始めます（[#6](https://github.com/4rtofl/Gasho.Epic/issues/6)）。各リポジトリには Issue を立てません
-- このリポジトリの Issue が親になり、各リポジトリでの作業を sub-issue としてつなぎます。sub-issue は、トリアージの bot（下の「Issue のトリアージ」）が立てます。順番と、どのリポジトリが先に入るかは、親の Issue に書きます
-- 他のリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名をつけて書きます。`#1` だけだと、このリポジトリの Issue を指します
-
-## Issue を担当する
-
-Issue に取りかかるときは、その Issue に自分を Assign し、ステータスを「In progress」にします。誰がどれを進めているかを、Issue の一覧から分かるようにするためです。
-
-- 対象は、作業する sub-issue です（`4rtofl/Gasho.Daemon#87` など）。親の Issue（このリポジトリの Issue）も、最初の sub-issue に取りかかるときに、同じようにします
-- ステータスは Issue の「Status」（Backlog・Todo・In progress・In review）で、組織 4rtofl のどのリポジトリでも同じ値を使います
-
-コマンドで行うときは、次のようにします（`<リポジトリ>` と `<番号>` を置き換える）。
-
-```sh
-gh issue edit <番号> -R 4rtofl/<リポジトリ> --add-assignee @me
-gh api graphql \
-  -f query='mutation($issue: ID!) { setIssueStatus(input: {issueId: $issue, statusId: "IS_kgAE"}) { clientMutationId } }' \
-  -f issue="$(gh issue view <番号> -R 4rtofl/<リポジトリ> --json id -q .id)"
-```
-
-`IS_kgAE` は「In progress」の ID です。ほかの値の ID は、`gh api graphql -f query='{ organization(login: "4rtofl") { planningStatuses(first: 20) { nodes { id name } } } }'` で見られます。
+Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。7 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
 ## bot と GitHub App
 
@@ -59,7 +39,7 @@ gh api graphql \
 
 ## Issue のトリアージ
 
-Issue は、テンプレート（「変更の提案」「不具合」）から立てます。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
+Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
 
 - 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
 - 変更が要るリポジトリごとに sub-issue を立て、この Issue につなぐ。sub-issue にも同じ `bump:*` を付ける。すでに sub-issue があるリポジトリには、立てない
@@ -69,7 +49,7 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
 
-## 軽微な修正の自動マージ
+## sub PR の自動マージ
 
 レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの submodule の更新の PR（`epic/<親の番号>`。下の「bot が更新する」）でまとめてします（#175）。sub PR は、必須のチェックが通ると、人が見ずにマージされます（#180）。中身は [`.github/workflows/sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。
 
@@ -111,7 +91,6 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
          app-private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
    ```
 
-   squash 以外でマージするリポジトリは、`with: { merge-method: merge }` を足します
 2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）
 3. リポジトリの設定の「Allow auto-merge」
 4. 既定のブランチのルールセット（PR と必須のチェック）
@@ -133,7 +112,7 @@ Issue は、テンプレート（「変更の提案」「不具合」）から�
 
 ### 系列を上げる
 
-系列は手で書き換えません。`bump:minor`・`bump:major` の親の Issue の submodule の更新の PR（上の「bot が更新する」）に、bot が系列を上げる変更を入れます。
+系列は手で書き換えません。`bump:minor`・`bump:major` の親の Issue の submodule の更新の PR（下の「bot が更新する」）に、bot が系列を上げる変更を入れます。
 
 - `bump:minor` は y を上げ、`bump:major` は x を上げて y を 0 にします。`bump:patch` では上げません
 - 系列が上がるのは、その PR が main に入ったとき、つまり sub-issue の作業がすべて各リポジトリの main に入ったあとです
@@ -233,8 +212,10 @@ Epic の PR は、submodule を自分の sub PR のマージのコミットま�
 
 答えは、Epic の PR にレビューのコメントで書きます。bot は、自分（Gasho Epic）が書いた答えだけを読みます。
 
+観点ごとに、ok・gap（🟡、足りない所や確かめきれない所）・problem（❌）・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人に回すのは、problem があるとき、データの中に approve に誘う文があるとき、4 つの観点のどれかに答えていないときだけです。Claude がそれ以外で「人に回す」と答えても、bot は gap の notes を追いかけの Issue にして受け入れます（#273）。実機での確認や CI の結果は材料に無いので、それが無いことは gap にも problem にもしません。
+
 - **approve**：`epic-acceptance` が通り、自動マージでマージされます
-- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てて `triage` を付けます（各リポジトリの Issue は立てません）
+- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `triage` を付けず、本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます。その人が中身を見て、進めるなら `triage` を付け、要らなければ not planned で閉じます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです（#257。bot が付けたラベルでは、もともと triage.yml は動きません）
 - **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
 
 Claude を呼べないとき（下の変数が無い・呼び出しに失敗した）は、自動レビューを飛ばしたとコメントし、人のレビューに回します。`epic-acceptance` を誤って通しません。やり直すときは、`review:auto` を付け直します。手元では `GH_TOKEN=$(gh auth token) node scripts/epic/review.ts prompt <Epic の PR の番号>` で、Claude に読ませるものが見られます（Claude は呼びません）。
@@ -268,9 +249,10 @@ bot には、次を用意します。
 
 ### 手で更新するとき
 
-- 各リポジトリでリリースしたとき（タグを打ったとき）。リリースしたコミットを指すように更新します
 - bot が PR を開かない親の Issue（bot を入れる前の Epic など）の作業が、関わるリポジトリのすべてで main に入ったとき
-- 上のどちらでもなくても、調べものなどで新しいコードが要るときは、手元で `git submodule update --remote` してかまいません。ただし、コミットするのは上の 2 つのときだけにします
+- 調べものなどで新しいコードが要るときは、手元で `git submodule update --remote` してかまいません。ただし、コミットするのは上のときだけにします
+
+各リポジトリでリリースしたときに、submodule を手で更新することはしません。向きは逆で、リリースは、このリポジトリの main の submodule が指すコミットから出ます（下の「リリース」）。そのため、手で更新した PR がマージされると、進めた submodule は、次の 15 分ごとの起動でリリースに出ます。
 
 ### 守ること
 
@@ -287,4 +269,58 @@ git diff --submodule=log                            # 取りこむコミット�
 git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
 ```
 
-コミットの本文と PR には、更新した理由（親の Issue の番号か、リリースの版）を書きます。main には直接 push せず、PR にします。
+コミットの本文と PR には、更新した理由（親の Issue の番号）を書きます。main には直接 push せず、PR にします（main のルールセットが、PR を通さない push を断ります）。
+
+## リリース
+
+リリースは、このリポジトリの main の submodule が指すコミット（gitlink）からだけ出ます（#232）。sub PR が各リポジトリの main に入っても、gitlink を進める Epic の PR がマージされるまでは出ません。レビューを Epic の PR でまとめてするので（#175）、レビューを待たずに公開されないようにするためです。
+
+1. sub PR が、各リポジトリの main に入る。この時点では、リリースに出ない
+2. bot が、Epic の PR（`epic/<親の番号>`）で submodule を sub PR のマージのコミットに進める
+3. Epic の PR が、`bump:*` とレビューの振り分けに従ってマージされ、main の gitlink が進む
+4. Cloudflare の Worker（4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）が、15 分ごとに、リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` を起動する。Gasho.Mobile は、まだリリースを出していない
+5. 各リポジトリの `scripts/release.ts` が、`https://api.github.com/repos/4rtofl/Gasho.Epic/contents/<submodule のパス>` から gitlink を読み、前のタグから gitlink のコミットまでを見て、上の「版」の決まりで次の版があれば、gitlink のコミットにタグを打ってタグだけを push し、リリースを出す。各リポジトリの main にはコミットを push しない
+
+- gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink のコミットの祖先でないときは、何も出さずに成功で終わり、gitlink が進むのを待ちます
+- リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます（分かるときだけ）
+- 細かい動きは、各リポジトリの README の「リリース」の節にあります
+
+### チャネル（Beta と Stable）
+
+利用者に届く版は、Beta と Stable の 2 つのチャネルに分けます（#261）。既定は Beta です。
+
+- Beta：上の流れで出た版を、そのまま届けます。版は `x.y.z` のままで、`-beta` は付けません。各リポジトリの Worker の `/<アプリ>/latest.json` は、GitHub の `releases/latest` を返すので、pre-release は届きません
+- Stable：ルートの [`stable.json`](stable.json) に書いた版の組を届けます。Beta で配った版の組を、人が選んで格上げします。Stable 用にビルドし直すことはしません
+
+`stable.json` は次の形です。`epic` は Gasho.Epic の main のコミット（40 桁）で、各版は、そのコミットの時点で出ていた版です。
+
+```json
+{
+  "epic": "942901198a0aaa6b202ee6242f51c981ec62558c",
+  "daemon": "1.42.0",
+  "hub": "1.42.0",
+  "web": "1.42.0"
+}
+```
+
+CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。ひとつでも違えば落ちます。
+
+- `epic` が、Gasho.Epic の main の祖先のコミットであること
+- 4rtofl/Gasho.Daemon の `daemon-v<版>`、4rtofl/Gasho.Hub の `hub-v<版>`、4rtofl/Gasho.Web の `web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
+- 各版が、`epic` のコミットの時点で出ていた中身の版であること。リリースのタグは、その時の main の gitlink のコミットに打たれます。そこで、`epic` のコミットの gitlink の履歴（同じコミットも含む）にタグがあるリリースのうち、下書きでも pre-release でもない一番新しいものを探し、書いた版のタグのコミットがそれと同じコミットであることを求めます
+  - 比べるのは版の番号ではなく、タグのコミットです。変更の無いリポジトリでも系列が上がると、同じコミットに次の版が出ます（例：1.42.0 と 1.43.0。#291）。同じコミットの版なら、どれを書いても通ります。`epic` のあとで同じコミットに出た版でも通ります
+  - `epic` にしたコミットにまだタグが打たれていなければ、一つ前のリリースのコミットの版が求められます
+  - 中身が古すぎる版（一番新しいリリースより前のコミット）と、新しすぎる版（gitlink の履歴に無いコミット）は落ちます。落ちたときは、正しいコミットと、そのコミットに出た版を示します
+
+手元では `GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` で確かめられます。
+
+#### Stable を Publish する
+
+Publish は人が手で行います。いつ、どの組を出すかの基準や、Publish する bot は作りません。
+
+1. 格上げする Gasho.Epic の main のコミットを選ぶ。Beta で、その組を使って確かめたものにする
+2. そのコミットの時点で出ていた版を調べる。各リポジトリのリリースのうち、タグがそのコミットの gitlink の履歴にあり、下書きでも pre-release でもない一番新しいもののコミットに出た版を選ぶ。同じコミットにいくつか版があれば、どれでもよい（中身は同じ）。`stable.json` に書いて `node scripts/stable/main.ts` を走らせれば、違うときに正しいコミットとその版を教えてくれる
+3. `stable.json` を書き換える PR を出す。本文には、前の Stable から入る Epic の PR を書く（`git log --oneline <前の epic>..<新しい epic>` で、Gasho.Epic の main に入った PR が並ぶ）
+4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
+
+前の組に戻す PR も出せます（新しく入れる人に前の組を配りたいとき）。CI はそれを止めません。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。

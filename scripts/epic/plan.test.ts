@@ -130,6 +130,29 @@ describe("classify", () => {
   });
   it("does not count an issue closed by a commit pushed to main: only a merged pull request counts", () => {
     assert.equal(classify(sub({ closer: { kind: "commit", oid: "b".repeat(40) } })).kind, "closed_without_merge");
+    assert.equal(classify(sub({ closer: { kind: "commit", oid: "b".repeat(40), pulls: [] } })).kind, "closed_without_merge");
+  });
+  it("counts a closer that is the merge commit of a pull request merged into the default branch, as that pull request (#234)", () => {
+    // Gasho.Daemon#148: closed by #155, with #155's merge commit recorded as the closer
+    const oid = "dbd9b74b0a3d2a11683351e72e1dad6495fc5220";
+    const pulls = [
+      { kind: "pull_request" as const, number: 160, merged: false, baseRefName: "main" },
+      { kind: "pull_request" as const, number: 155, merged: true, baseRefName: "main", mergeCommit: oid, mergedAt: "2026-12-08T13:49:54Z" },
+    ];
+    assert.deepEqual(classify(sub({ closedAt: "2026-12-08T13:49:56Z", closer: { kind: "commit", oid, pulls } })), {
+      kind: "done",
+      commit: oid,
+      at: "2026-12-08T13:49:54Z",
+      pr: 155,
+    });
+  });
+  it("does not count a commit whose pull requests did not merge it into the default branch", () => {
+    const oid = "b".repeat(40);
+    const closer = (p: object) => ({ kind: "commit" as const, oid, pulls: [{ kind: "pull_request" as const, number: 7, merged: true, baseRefName: "main", mergeCommit: oid, ...p }] });
+    // the commit is only in the pull request (a later merge commit), into another branch, or the pull request is open
+    assert.equal(classify(sub({ closer: closer({ mergeCommit: "c".repeat(40) }) })).kind, "closed_without_merge");
+    assert.equal(classify(sub({ closer: closer({ baseRefName: "dev" }) })).kind, "closed_without_merge");
+    assert.equal(classify(sub({ closer: closer({ merged: false, mergeCommit: undefined }) })).kind, "closed_without_merge");
   });
   it("leaves only not planned out: a duplicate still counts, and has no merged pull request", () => {
     assert.equal(classify(sub({ stateReason: "NOT_PLANNED", closer: undefined })).kind, "excluded");

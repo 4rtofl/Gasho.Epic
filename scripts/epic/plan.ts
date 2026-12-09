@@ -127,9 +127,21 @@ export function parseGitmodules(text: string): { path: string; repo: string }[] 
   return out;
 }
 
-export type Closer =
-  | { kind: "pull_request"; number: number; merged: boolean; baseRefName: string; mergeCommit?: string; mergedAt?: string }
-  | { kind: "commit"; oid: string };
+export interface ClosingPull {
+  kind: "pull_request";
+  number: number;
+  merged: boolean;
+  baseRefName: string;
+  mergeCommit?: string;
+  mergedAt?: string;
+}
+
+/**
+ * Who closed a sub-issue. GitHub sometimes records the merge commit of the closing pull request instead of the pull
+ * request itself (#234: Gasho.Daemon#148, closed by #155, has its merge commit as closer); `pulls` are the pull
+ * requests that commit belongs to.
+ */
+export type Closer = ClosingPull | { kind: "commit"; oid: string; pulls?: ClosingPull[] };
 
 export interface SubIssue {
   repo: string;
@@ -148,18 +160,22 @@ export type Verdict =
   | { kind: "excluded" }
   | { kind: "closed_without_merge" };
 
+/** A pull request merged into the default branch, whose merge commit is `commit` when given. */
+function mergedInto(p: ClosingPull, branch: string, commit?: string): p is ClosingPull & { mergeCommit: string } {
+  return p.merged && !!p.mergeCommit && p.baseRefName === branch && (commit === undefined || p.mergeCommit === commit);
+}
+
 /**
- * Where a sub-issue stands. Done: closed by a pull request merged into the repository's default branch (#13). Not
- * planned: left out. Anything else that is closed (by hand, by a commit pushed to main, as a duplicate) has no merged
+ * Where a sub-issue stands. Done: closed by a pull request merged into the repository's default branch (#13), or by
+ * the merge commit of one (#234). Not planned: left out. Anything else that is closed (by hand, by a commit pushed to main, as a duplicate) has no merged
  * pull request, and `epic-acceptance` fails until it is closed by one, or as not planned.
  */
 export function classify(s: SubIssue): Verdict {
   if (s.state === "OPEN") return { kind: "open" };
   if (s.stateReason === "NOT_PLANNED") return { kind: "excluded" };
   const c = s.closer;
-  if (c?.kind === "pull_request" && c.merged && c.mergeCommit && c.baseRefName === s.defaultBranch) {
-    return { kind: "done", commit: c.mergeCommit, at: c.mergedAt ?? s.closedAt ?? "", pr: c.number };
-  }
+  const p = c?.kind === "commit" ? c.pulls?.find((p) => mergedInto(p, s.defaultBranch, c.oid)) : c;
+  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number };
   return { kind: "closed_without_merge" };
 }
 
