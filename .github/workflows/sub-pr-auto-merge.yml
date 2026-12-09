@@ -1,5 +1,5 @@
 # sub PR の自動マージ（#180。親は #175）。中身は scripts/sub-pr/。各リポジトリの .github/workflows/sub-pr-auto-merge.yml
-# が、自分の PR で、これを呼ぶ（README の「軽微な修正の自動マージ」）。前の patch-review.yml に代わった。
+# が、自分の PR で、これを呼ぶ（README の「sub PR の自動マージ」）。前の patch-review.yml に代わった。
 #
 # - 対象：同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの。無ければ、有効にしたとたんに
 #   CI を待たずにマージされるので。#33）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、Gasho.Epic

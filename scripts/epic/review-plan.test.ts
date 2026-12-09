@@ -79,6 +79,21 @@ describe("the review the bot writes", () => {
 
   it("does not let Claude's text ping people or hide a marker", () => {
     assert.equal(quiet("@a <!-- x -->"), "@​a &lt;!-- x -->");
-    assert.deepEqual(followupIssue({ title: "t", body: "b" }, 5, 4).labels, ["triage"]);
+    assert.doesNotMatch(followupIssue({ title: "t", body: "@a で" }, 5, 4, ["4rna-y"]).body, /@a /);
+  });
+
+  it("opens a follow-up without triage, and mentions the code owners so that a person reads it first (#257)", () => {
+    const issue = followupIssue({ title: "試験を足す", body: "b" }, 5, 4, ["4rna-y", "someone"]);
+    assert.deepEqual(issue.labels, []);
+    assert.equal(issue.title, "試験を足す");
+    assert.match(issue.body, /^@4rna-y @someone bot が立てたので、`triage` を付けていません。/m);
+    assert.match(issue.body, /#4 の Epic の PR（#5）/);
+  });
+
+  it("says so when CODEOWNERS has nobody for every file", () => {
+    const issue = followupIssue({ title: "t", body: "b" }, 5, 4, []);
+    assert.deepEqual(issue.labels, []);
+    assert.doesNotMatch(issue.body, /@/);
+    assert.match(issue.body, /`\*` の行に人がいない/);
   });
 });
