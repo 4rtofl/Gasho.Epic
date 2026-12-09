@@ -268,3 +268,40 @@ git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink のコミットの祖先でないときは、何も出さずに成功で終わり、gitlink が進むのを待ちます
 - リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます（分かるときだけ）
 - 細かい動きは、各リポジトリの README の「リリース」の節にあります
+
+### チャネル（Beta と Stable）
+
+利用者に届く版は、Beta と Stable の 2 つのチャネルに分けます（#261）。既定は Beta です。
+
+- Beta：上の流れで出た版を、そのまま届けます。版は `x.y.z` のままで、`-beta` は付けません。各リポジトリの Worker の `/<アプリ>/latest.json` は、GitHub の `releases/latest` を返すので、pre-release は届きません
+- Stable：ルートの [`stable.json`](stable.json) に書いた版の組を届けます。Beta で配った版の組を、人が選んで格上げします。Stable 用にビルドし直すことはしません
+
+`stable.json` は次の形です。`epic` は Gasho.Epic の main のコミット（40 桁）で、各版は、そのコミットの時点で出ていた版です。
+
+```json
+{
+  "epic": "942901198a0aaa6b202ee6242f51c981ec62558c",
+  "daemon": "1.42.0",
+  "hub": "1.42.0",
+  "web": "1.42.0"
+}
+```
+
+CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。ひとつでも違えば落ちます。
+
+- `epic` が、Gasho.Epic の main の祖先のコミットであること
+- 4rtofl/Gasho.Daemon の `daemon-v<版>`、4rtofl/Gasho.Hub の `hub-v<版>`、4rtofl/Gasho.Web の `web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
+- 各版が、`epic` のコミットの時点で出ていた版であること。リリースのタグは、その時の main の gitlink のコミットに打たれます。そこで、`epic` のコミットの gitlink の履歴（同じコミットも含む）にタグがあるリリースのうち、下書きでも pre-release でもない一番新しいものと一致することを求めます。`epic` にしたコミットにまだタグが打たれていなければ、一つ前の版が求められます
+
+手元では `GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` で確かめられます。
+
+#### Stable を Publish する
+
+Publish は人が手で行います。いつ、どの組を出すかの基準や、Publish する bot は作りません。
+
+1. 格上げする Gasho.Epic の main のコミットを選ぶ。Beta で、その組を使って確かめたものにする
+2. そのコミットの時点で出ていた版を調べる。各リポジトリのリリースのうち、タグがそのコミットの gitlink の履歴にあり、下書きでも pre-release でもない一番新しいもの。`stable.json` に書いて `node scripts/stable/main.ts` を走らせれば、違うときに正しい版を教えてくれる
+3. `stable.json` を書き換える PR を出す。本文には、前の Stable から入る Epic の PR を書く（`git log --oneline <前の epic>..<新しい epic>` で、Gasho.Epic の main に入った PR が並ぶ）
+4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
+
+前の組に戻す PR も出せます（新しく入れる人に前の組を配りたいとき）。CI はそれを止めません。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。
