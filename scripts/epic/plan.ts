@@ -261,7 +261,17 @@ export interface LaneText {
   active: boolean;
 }
 
-/** The pull request's body: what closes, the acceptance checklist, what moves, and (lane) how it is reviewed. */
+/**
+ * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
+ * whether any of it waits for another Epic's approval, and the own sub PRs another Epic pull request put in main first.
+ */
+export interface CarryText {
+  section: string;
+  pending: boolean;
+  earlier: { repo: string; pr: number; by: number }[];
+}
+
+/** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and (lane) how it is reviewed. */
 export function prBody(
   parent: { number: number; title: string },
   subs: SubIssue[],
@@ -270,6 +280,7 @@ export function prBody(
   series?: SeriesChange,
   bump?: string,
   lane?: LaneText,
+  carry?: CarryText,
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -277,7 +288,10 @@ export function prBody(
   for (const s of subs) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
-    if (v.kind === "done") lines.push(`- [x] ${link}：${s.title}（${OWNER}/${s.repo}#${v.pr} で main に入った）`);
+    if (v.kind === "done") {
+      const by = carry?.earlier.find((e) => e.repo === s.repo && e.pr === v.pr)?.by;
+      lines.push(`- [x] ${link}：${s.title}（${OWNER}/${s.repo}#${v.pr} で main に入った${by ? `。#${by} で先に main の gitlink に入った` : ""}）`);
+    }
     else if (v.kind === "open") lines.push(`- [ ] ${link}：${s.title}`);
     else if (v.kind === "excluded") lines.push(`- ~~${link}：${s.title}~~（not planned で閉じたので、数えない）`);
     else lines.push(`- [ ] ${link}：${s.title}（閉じたが、main に入った PR が無い。PR で閉じ直すか、not planned にする）`);
@@ -292,6 +306,7 @@ export function prBody(
     }
   }
   for (const k of kept) lines.push(`- ${k.path} は進めない：${k.why}`);
+  if (carry?.section) lines.push("", carry.section);
   if (series) {
     lines.push("", "## 版の系列", "");
     lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
@@ -299,15 +314,16 @@ export function prBody(
   if (lane) lines.push("", lane.section);
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
-  const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
-  if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  const asBump =
+    bump === "patch" ? "`bump:patch` ですが、承認前のほかの Epic の変更を運ぶ（上の「一緒に出るほかの変更」）" : bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
+  if (!needsApproval(bump, carry?.pending)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
       `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
     );
   } else if (lane.lane === "auto" && lane.active) {
     lines.push(
-      `${asBump}で \`review:auto\` なので、bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
+      `${asBump}ので、\`review:auto\` に振り分けました。bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
     );
   } else {
     lines.push(
@@ -345,8 +361,11 @@ export function autoMergeStep(pr: { draft: boolean; hold?: boolean; headSha: str
 /** Whether the bot marks its draft ready for review (#180): every sub-issue that counts is on main, and no `hold`. */
 export const markReady = (pr: { draft: boolean; hold: boolean }, subs: Acceptance) => pr.draft && !pr.hold && subs.state === "success";
 
-/** Whether the parent's pull request waits for a CODEOWNERS approval: all but bump:patch (one with no bump:* too). */
-export const needsApproval = (bump: string | undefined) => bump !== "patch";
+/**
+ * Whether the parent's pull request waits for an approval: all but bump:patch (one with no bump:* too), and bump:patch
+ * too when it carries another Epic's work that still waits for its approval (carry.ts, #239).
+ */
+export const needsApproval = (bump: string | undefined, carriesPending = false) => bump !== "patch" || carriesPending;
 
 /** The users the CODEOWNERS on main gives every file: the last rule for `*`. Teams are left out. */
 export function parseCodeowners(text: string): string[] {

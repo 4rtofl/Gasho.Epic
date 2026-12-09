@@ -155,7 +155,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
 - sub-issue がすべて main に入ると、bot が Draft を外します。そのあとは、親の `bump:*` で分かれます
-  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
+  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます。ただし、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:minor`・`bump:major` と同じく承認が要ります（下の「一緒に出るほかの変更」）
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
     - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
     - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
@@ -168,7 +168,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 ### Epic の PR のレビューの振り分け
 
-`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、今までどおり、必須のチェックが通ると自動でマージされます。
+`bump:minor`・`bump:major` の Epic の PR（と、承認前のほかの Epic の sub PR を運ぶ `bump:patch` の Epic の PR）は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、承認前のものを運ばなければ、今までどおり、必須のチェックが通ると自動でマージされます。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
 
 1. 必須の条件（H1〜H12）に 1 つでも当たれば、人のレビュー
 2. 当たらなければ、点数（S1〜S18）を足し、**5 点以上なら人のレビュー**、4 点以下なら自動レビュー
@@ -208,9 +208,23 @@ submodule は、追加したときや最後に更新したときのコミット�
 - **振り分けを変えるとき**は、ラベルを付け替えます。`review:human` を付ければ人のレビュー、`review:auto` を付ければ自動レビューになり、bot はそれに従い続けます。bot は、自分で人から自動へは変えません（自動から人へは、head が変わって規則の答えが人になったとき・自動レビューが人に回したときに変えます）
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>` で、振り分けと本文が見られます（何も書き換えません）
 
+#### 一緒に出るほかの変更
+
+Epic の PR は、submodule を自分の sub PR のマージのコミットまで進めます。各リポジトリの main は一本の履歴なので、それより前に main に入った PR も、一緒に gitlink に入り、次のリリースで出ます。その中には、ほかの Epic の、まだ承認されていない sub PR もあります（#238。#233 が #224・#225・#226・#187 の sub PR を運んだ）。bot は gitlink をその手前で止めず（`bump:patch` が、ほかの Epic の承認待ちで詰まらないように）、本文の「## submodule」の下の「### 一緒に出るほかの変更」に、次の 3 つに分けて並べます（#239）。
+
+- **承認前**：sub-issue の親（ほかの Epic の Issue）が `bump:minor`・`bump:major`、または `bump:*` が無く、その Epic の PR がまだマージされていないもの。その Epic の PR の今のコミットに承認（CODEOWNERS の Approve、または `EPIC_AUTO_REVIEW` が on のときの `review:auto` の自動レビューの approve）があれば外します。Draft・`hold` が付いた（⚠️ で目立たせます）・閉じた・Epic の PR が無いものは、承認があっても承認前に入れます。compare が並べきれなかったコミット（250 を超える分）も、確かめられないので承認前として扱います
+- **承認の要らないもの**：親が `bump:patch`、Epic の PR がマージ済み、または承認済みのもの
+- **Epic につながらない PR**：Epic の sub-issue を閉じていない PR（人が直接マージしたものなど）と、PR を通らずに main に入ったコミット
+
+承認前のものを運ぶ Epic の PR は、`bump:patch` でも承認が要ります。bot は `bump:minor`・`bump:major` と同じく、振り分け（`review:auto`・`review:human`）をし、CODEOWNERS にレビューを依頼し（自動の側が有効な `review:auto` を除く）、`epic-acceptance` は今のコミットに承認が付くまで通りません。自動マージは有効のままです。運ばれた側の Epic の PR は、先に出ても、今までどおり自分の承認を待ちます。その PR の sub-issue の行には、どの Epic の PR で先に main の gitlink に入ったかが出ます（例：「#233 で先に main の gitlink に入った」）。
+
+- 見つけ方：bot は、submodule ごとに main の gitlink（from）と更新後（to）を compare で比べています。その答えに並ぶ from...to のコミットを、GraphQL の 1 回で、マージした PR・閉じた sub-issue・その親に引き、もう 1 回で親の Epic の PR（Draft・ラベル・レビュー）を読みます。自分の sub-issue を閉じた PR は除きます
+- 「先に入った」は、自分の sub PR がもう main の gitlink に入っているときだけ、Gasho.Epic の main のその submodule を変えたコミット（bot のコミットの本文の `- <パス>: <from> → <to>`）を古い順に見て、compare で最初に含んだものを探します。一度分かったものは、本文に残して探し直しません
+- 計算は、head か自分の sub PR が変わったときだけです（#90・#91）。結果は本文の隠れたコメントに残します。そのため、運ばれる側の Epic の PR が、そのあと承認されても、この PR の head が変わるまでは承認前のままに見えます（main が進めば作り直されるので、そのときに調べ直します）
+
 #### 自動レビュー
 
-`review:auto` の PR は、`epic.yml` の job `auto-review`（中身は `scripts/epic/review.ts`）が、親の Issue・sub-issue・sub PR の差分を Claude に読ませて、軽くレビューします。見るのは次の 4 つだけで、書き方や命名の好みは見ません。
+`review:auto` の PR は、`epic.yml` の job `auto-review`（中身は `scripts/epic/review.ts`）が、親の Issue・sub-issue・sub PR の差分（一緒に運ぶほかの PR の差分も、別の印を付けて）を Claude に読ませて、軽くレビューします。見るのは次の 4 つだけで、書き方や命名の好みは見ません。
 
 1. 各 sub-issue の「完了の条件」を、マージされた差分が満たしているか
 2. sub-issue の「対象外」や範囲の外に手を入れていないか

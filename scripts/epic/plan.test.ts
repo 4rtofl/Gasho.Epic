@@ -212,7 +212,7 @@ describe("texts", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、sub-issue がすべて main に入ると、bot が sub PR の差分から/);
     const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });
     assert.match(lane("human", true), /## レビューの振り分け[\s\S]*## マージ[\s\S]*bot が CODEOWNERS にレビューを依頼します/);
-    assert.match(lane("auto", true), /`review:auto` なので、bot が Claude で自動レビューをします/);
+    assert.match(lane("auto", true), /`review:auto` に振り分けました。bot が Claude で自動レビューをします/);
     assert.match(lane("auto", false), /bot が CODEOWNERS にレビューを依頼します/);
     assert.match(prBody(parent, [], [], []), /sub-issue はまだありません/);
   });

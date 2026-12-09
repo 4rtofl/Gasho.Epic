@@ -37,6 +37,17 @@ describe("buildUserMessage", () => {
     pulls: [{ repo: "Gasho.Hub", number: 2, title: "pr", body: "", files: [{ filename: "a.go", additions: 1, deletions: 0, patch }, { filename: "b.png", additions: 0, deletions: 0 }] }],
   });
 
+  it("marks a pull request carried along from another Epic apart from the parent's own sub PRs (#239)", () => {
+    const base = input("+x");
+    const { text } = buildUserMessage({
+      ...base,
+      pulls: [...base.pulls, { repo: "Gasho.Plugins", number: 272, title: "other", body: "", files: [], carried: { parent: 223 } }, { repo: "Gasho.Web", number: 99, title: "loose", body: "", files: [], carried: {} }],
+    });
+    assert.match(text, /<data kind="sub-pr" ref="4rtofl\/Gasho\.Hub#2">/);
+    assert.match(text, /<data kind="carried-pr" epic="223" ref="4rtofl\/Gasho\.Plugins#272">/);
+    assert.match(text, /<data kind="carried-pr" ref="4rtofl\/Gasho\.Web#99">/);
+  });
+
   it("marks everything it reads as data", () => {
     const { text, omitted } = buildUserMessage(input("@@ -1 +1 @@\n+x"));
     assert.match(text, /<data kind="parent-issue" number="9">/);
