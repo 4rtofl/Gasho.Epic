@@ -24,7 +24,16 @@ const releases = new Map<string, Promise<Release[]>>();
 const src: Source = {
   releases(repo) {
     if (!releases.has(repo)) {
-      releases.set(repo, api.all<{ tag_name: string; draft: boolean; prerelease: boolean }>(`/repos/${repo}/releases`).then((rs) => rs.map((r) => ({ tag: r.tag_name, draft: r.draft, prerelease: r.prerelease }))));
+      releases.set(
+        repo,
+        Promise.all([
+          api.all<{ tag_name: string; draft: boolean; prerelease: boolean }>(`/repos/${repo}/releases`),
+          api.all<{ name: string; commit: { sha: string } }>(`/repos/${repo}/tags`),
+        ]).then(([rs, tags]) => {
+          const commits = new Map(tags.map((t) => [t.name, t.commit.sha]));
+          return rs.map((r) => ({ tag: r.tag_name, draft: r.draft, prerelease: r.prerelease, commit: commits.get(r.tag_name) }));
+        }),
+      );
     }
     return releases.get(repo)!;
   },
@@ -39,7 +48,7 @@ const src: Source = {
   },
   async contains(repo, head, ancestor) {
     try {
-      const c = await api.rest<{ status: string }>("GET", `/repos/${repo}/compare/${encodeURIComponent(ancestor)}...${encodeURIComponent(head)}`);
+      const c = await api.rest<{ status: string }>("GET", `/repos/${repo}/compare/${ancestor}...${encodeURIComponent(head)}`);
       return c.status === "ahead" || c.status === "identical";
     } catch (e) {
       if (isStatus(e, 404, 422)) return undefined;
