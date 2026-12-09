@@ -2,6 +2,8 @@
 #
 # - triage：Issue に `triage` のラベルが付いたら、Claude（sigw 経由）に Issue と各リポジトリの資料を読ませ、変更の大きさ
 #   （bump:*）と Issue type を決めて、各リポジトリに sub-issue を立て、この Issue につなぐ。決めきれなければコメントで聞く
+#   Feature と決めたら `beta` を付け、sub-issue に「Beta 機能のフラグで包む（#262）」の節を足す（#264）。Beta の判定の Issue
+#   （beta.yml が立てる）では、判定のラベル（beta:*）に従って、判定のあとの作業の sub-issue を立てる
 # - sync：人が Issue に bump:* のラベルを付けたら、それを正として、開いている sub-issue のラベルをそれに合わせる
 #
 # `opened` では動かさない。テンプレートが付ける `triage` で `labeled` も起きるので、二重に動くため。やり直すときは、

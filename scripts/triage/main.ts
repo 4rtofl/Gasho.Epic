@@ -27,6 +27,7 @@ import {
   parentLabels,
   renderComment,
   renderErrorComment,
+  renderVerdictComment,
   renderWaitingComment,
   validateResult,
   type Bump,
@@ -34,6 +35,7 @@ import {
   type LabelEvent,
 } from "./plan.ts";
 import { GitHubError, env, github, type GitHub } from "../lib/github.ts";
+import { BETA, parseJudgeMarker, verdictOf, type Verdict } from "../beta/plan.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, type CommentInput, type RepoDocs } from "./prompt.ts";
 
 const MODEL = process.env.TRIAGE_MODEL || "claude-opus-5-5";
@@ -104,11 +106,14 @@ async function comment(number: number, body: string) {
 }
 
 const labelsMade = new Set<string>();
-/** Makes the bump:* label in the repository if it lacks it, with the same color and description as in Gasho.Epic. */
-async function ensureLabel(repo: string, bump: Bump) {
+/**
+ * Makes the bump:* label in the repository if it lacks it, with the same color and description as in Gasho.Epic; or,
+ * given `beta`, the `beta` label (#264).
+ */
+async function ensureLabel(repo: string, bump: Bump | "beta") {
   const key = `${repo}:${bump}`;
   if (labelsMade.has(key)) return;
-  const { label, color, description } = BUMPS[bump];
+  const { label, color, description } = bump === "beta" ? BETA : BUMPS[bump];
   try {
     await gh("GET", `/repos/${OWNER}/${repo}/labels/${encodeURIComponent(label)}`);
   } catch (e) {
@@ -204,7 +209,7 @@ async function askClaude(userMessage: string) {
 }
 
 /** Everything Claude reads about the issue, and what the bot needs to know about it besides. */
-async function gather(issue: Issue) {
+async function gather(issue: Issue, judge?: { verdict: Verdict; original: number }) {
   const number = issue.number;
   const author = issue.user?.login ?? "ghost";
   const all = await ghAll<Comment>(`${issuePath(EPIC, number)}/comments`);
@@ -220,7 +225,8 @@ async function gather(issue: Issue) {
   const subs = await subIssues(number);
   const existing: ExistingSubIssue[] = subs.map((s) => ({ repo: repoOf(s), number: s.number, title: s.title, state: s.state }));
   const labels = names(issue.labels);
-  const fixedBump = humanBump(labels, await ghAll<LabelEvent>(`${issuePath(EPIC, number)}/events`));
+  const events = await ghAll<LabelEvent>(`${issuePath(EPIC, number)}/events`);
+  const fixedBump = humanBump(labels, events);
   const docs = await readDocs();
   const userMessage = buildUserMessage({
     docs,
@@ -228,8 +234,9 @@ async function gather(issue: Issue) {
     comments,
     existing,
     fixedBump,
+    judge,
   });
-  return { subs, existing, labels, fixedBump, userMessage };
+  return { subs, existing, labels, events, fixedBump, userMessage };
 }
 
 async function triage(event: any) {
@@ -245,12 +252,29 @@ async function triage(event: any) {
     return;
   }
 
+  // A judge issue (#263) is triaged for the work after the verdict: without exactly one verdict label, there is nothing
+  // to triage yet. Take `triage` off, so that putting it on again starts over, and ask for one.
+  const marker = parseJudgeMarker(issue.body);
+  let judge: { verdict: Verdict; original: number } | undefined;
+  if (marker) {
+    const v = verdictOf(names(issue.labels));
+    if (v.kind !== "one") {
+      console.log(`a judge issue with ${v.kind === "none" ? "no verdict" : v.labels.join(", ")}; asking for one verdict`);
+      await gh("DELETE", `${issuePath(EPIC, number)}/labels/${encodeURIComponent(TRIAGE_LABEL)}`).catch((e) => {
+        if (!(e instanceof GitHubError && e.status === 404)) throw e;
+      });
+      await comment(number, renderVerdictComment(v.kind === "none" ? [] : v.labels));
+      return;
+    }
+    judge = { verdict: v.verdict, original: marker.original };
+  }
+
   try {
-    const { subs, existing, fixedBump, userMessage } = await gather(issue);
+    const { subs, existing, labels, events, fixedBump, userMessage } = await gather(issue, judge);
     console.log(`asking ${MODEL}: ${userMessage.length} characters, ${existing.length} sub-issues so far, bump ${fixedBump ?? "open"}`);
 
     const { result, model } = await askClaude(userMessage);
-    const plan = buildPlan(result, { parent: number, fixedBump, existing });
+    const plan = buildPlan(result, { parent: number, fixedBump, existing, labels, events, judge });
     console.log(JSON.stringify({ result, plan }, null, 2));
 
     if (plan.decision === "needs_info") {
@@ -269,9 +293,12 @@ async function triage(event: any) {
     for (const s of subs.filter((s) => s.state === "open")) await setBump(repoOf(s), s, plan.bump);
 
     await ensureLabel(EPIC, plan.bump);
-    // Read the labels again: people may have changed them while Claude was thinking.
+    if (plan.beta) await ensureLabel(EPIC, "beta");
+    // Read the labels again: people may have changed them while Claude was thinking. A `beta` a person put on or took
+    // off meanwhile stays as they left it.
     const now = names((await gh<Issue>("GET", issuePath(EPIC, number))).labels);
-    const newLabels = parentLabels(now, plan.bump, plan.bumpFixed);
+    const betaMoved = now.includes(BETA.label) !== labels.includes(BETA.label);
+    const newLabels = parentLabels(now, plan.bump, plan.bumpFixed, betaMoved ? undefined : plan.beta);
     let typeFailed = false;
     try {
       await gh("PATCH", issuePath(EPIC, number), { labels: newLabels, type: plan.issueType });
@@ -314,7 +341,10 @@ async function sync(event: any) {
 
 const mode = process.argv[2];
 if (mode === "prompt") {
-  const { userMessage } = await gather(await gh<Issue>("GET", issuePath(EPIC, Number(process.argv[3]))));
+  const issue = await gh<Issue>("GET", issuePath(EPIC, Number(process.argv[3])));
+  const marker = parseJudgeMarker(issue.body);
+  const v = marker ? verdictOf(names(issue.labels)) : undefined;
+  const { userMessage } = await gather(issue, marker && v?.kind === "one" ? { verdict: v.verdict, original: marker.original } : undefined);
   console.log(`${SYSTEM_PROMPT}\n\n----- user -----\n\n${userMessage}`);
   console.error(`system: ${SYSTEM_PROMPT.length} characters, user: ${userMessage.length} characters`);
 } else {

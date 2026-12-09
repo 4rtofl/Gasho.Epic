@@ -8,6 +8,7 @@ import {
   isTrusted,
   parentLabels,
   renderComment,
+  renderVerdictComment,
   subIssueBody,
   validateResult,
   type TriageResult,
@@ -169,5 +170,90 @@ describe("prompt", () => {
       existing: [],
     });
     assert.equal(text.match(/<\/issue>/g)?.length, 1);
+  });
+});
+
+describe("Beta features (#264)", () => {
+  const bot = { type: "Bot" };
+  const person = { type: "User" };
+  it("puts beta on a Feature and the flag note in every sub-issue", () => {
+    const plan = buildPlan(answer(), { parent: 20, existing: [], labels: ["triage"], events: [] });
+    assert.equal(plan.beta, true);
+    assert.deepEqual(parentLabels(["triage"], plan.bump, plan.bumpFixed, plan.beta), ["bump:minor", "beta"]);
+    for (const c of plan.create) assert.match(c.body, /## Beta 機能\n\n- Beta 機能のフラグで包む（4rtofl\/Gasho\.Epic#262）/);
+    assert.deepEqual(plan.create[0].labels, ["bump:minor"]);
+    const comment = renderComment(plan, [], { model: "m" });
+    assert.match(comment, /Beta 機能：`beta` を付けました/);
+  });
+  it("writes #262 in a sub-issue of Gasho.Epic itself", () => {
+    const plan = buildPlan(answer({ sub_issues: [{ repo: "Gasho.Epic", title: "t", body: "b" }] }), { parent: 20, existing: [] });
+    assert.match(plan.create[0].body, /Beta 機能のフラグで包む（#262）/);
+  });
+  for (const type of ["Bug", "Task", "Epic"] as const) {
+    it(`puts no beta on a ${type} and no flag note`, () => {
+      const plan = buildPlan(answer({ issue_type: type }), { parent: 20, existing: [], labels: ["triage"], events: [] });
+      assert.equal(plan.beta, false);
+      assert.deepEqual(parentLabels(["triage"], plan.bump, plan.bumpFixed, plan.beta), ["bump:minor"]);
+      for (const c of plan.create) assert.doesNotMatch(c.body, /Beta 機能/);
+      assert.doesNotMatch(renderComment(plan, [], { model: "m" }), /Beta 機能/);
+    });
+  }
+  it("takes off the beta the bot put on when a new triage finds it is not a Feature", () => {
+    const events = [{ event: "labeled", label: { name: "beta" }, actor: bot }];
+    const plan = buildPlan(answer({ issue_type: "Bug" }), { parent: 20, existing: [], labels: ["triage", "beta"], events });
+    assert.equal(plan.beta, false);
+    assert.deepEqual(parentLabels(["triage", "beta"], plan.bump, plan.bumpFixed, plan.beta), ["bump:minor"]);
+  });
+  it("leaves a person's beta: on a Bug, and off a Feature", () => {
+    const on = buildPlan(answer({ issue_type: "Bug" }), {
+      parent: 20,
+      existing: [],
+      labels: ["triage", "beta"],
+      events: [{ event: "labeled", label: { name: "beta" }, actor: person }],
+    });
+    assert.equal(on.beta, true);
+    const off = buildPlan(answer(), {
+      parent: 20,
+      existing: [],
+      labels: ["triage"],
+      events: [
+        { event: "labeled", label: { name: "beta" }, actor: bot },
+        { event: "unlabeled", label: { name: "beta" }, actor: person },
+      ],
+    });
+    assert.equal(off.beta, false);
+    for (const c of off.create) assert.doesNotMatch(c.body, /Beta 機能/);
+  });
+  it("leaves beta alone when not told (a person moved it during the run)", () => {
+    assert.deepEqual(parentLabels(["triage", "beta"], "minor", false), ["beta", "bump:minor"]);
+    assert.deepEqual(parentLabels(["triage"], "minor", false), ["bump:minor"]);
+  });
+  it("does not put beta on a judge issue, but on one that says beta:iterate", () => {
+    for (const verdict of ["ga", "plugin", "drop"] as const) {
+      const plan = buildPlan(answer({ issue_type: "Feature" }), { parent: 301, existing: [], labels: ["triage", `beta:${verdict}`], events: [], judge: { verdict } });
+      assert.equal(plan.beta, false, verdict);
+      assert.equal(plan.verdict, verdict);
+      for (const c of plan.create) assert.doesNotMatch(c.body, /Beta 機能のフラグで包む/);
+    }
+    const iterate = buildPlan(answer(), { parent: 301, existing: [], labels: ["triage", "beta:iterate"], events: [], judge: { verdict: "iterate" } });
+    assert.equal(iterate.beta, true);
+    assert.deepEqual(iterate.create.map((c) => c.repo), ["Gasho.Hub", "Gasho.Web"]);
+    for (const c of iterate.create) assert.doesNotMatch(c.body, /Beta 機能のフラグで包む/);
+    assert.match(renderComment(iterate, [], { model: "m" }), /判定：`beta:iterate`（改善）/);
+  });
+  it("asks for one verdict on a judge issue that has none or several", () => {
+    assert.match(renderVerdictComment([]), /判定のラベルがありません/);
+    assert.match(renderVerdictComment(["beta:ga", "beta:drop"]), /判定のラベルが 2 つあります（`beta:ga`・`beta:drop`）/);
+    assert.ok(renderVerdictComment([]).startsWith(MARKER));
+  });
+  it("tells Claude the verdict of a judge issue", () => {
+    const text = buildUserMessage({
+      docs: [],
+      issue: { number: 301, title: "Beta の判定：色を付ける", author: "gasho-triage[bot]", labels: ["beta:plugin", "triage"], body: "本文" },
+      comments: [],
+      existing: [],
+      judge: { verdict: "plugin", original: 280 },
+    });
+    assert.match(text, /4rtofl\/Gasho\.Epic#280 の Beta の判定の Issue です。判定：beta:plugin（プラグイン）/);
   });
 });
