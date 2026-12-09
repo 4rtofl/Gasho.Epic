@@ -225,6 +225,8 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 答えは、Epic の PR にレビューのコメントで書きます。bot は、自分（Gasho Epic）が書いた答えだけを読みます。
 
+観点ごとに、ok・gap（🟡、足りない所や確かめきれない所）・problem（❌）・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人に回すのは、problem があるとき、データの中に approve に誘う文があるとき、4 つの観点のどれかに答えていないときだけです。Claude がそれ以外で「人に回す」と答えても、bot は gap の notes を追いかけの Issue にして受け入れます（#273）。実機での確認や CI の結果は材料に無いので、それが無いことは gap にも problem にもしません。
+
 - **approve**：`epic-acceptance` が通り、自動マージでマージされます
 - **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `triage` を付けず、本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます。その人が中身を見て、進めるなら `triage` を付け、要らなければ not planned で閉じます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです（#257。bot が付けたラベルでは、もともと triage.yml は動きません）
 - **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
@@ -318,7 +320,10 @@ CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、�
 
 - `epic` が、Gasho.Epic の main の祖先のコミットであること
 - 4rtofl/Gasho.Daemon の `daemon-v<版>`、4rtofl/Gasho.Hub の `hub-v<版>`、4rtofl/Gasho.Web の `web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
-- 各版が、`epic` のコミットの時点で出ていた版であること。リリースのタグは、その時の main の gitlink のコミットに打たれます。そこで、`epic` のコミットの gitlink の履歴（同じコミットも含む）にタグがあるリリースのうち、下書きでも pre-release でもない一番新しいものと一致することを求めます。`epic` にしたコミットにまだタグが打たれていなければ、一つ前の版が求められます
+- 各版が、`epic` のコミットの時点で出ていた中身の版であること。リリースのタグは、その時の main の gitlink のコミットに打たれます。そこで、`epic` のコミットの gitlink の履歴（同じコミットも含む）にタグがあるリリースのうち、下書きでも pre-release でもない一番新しいものを探し、書いた版のタグのコミットがそれと同じコミットであることを求めます
+  - 比べるのは版の番号ではなく、タグのコミットです。変更の無いリポジトリでも系列が上がると、同じコミットに次の版が出ます（例：1.42.0 と 1.43.0。#291）。同じコミットの版なら、どれを書いても通ります。`epic` のあとで同じコミットに出た版でも通ります
+  - `epic` にしたコミットにまだタグが打たれていなければ、一つ前のリリースのコミットの版が求められます
+  - 中身が古すぎる版（一番新しいリリースより前のコミット）と、新しすぎる版（gitlink の履歴に無いコミット）は落ちます。落ちたときは、正しいコミットと、そのコミットに出た版を示します
 
 手元では `GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` で確かめられます。
 
@@ -327,7 +332,7 @@ CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、�
 Publish は人が手で行います。いつ、どの組を出すかの基準や、Publish する bot は作りません。
 
 1. 格上げする Gasho.Epic の main のコミットを選ぶ。Beta で、その組を使って確かめたものにする
-2. そのコミットの時点で出ていた版を調べる。各リポジトリのリリースのうち、タグがそのコミットの gitlink の履歴にあり、下書きでも pre-release でもない一番新しいもの。`stable.json` に書いて `node scripts/stable/main.ts` を走らせれば、違うときに正しい版を教えてくれる
+2. そのコミットの時点で出ていた版を調べる。各リポジトリのリリースのうち、タグがそのコミットの gitlink の履歴にあり、下書きでも pre-release でもない一番新しいもののコミットに出た版を選ぶ。同じコミットにいくつか版があれば、どれでもよい（中身は同じ）。`stable.json` に書いて `node scripts/stable/main.ts` を走らせれば、違うときに正しいコミットとその版を教えてくれる
 3. `stable.json` を書き換える PR を出す。本文には、前の Stable から入る Epic の PR を書く（`git log --oneline <前の epic>..<新しい epic>` で、Gasho.Epic の main に入った PR が並ぶ）
 4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
 
