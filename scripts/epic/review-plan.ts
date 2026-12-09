@@ -254,11 +254,27 @@ export function skippedBody(why: string, meta: ReviewMeta): string {
   ].join("\n");
 }
 
-/** A follow-up issue in Gasho.Epic, with `triage` so that it goes through triage like any other. */
-export function followupIssue(f: { title: string; body: string }, epicPr: number, parent: number): { title: string; body: string; labels: string[] } {
+/**
+ * A follow-up issue in Gasho.Epic. It has no `triage` (#257): the bot wrote it from the diffs it read, so a person reads it
+ * first and puts `triage` on it, and the issue does not go on through triage and the automatic merges by itself. The body
+ * mentions the code owners (the `*` line of .github/CODEOWNERS) so that GitHub lets them know.
+ */
+export function followupIssue(
+  f: { title: string; body: string },
+  epicPr: number,
+  parent: number,
+  owners: string[],
+): { title: string; body: string; labels: string[] } {
+  const who = owners.length ? owners.map((o) => `@${o}`).join(" ") : "CODEOWNERS（`.github/CODEOWNERS` の `*` の行に人がいない）";
   return {
     title: f.title,
-    body: [quiet(f.body), "", `<sub>#${parent} の Epic の PR（#${epicPr}）の自動レビューが、受け入れたうえで追いかけとして立てました。</sub>`].join("\n"),
-    labels: ["triage"],
+    body: [
+      quiet(f.body),
+      "",
+      `<sub>#${parent} の Epic の PR（#${epicPr}）の自動レビューが、受け入れたうえで追いかけとして立てました。</sub>`,
+      "",
+      `${who} bot が立てたので、\`triage\` を付けていません。中身を見て、進めるなら \`triage\` を付けてください（トリアージに進みます）。要らなければ、not planned で閉じてください。`,
+    ].join("\n"),
+    labels: [],
   };
 }
