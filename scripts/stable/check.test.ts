@@ -5,24 +5,29 @@ import { check, parse, type Release, type Source, type Stable } from "./check.ts
 const EPIC = "e".repeat(40);
 const OLD_EPIC = "d".repeat(40);
 
-// Each app's main: c1 ← c2 ← c3. Releases are tagged on c1 (1.41.0) and c2 (1.42.0); c3 has 1.43.0 as a pre-release.
-// The Epic commit EPIC points every submodule at c2, OLD_EPIC at c1; OLD_EPIC is on main, EPIC too.
-const history = ["c1", "c2", "c3"];
-const tagAt = (prefix: string): Record<string, string> => ({ [`${prefix}1.41.0`]: "c1", [`${prefix}1.42.0`]: "c2", [`${prefix}1.43.0`]: "c3" });
+// Each app's main: c1 ← c2 ← c3 ← c4. Releases are tagged on c1 (1.40.0 and 1.41.0) and c2 (1.42.0, and 1.43.0 when
+// the series went up with no change, #291); c3 has 1.44.0 as a pre-release. The Epic commit EPIC points every
+// submodule at c2, OLD_EPIC at c1; both are on main.
+const history = ["c1", "c2", "c3", "c4"];
 const prefixes: Record<string, string> = { "4rtofl/Gasho.Daemon": "daemon-v", "4rtofl/Gasho.Hub": "hub-v", "4rtofl/Gasho.Web": "web-v" };
+const rel = (tag: string, commit: string | undefined, over: Partial<Release> = {}): Release => ({ tag, commit, draft: false, prerelease: false, ...over });
 
-function source(over: { releases?: (repo: string) => Release[]; gitlink?: (commit: string, path: string) => string | undefined } = {}): Source & { calls: string[] } {
+function source(over: { releases?: (prefix: string) => Release[]; gitlink?: (commit: string, path: string) => string | undefined } = {}): Source & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
     async releases(repo) {
       const p = prefixes[repo];
-      return over.releases?.(repo) ?? [
-        { tag: `${p}1.43.0`, draft: false, prerelease: true },
-        { tag: `${p}1.42.0`, draft: false, prerelease: false },
-        { tag: `${p}1.41.0`, draft: false, prerelease: false },
-        { tag: `${p}1.0.9`, draft: false, prerelease: true },
-      ];
+      return (
+        over.releases?.(p) ?? [
+          rel(`${p}1.44.0`, "c3", { prerelease: true }),
+          rel(`${p}1.43.0`, "c2"),
+          rel(`${p}1.42.0`, "c2"),
+          rel(`${p}1.41.0`, "c1"),
+          rel(`${p}1.40.0`, "c1"),
+          rel(`${p}1.0.9`, "c0", { prerelease: true }),
+        ]
+      );
     },
     async gitlink(commit, path) {
       if (over.gitlink) return over.gitlink(commit, path);
@@ -34,14 +39,14 @@ function source(over: { releases?: (repo: string) => Release[]; gitlink?: (commi
         if (![EPIC, OLD_EPIC, "f".repeat(40)].includes(ancestor)) return undefined;
         return ancestor !== "f".repeat(40);
       }
-      const at = tagAt(prefixes[repo])[ancestor] ?? ancestor;
-      if (!history.includes(at) || !history.includes(head)) return undefined;
-      return history.indexOf(at) <= history.indexOf(head);
+      if (!history.includes(ancestor) || !history.includes(head)) return undefined;
+      return history.indexOf(ancestor) <= history.indexOf(head);
     },
   };
 }
 
 const stable = (over: Partial<Stable> = {}): Stable => ({ epic: EPIC, daemon: "1.42.0", hub: "1.42.0", web: "1.42.0", ...over });
+const all = (epic: string, v: string) => stable({ epic, daemon: v, hub: v, web: v });
 
 describe("parse", () => {
   it("reads epic and the three versions", () => {
@@ -61,33 +66,52 @@ describe("parse", () => {
 });
 
 describe("check", () => {
-  it("passes the versions out at the Epic commit", async () => {
+  it("passes the releases of the commit out at the Epic commit", async () => {
     assert.deepEqual(await check(stable(), source()), []);
-    assert.deepEqual(await check(stable({ epic: OLD_EPIC, daemon: "1.41.0", hub: "1.41.0", web: "1.41.0" }), source()), []);
+    assert.deepEqual(await check(all(OLD_EPIC, "1.41.0"), source()), []);
   });
-  it("fails a version with no release", async () => {
+  it("passes either version when two are released on the same commit (#291)", async () => {
+    assert.deepEqual(await check(all(EPIC, "1.43.0"), source()), []);
+    assert.deepEqual(await check(stable({ daemon: "1.43.0", web: "1.43.0" }), source()), []);
+    assert.deepEqual(await check(all(OLD_EPIC, "1.40.0"), source()), []);
+  });
+  it("passes a version released on the same commit after the Epic commit, and the one before when the gitlink has no tag yet", async () => {
+    // The Epic commit points at c3, which has only a pre-release; 1.43.0 came out on c2 after 1.42.0.
+    const src = source({ gitlink: () => "c3" });
+    assert.deepEqual(await check(stable(), src), []);
+    assert.deepEqual(await check(all(EPIC, "1.43.0"), src), []);
+  });
+  it("fails a version with no release, or whose tag is gone", async () => {
     assert.deepEqual(await check(stable({ hub: "1.99.0" }), source()), ["hub 1.99.0：4rtofl/Gasho.Hub に hub-v1.99.0 のリリースが無い"]);
+    const src = source({ releases: (p) => [rel(`${p}1.42.0`, undefined)] });
+    assert.deepEqual(await check(stable(), src), [
+      "daemon 1.42.0：4rtofl/Gasho.Daemon に daemon-v1.42.0 のタグが無い",
+      "hub 1.42.0：4rtofl/Gasho.Hub に hub-v1.42.0 のタグが無い",
+      "web 1.42.0：4rtofl/Gasho.Web に web-v1.42.0 のタグが無い",
+    ]);
   });
   it("fails a pre-release and a draft", async () => {
-    assert.deepEqual(await check(stable({ daemon: "1.43.0" }), source()), ["daemon 1.43.0：daemon-v1.43.0 のリリースが pre-release"]);
-    const drafts = source({ releases: () => [{ tag: "web-v1.42.0", draft: true, prerelease: false }] });
-    assert.deepEqual(await check(stable({ daemon: "1.42.0" }), drafts), [
+    assert.deepEqual(await check(stable({ daemon: "1.44.0" }), source()), ["daemon 1.44.0：daemon-v1.44.0 のリリースが pre-release"]);
+    const drafts = source({ releases: (p) => (p === "web-v" ? [rel("web-v1.42.0", "c2", { draft: true })] : []) });
+    assert.deepEqual(await check(stable(), drafts), [
       "daemon 1.42.0：4rtofl/Gasho.Daemon に daemon-v1.42.0 のリリースが無い",
       "hub 1.42.0：4rtofl/Gasho.Hub に hub-v1.42.0 のリリースが無い",
       "web 1.42.0：web-v1.42.0 のリリースが下書き",
     ]);
   });
-  it("fails a version older or newer than the one out at the Epic commit", async () => {
-    const older = await check(stable({ web: "1.41.0" }), source());
-    assert.equal(older.length, 1);
-    assert.match(older[0], /^web 1\.41\.0：epic の時点（Gasho\.Web の gitlink c2）で出ていた版は 1\.42\.0/);
-    const newer = await check(stable({ epic: OLD_EPIC, daemon: "1.41.0", hub: "1.42.0", web: "1.41.0" }), source());
-    assert.equal(newer.length, 1);
-    assert.match(newer[0], /^hub 1\.42\.0：.*出ていた版は 1\.41\.0/);
+  it("fails a version of older code than the one out at the Epic commit, naming the versions of the right commit", async () => {
+    assert.deepEqual(await check(stable({ web: "1.41.0" }), source()), [
+      "web 1.41.0：web-v1.41.0 のコミット c1 が、epic の時点（Gasho.Web の gitlink c2）で出ていた一番新しいリリースのコミット c2（版 1.43.0・1.42.0）と違う",
+    ]);
   });
-  it("wants the release before when the gitlink has no tag yet", async () => {
-    const src = source({ gitlink: () => "c3", releases: (repo) => [{ tag: `${prefixes[repo]}1.42.0`, draft: false, prerelease: false }] });
-    assert.deepEqual(await check(stable(), src), []);
+  it("fails a version of newer code than the Epic commit", async () => {
+    const r = await check(stable({ epic: OLD_EPIC, daemon: "1.41.0", hub: "1.42.0", web: "1.41.0" }), source());
+    assert.deepEqual(r, ["hub 1.42.0：hub-v1.42.0 のコミット c2 が、epic の時点（Gasho.Hub の gitlink c1）で出ていた一番新しいリリースのコミット c1（版 1.41.0・1.40.0）と違う"]);
+  });
+  it("fails when nothing was out at the Epic commit", async () => {
+    const r = await check(stable(), source({ releases: (p) => [rel(`${p}1.42.0`, "c4")] }));
+    assert.equal(r.length, 3);
+    assert.match(r[0], /^daemon 1\.42\.0：daemon-v1\.42\.0 のコミット c4 が、epic の時点（Gasho\.Daemon の gitlink c2）で出ていた一番新しいリリースのコミットが無い/);
   });
   it("fails a commit not on main, and one Gasho.Epic has not got", async () => {
     assert.deepEqual(await check(stable({ epic: "f".repeat(40) }), source({ gitlink: () => "c2" })), [`epic ${"f".repeat(40)} が 4rtofl/Gasho.Epic の main の祖先でない`]);
@@ -97,12 +121,12 @@ describe("check", () => {
     const r = await check(stable(), source({ gitlink: (_, path) => (path === "Gasho.Web" ? undefined : "c2") }));
     assert.deepEqual(r, [`web：epic ${EPIC} に submodule Gasho.Web が無い`]);
   });
-  it("compares the newest releases first and stops at the first in the history", async () => {
-    const src = source();
-    await check(stable(), src);
+  it("compares each commit once, newest release first, and stops at the first in the history", async () => {
+    const src = source({ gitlink: () => "c1" });
+    await check(all(EPIC, "1.41.0"), src);
     assert.deepEqual(
       src.calls.filter((c) => c.startsWith("4rtofl/Gasho.Hub")),
-      ["4rtofl/Gasho.Hub hub-v1.42.0..c2"],
+      ["4rtofl/Gasho.Hub c2..c1", "4rtofl/Gasho.Hub c1..c1"],
     );
   });
 });
