@@ -126,9 +126,9 @@ function fake(o: {
     if (path === "/graphql") {
       const q: string = json.query;
       queries.push(q);
+      if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
       if (q.includes("headRefName")) return { body: { data: o.carried?.epics ?? {} } };
-      if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
       if (q.includes("labels: timelineItems")) return { body: { data: { repository: { pullRequest: { labels: { nodes: [] }, pushes: { nodes: [] }, talk: { nodes: [] } } } } } };
       if (q.trim().startsWith("mutation")) {
         mutations.push(q);
@@ -463,7 +463,7 @@ describe("main.ts", () => {
     const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [{ login: "4rna-y" }], body }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
     const a = await run("workflow_run", ciDone, again.route);
     assert.equal(a.code, 0, a.stderr);
-    assert.ok(!again.queries.some((q) => q.includes("associatedPullRequests") || q.includes("headRefName")), "worked out only when the head changes");
+    assert.ok(!again.queries.some((q) => (q.includes("associatedPullRequests") && !q.includes("subIssues")) || q.includes("headRefName")), "worked out only when the head changes");
     assert.ok(!a.asked.some((x) => x.includes("/files")), "the route is kept too");
     assert.equal((again.posted("/statuses/") as { state: string }[])[0].state, "pending");
   });

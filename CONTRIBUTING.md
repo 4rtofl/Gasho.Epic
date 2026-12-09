@@ -103,7 +103,7 @@ Closes 4rtofl/Gasho.Hub#115
 - 振り分けを変えるときは、ラベル `review:auto`・`review:human` を付け替えます
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
 
-#238 で、Epic の PR が、ほかの Epic の承認前の sub PR を運ぶときも、承認を要るようにします（`bump:patch` でも、承認が付くまで通りません）。
+Epic の PR が、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:patch` でも承認が要ります。`bump:minor`・`bump:major` と同じく振り分けられ、承認が付くまで通りません（[#238](https://github.com/4rtofl/Gasho.Epic/issues/238)）。運ぶものは、Epic の PR の本文の「一緒に出るほかの変更」に並びます。詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
 
 振り分けの規則（必須の条件 H1〜H13、点数 S1〜S18、閾値）と、自動レビューが見る観点は、README の「[Epic の PR のレビューの振り分け](README.md#epic-の-pr-のレビューの振り分け)」にあります。
 
