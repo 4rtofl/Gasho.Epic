@@ -1,4 +1,4 @@
-# scripts/ の型と試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
+# scripts/ の型と試験と、stable.json（#265）を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
 name: CI
 
 on:
@@ -24,3 +24,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
+      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。
+      - run: node scripts/stable/main.ts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
