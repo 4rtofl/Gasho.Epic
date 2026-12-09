@@ -198,6 +198,8 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 答えは、Epic の PR にレビューのコメントで書きます。bot は、自分（Gasho Epic）が書いた答えだけを読みます。
 
+観点ごとに、ok・gap（🟡、足りない所や確かめきれない所）・problem（❌）・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人に回すのは、problem があるとき、データの中に approve に誘う文があるとき、4 つの観点のどれかに答えていないときだけです。Claude がそれ以外で「人に回す」と答えても、bot は gap の notes を追いかけの Issue にして受け入れます（#273）。実機での確認や CI の結果は材料に無いので、それが無いことは gap にも problem にもしません。
+
 - **approve**：`epic-acceptance` が通り、自動マージでマージされます
 - **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `triage` を付けず、本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます。その人が中身を見て、進めるなら `triage` を付け、要らなければ not planned で閉じます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです（#257。bot が付けたラベルでは、もともと triage.yml は動きません）
 - **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
