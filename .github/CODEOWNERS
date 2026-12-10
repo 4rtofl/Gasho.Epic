@@ -1,3 +1,17 @@
 # 既定のレビュアー（#180）。Epic の bot は、bump:minor・bump:major の submodule の更新の PR（epic/<親の番号>）で、
 # `*` の行の人にレビューを依頼し、その人の Approve が今のコミットに付くまで epic-acceptance を通さない。
+# bot が読むのは、`*`・`/*`・`**` の行だけ（scripts/epic/plan.ts の parseCodeowners）。
 * @4rna-y
+
+# Epic の PR が変えるファイル（submodule の gitlink と versions.json）には、owner を置かない（#301）。
+# GitHub は、Draft が外れた PR で、変わったファイルの owner にレビューを自動で依頼する。Epic の PR は bot が出すので、
+# この行が無いと、review:auto の PR でも `*` の行の人に依頼が届く。owner の無いファイルには依頼が出ないので、
+# 依頼は、人のレビューが要るときに bot が出すもの（scripts/epic/lane.ts の asksOwners）だけになる。
+# GitHub は、ファイルに当てはまった最後の行を使う。この行は `*` の行より後ろに置く。
+/Gasho.Daemon
+/Gasho.Hub
+/Gasho.Web
+/Gasho.Mobile
+/Gasho.GPUI
+/Gasho.Plugins
+/versions.json

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   MARKER,
@@ -342,6 +343,21 @@ describe("approval", () => {
   it("reads the users of the last rule for every file in CODEOWNERS", () => {
     assert.deepEqual(parseCodeowners("# owners\n* @someone\n\n* @4rna-y @4rtofl/team # comment\ndocs/ @x\n"), ["4rna-y"]);
     assert.deepEqual(parseCodeowners(""), []);
+  });
+  it("skips the lines with no owner for what the Epic pull request changes (#301)", () => {
+    const owners = "# 既定のレビュアー\n* @4rna-y\n";
+    const cleared = `${owners}\n# owner を置かない（#301）\n/Gasho.Daemon\n/Gasho.Hub\n/versions.json\n`;
+    assert.deepEqual(parseCodeowners(cleared), parseCodeowners(owners));
+    assert.deepEqual(parseCodeowners(cleared), ["4rna-y"]);
+  });
+  it("reads the code owners of the CODEOWNERS in this repository, with no owner for what the Epic pull request changes", () => {
+    const text = readFileSync(new URL("../../.github/CODEOWNERS", import.meta.url), "utf8");
+    assert.deepEqual(parseCodeowners(text), ["4rna-y"]);
+    const rules = text.split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+    const last = rules.findLastIndex((l) => l.split(/\s+/)[0] === "*");
+    for (const path of ["/Gasho.Daemon", "/Gasho.Hub", "/Gasho.Web", "/Gasho.Mobile", "/Gasho.GPUI", "/Gasho.Plugins", "/versions.json"]) {
+      assert.ok(rules.indexOf(path) > last, `${path} has a line with no owner after the \`*\` line`);
+    }
   });
   it("counts a code owner's approval of the head commit only", () => {
     assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "approved", by: "4rna-y" });
