@@ -102,10 +102,12 @@ Closes 4rtofl/Gasho.Hub#115
 - sub-issue がすべて main に入ると、bot が Draft を外し、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェックが通ると、人が見ずにマージされます
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で、自動レビュー（`review:auto`）か人のレビュー（`review:human`）に振り分けます。`review:human` では、[`.github/CODEOWNERS`](.github/CODEOWNERS) の人の、今のコミットへの Approve が要ります。`review:auto` では、Claude の自動レビューが approve すると通ります（自動の側を有効にするまでは、`review:human` と同じく Approve を待ちます）
+- レビューの依頼は、人のレビューが要るときだけ、bot が CODEOWNERS の `*` の行の人に出します。`review:human` のとき、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto` のときです。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません
+- GitHub は、Draft が外れた PR で、変わったファイルの CODEOWNERS の owner に、自動でレビューを依頼します。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（6 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（[#301](https://github.com/4rtofl/Gasho.Epic/issues/301)）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が依頼先と承認する人を読むのは `*` の行だけなので、この行を足しても変わりません
 - 振り分けを変えるときは、ラベル `review:auto`・`review:human` を付け替えます
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
 
-#238 で、Epic の PR が、ほかの Epic の承認前の sub PR を運ぶときも、承認を要るようにします（`bump:patch` でも、承認が付くまで通りません）。
+#238 で、Epic の PR が、ほかの Epic の承認前の sub PR を運ぶときも、承認を要るようにします（`bump:patch` でも、承認が付くまで通りません。このときも、レビューの依頼は bot が出します）。
 
 振り分けの規則（必須の条件 H1〜H13、点数 S1〜S18、閾値）と、自動レビューが見る観点は、README の「[Epic の PR のレビューの振り分け](README.md#epic-の-pr-のレビューの振り分け)」にあります。
 

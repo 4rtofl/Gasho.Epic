@@ -140,6 +140,8 @@ submodule は、追加したときや最後に更新したときのコミット�
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
     - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
     - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
+- レビューの依頼は、人のレビューが要るとき（`review:human`、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto`）だけ、bot が出します（`scripts/epic/lane.ts` の `asksOwners`）。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません。#238 で承認が要るようになる `bump:patch` でも、依頼は bot が出します
+- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（6 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
@@ -186,6 +188,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - 同じ指標は、ファイルがいくつ当たっても 1 回だけ数えます。行数と語は、本体のファイルだけで数えます（試験・lock・生成物・文書は除く）。語は sub PR が足した行だけで見ます。Rust は、`#[test]` を含む hunk と、`#[cfg(test)]` の `mod tests {` から先を試験として数えます
 - Issue の本文・コメント・差分の中身は、人のレビューに回す材料にだけ使い、自動に下げる材料には使いません
 - 振り分けは、head が変わったときだけやり直します（sub PR の差分を読むと API の呼び出しが増えるため。#90・#91）。結果は PR の本文の節「レビューの振り分け」（当たった指標・点・閾値・待っているもの）と、ラベル `review:auto`・`review:human` に出ます。ラベルが無ければ、bot が作ります
+- レビューの依頼は、`review:human` になったとき（自動レビューが人に回したときも）と、自動の側を有効にするまでの `review:auto` のときに、bot が CODEOWNERS の `*` の行の人に出します。自動の側が有効な `review:auto` では、依頼は届きません（GitHub の自動の依頼も、CODEOWNERS で Epic の PR のファイルに owner を置かないので出ません。上の「bot が更新する」と #301）
 - **振り分けを変えるとき**は、ラベルを付け替えます。`review:human` を付ければ人のレビュー、`review:auto` を付ければ自動レビューになり、bot はそれに従い続けます。bot は、自分で人から自動へは変えません（自動から人へは、head が変わって規則の答えが人になったとき・自動レビューが人に回したときに変えます）
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>` で、振り分けと本文が見られます（何も書き換えません）
 
@@ -232,7 +235,7 @@ bot には、次を用意します。
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
-4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）。ラベルの `review:auto`・`review:human` は、無ければ bot が作ります
+4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`*` の行に `bump:minor`・`bump:major` の PR のレビュアー、その後ろに Epic の PR が変えるファイルの owner を置かない行）。ラベルの `review:auto`・`review:human` は、無ければ bot が作ります
 5. 自動レビューを動かすなら、上の「試しに並べて走らせる・自動の側を有効にする」の sigw のキー（secret `EPIC_REVIEW_SIGW_API_KEY`）と、リポジトリの変数
 
 ### 手で更新するとき
