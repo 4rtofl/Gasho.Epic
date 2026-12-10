@@ -44,25 +44,26 @@ bot の動き（トリアージ、自動マージ、Epic の PR の振り分け�
 
 Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
 
-- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
-- 変更が要るリポジトリごとに sub-issue を立て、この Issue につなぐ。sub-issue にも同じ `bump:*` を付ける。すでに sub-issue があるリポジトリには、立てない
-- 決めきれないときは、sub-issue を立てずに、コメントで聞く
+- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける。すでにつながった、開いている sub-issue があれば、それにも同じ `bump:*` を付ける
+- 決めきれないときは、ラベルを付けずに、コメントで聞く
+
+bot は sub-issue を立てません（#461）。sub-issue は、取りかかる人（エージェントも含む）が、変更が要るリポジトリに立てて、この Issue につなぎます。立て方と本文の形は、CONTRIBUTING.md の「[sub-issue を立てる](CONTRIBUTING.md#sub-issue-を立てる)」にあります。
 
 やり直すときは、`triage` を外して付け直します。bot が動くのは、このリポジトリで triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。
 
 人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
 
-Feature と決めた Issue には `beta` を付け、sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を足します。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
+Feature と決めた Issue には `beta` を付けます。その sub-issue には、立てる人が「Beta 機能のフラグで包む（#262）」の節を入れます。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
 
 ## Beta 機能の流れ
 
 機能の追加（Feature）は、Beta 機能として Beta チャネルに出し、コントリビューターが自分の Gasho で使ってから、正規版・プラグイン・改善・廃止を決めます（#263）。利用者の使い方は集めません。判定は、使ったコントリビューターの相談で決めます。Beta の期間と判定の期日は置きません。
 
 1. 起票：「変更の提案」のテンプレートで立てる。Feature なら「仮説」（何がよくなるはずか）と「確かめ方」（どんな場面で使ってみるか）を書く
-2. Beta：トリアージの bot が Feature と決めた Issue に `beta` を付け、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を足す。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
+2. Beta：トリアージの bot が Feature と決めた Issue に `beta` を付ける。sub-issue を立てる人が、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を入れる。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
 3. 判定の Issue：`beta` の Issue が Epic の PR のマージで閉じる（Beta チャネルに出る）と、bot（[`beta.yml`](.github/workflows/beta.yml)）が、このリポジトリに「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、仮説、確かめ方、#218 の基準の問いのチェックリスト
 4. 判定：使って気づいたことを、判定の Issue にコメントする。決められると思ったら、そこで相談して決め、`beta:ga`（正規版）・`beta:plugin`（プラグイン）・`beta:iterate`（改善）・`beta:drop`（廃止）のどれか 1 つを付ける
-5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、`triage` を付ける。トリアージの bot が sub-issue を立てる。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える。判定のラベルが無い・2 つ以上あるときは、bot は `triage` を外し、1 つ付けるようコメントする
+5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、`triage` を付ける。トリアージの bot が変更の大きさと Issue type を決める。作業の sub-issue は、取りかかる人が立てて、判定の Issue につなぐ。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える。判定のラベルが無い・2 つ以上あるときは、bot は `triage` を外し、1 つ付けるようコメントする
 6. 改善（`beta:iterate`）なら、トリアージの bot が判定の Issue に `beta` を付ける。それが Epic の PR のマージで閉じると、bot がもう一度「Beta の判定：<元の題>（2 周め）」を立てる。何周まで許すかは決めていない
 
 判定の Issue の bot が行うのは、判定の Issue を立てることだけです。判定を決めること、期限を置くこと、知らせを送ることはしません。
@@ -157,7 +158,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 このリポジトリの親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が、ブランチ `epic/<親の番号>` の PR で submodule を更新します。レビューは、この PR でまとめてします（#175・#180）。
 
 - 親の Issue が立つと（テンプレートで立てて `triage` が付いた、トリアージ前のものも）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
-- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。トリアージで sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
+- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
 - sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
@@ -173,7 +174,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだとき（トリアージが sub-issue をつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。Issue を親につないだとき（取りかかる人が sub-issue を立ててつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
 
 ### Epic の PR のレビューの振り分け

@@ -7,18 +7,18 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 ## 流れ
 
 1. Gasho.Epic に、テンプレートから Issue を立てる（親の Issue）
-2. トリアージの bot が、変更の大きさ（`bump:*`）を決め、変更が要るリポジトリごとに sub-issue を立てる
-3. sub-issue に取りかかる。自分を Assign し、Status を「In progress」にする
+2. トリアージの bot が、変更の大きさ（`bump:*`）と Issue type を決める
+3. 取りかかる人が、変更が要るリポジトリに sub-issue を立てて親の Issue につなぎ、取りかかる。自分を Assign し、Status を「In progress」にする
 4. そのリポジトリにブランチを作り、PR（sub PR）を出す。必須のチェックが通ると、自動でマージされる
 5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。sub-issue がすべて閉じると、`bump:*` とレビューの振り分けに従ってマージされる
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
-7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業に `triage` を付ける。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
+7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて `triage` を付ける。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
 ## Issue
 
 ### 立てる
 
-- Issue は、Gasho.Epic にだけ立てます。どのリポジトリの変更でも、1 つのリポジトリの中で閉じる変更でも同じです（[#6](https://github.com/4rtofl/Gasho.Epic/issues/6)）。各リポジトリには Issue を立てません
+- Issue は、Gasho.Epic に立てます。どのリポジトリの変更でも、1 つのリポジトリの中で閉じる変更でも同じです（[#6](https://github.com/4rtofl/Gasho.Epic/issues/6)）。各リポジトリには、Gasho.Epic の Issue につながない Issue を立てません。各リポジトリに立てるのは、親の Issue につなぐ sub-issue だけです（「[sub-issue を立てる](#sub-issue-を立てる)」）
 - テンプレート（「変更の提案」「不具合」）から立てます。空の Issue は立てられません。トリアージの bot が、テンプレートの項目を手がかりにするためです
 - ほかのリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名を付けて書きます。`#1` だけだと、そのリポジトリの Issue を指します
 
@@ -27,11 +27,46 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 テンプレートから立てると、`triage` のラベルが付きます。`triage` が付くと、トリアージの bot が次をします。
 
 - 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
-- 変更が要るリポジトリごとに sub-issue を立て、親の Issue につなぐ。sub-issue にも同じ `bump:*` を付ける
-- 決めきれないときは、sub-issue を立てずに、コメントで聞く
+- 決めきれないときは、ラベルを付けずに、コメントで聞く
 - Feature と決めた Issue には `beta` を付ける。Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決める（#263）。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
 
-bot が動くのは、Gasho.Epic で triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。やり直すときは、`triage` を外して付け直します。人が付けた `bump:*` は、bot が上書きしません。詳しくは README の「[Issue のトリアージ](README.md#issue-のトリアージ)」にあります。
+bot が動くのは、Gasho.Epic で triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。やり直すときは、`triage` を外して付け直します。人が付けた `bump:*` は、bot が上書きしません。人が `bump:*` を付けると、bot は、開いている sub-issue のラベルもそれに合わせます。詳しくは README の「[Issue のトリアージ](README.md#issue-のトリアージ)」にあります。
+
+bot は sub-issue を立てません（[#461](https://github.com/4rtofl/Gasho.Epic/issues/461)）。sub-issue の分け方は、取りかかる人が作業の中で決めます。
+
+### sub-issue を立てる
+
+sub-issue は、取りかかる人（エージェントも含む）が立てます。
+
+- 変更が要るリポジトリに、1 つのリポジトリに 1 つを目安に立てます。調べるだけ・確かめるだけのリポジトリには立てません
+- 立てたら、Gasho.Epic の親の Issue の sub-issue につなぎます（親の Issue の「Create sub-issue」か「Add existing issue」、または `gh api` で `POST /repos/4rtofl/Gasho.Epic/issues/<親の番号>/sub_issues`）
+- 親と同じ `bump:*` を付けます。そのリポジトリにラベルが無ければ、Gasho.Epic と同じ名前で作ります
+- 貢献の流れを変える親なら、Gasho.Epic にも、このファイルを直す sub-issue を立てます（「[この決まりを変えるとき](#この決まりを変えるとき)」）
+
+```sh
+# 例：Gasho.Hub に sub-issue を立てて、Gasho.Epic#123 につなぐ
+url=$(gh issue create -R 4rtofl/Gasho.Hub --title "<題>" --body-file body.md --label bump:minor)
+gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(gh api "repos/4rtofl/Gasho.Hub/issues/${url##*/}" -q .id)"
+```
+
+題は、そのリポジトリでやることを、日本語で短く書きます。「[Hub]」のような接頭辞は付けません。本文は、次の形にします。
+
+1. 親への参照と、この作業が親の中で何のためにあるか。1 行めは `4rtofl/Gasho.Epic#<親の番号> の <n> つめの作業です。`（Gasho.Epic の中なら `#<親の番号>`）
+2. `## やること`：箇条書き
+3. `## 完了の条件`：確かめられる形（「〜すると、〜になる」）の箇条書き。親の「終わりの条件」を、リポジトリごとに分けたもの
+4. `## 対象外`：この sub-issue ではやらないこと
+5. Feature（親に `beta` が付いている）なら、`## Beta 機能` の節を足します。`#262` は、Gasho.Epic の中なら `#262`、ほかのリポジトリなら `4rtofl/Gasho.Epic#262` と書きます。判定の Issue の作業では、機能はもうフラグの中にあるので、足しません
+
+```markdown
+## Beta 機能
+
+- Beta 機能のフラグで包む（4rtofl/Gasho.Epic#262）。Beta チャネルで On のときだけ動くようにし、Stable では動かさない
+- 機能の ID は 4rtofl/Gasho.Hub の `go/internal/beta/features.json` に足す（Gasho.Hub の作業で）。ほかのリポジトリは、その ID が有効かを読んで分ける
+```
+
+作業に順番があるとき（protocol を変えてから、それを使う側を変えるなど）は、どれが先に main に入る必要があるかを、親の Issue か sub-issue に書きます。
+
+親につないだ sub-issue は、10 分ごとの見直しで、Epic の bot に拾われます。Epic の PR のチェックリストと `epic-acceptance` に、その sub-issue が入ります。すぐに反映するなら、Actions の「Epic」を、親の番号を入れて手で動かします。
 
 ### いくつかの Issue を束ねる
 
@@ -183,5 +218,5 @@ Gasho.Epic の `epic-acceptance` は、`epic/` のブランチの PR では上�
 
 これらを変えるときは、次のようにします。
 
-- 流れを変える Issue では、Gasho.Epic の sub-issue で、このファイルを直します。直す PR は、流れを変える PR と同じ Epic の PR で入れます。トリアージの bot も、流れを変える Issue には、このファイルを直す Gasho.Epic の sub-issue を立てます
+- 流れを変える Issue では、Gasho.Epic の sub-issue で、このファイルを直します。直す PR は、流れを変える PR と同じ Epic の PR で入れます。sub-issue を立てる人が、流れを変える Issue には、このファイルを直す Gasho.Epic の sub-issue も立てます
 - 各リポジトリの必須のチェックや、手元で確かめるコマンドを変えるときは、そのリポジトリの CONTRIBUTING.md と、このファイルの「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表も直します

@@ -213,7 +213,7 @@ const ref = (s: SubIssue) => `${s.repo}#${s.number}`;
 
 /** `epic-acceptance`: every sub-issue that counts is done. Not planned ones do not count. */
 export function acceptance(subs: SubIssue[]): Acceptance {
-  if (subs.length === 0) return { state: "pending", description: "sub-issue がまだ無い（トリアージを待つ）" };
+  if (subs.length === 0) return { state: "pending", description: "sub-issue がまだ無い（取りかかる人が立てて親につなぐのを待つ）" };
   const verdicts = subs.map((s) => ({ s, v: classify(s) }));
   const counted = verdicts.filter(({ v }) => v.kind !== "excluded");
   const done = counted.filter(({ v }) => v.kind === "done").length;
@@ -289,7 +289,7 @@ export function prBody(
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
-  if (subs.length === 0) lines.push("sub-issue はまだありません。トリアージで sub-issue が立つと、ここに並びます。");
+  if (subs.length === 0) lines.push("sub-issue はまだありません。取りかかる人が sub-issue を立てて親につなぐと、10 分ごとの見直しで、ここに並びます。");
   for (const s of subs) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);

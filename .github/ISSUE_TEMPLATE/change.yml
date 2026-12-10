@@ -1,5 +1,5 @@
-# 機能を足す・変える・直す Issue。立つと bot がトリアージし、変更の大きさ（bump:* のラベル）と、変更が要るリポジトリを決めて、
-# 各リポジトリに sub-issue を立てる。ここで聞くのは、その判断に要ることだけ。
+# 機能を足す・変える・直す Issue。立つと bot がトリアージし、変更の大きさ（bump:* のラベル）と Issue type を決める。
+# sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ。ここで聞くのは、その判断に要ることだけ。
 name: 変更の提案
 description: 機能を足す・変える・直す。どのリポジトリの変更でも、ここから始めます
 type: Feature
@@ -8,7 +8,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。立てると bot が読み、変更の大きさ（`bump:*` のラベル）と、変更が要るリポジトリを決めて、各リポジトリに sub-issue を立てます。わからない所は「わからない」のままでかまいません。
+        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。立てると bot が読み、変更の大きさ（`bump:*` のラベル）と Issue type を決めます。各リポジトリでの作業は、取りかかる人が、変更が要るリポジトリに sub-issue を立てて、この Issue につなぎます。わからない所は「わからない」のままでかまいません。
   - type: textarea
     id: background
     attributes:
@@ -61,7 +61,7 @@ body:
     id: repos
     attributes:
       label: 関わりそうなリポジトリ
-      description: bot が決めるときの手がかりにします
+      description: bot が変更の大きさを決めるときと、取りかかる人が sub-issue を立てるときの手がかりにします
       multiple: true
       options:
         - わからない

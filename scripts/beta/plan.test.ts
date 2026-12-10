@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import {
   CHECKLIST,
   betaAfterTriage,
-  betaNote,
   betaWanted,
   decide,
   existingJudge,
@@ -119,6 +118,12 @@ describe("judge issue", () => {
     assert.doesNotMatch(text, /前の判定/);
   });
 
+  it("leaves the sub-issues to the person who takes the work on (#461)", () => {
+    const text = judgeBody({ original: { number: 280, title: "色を付ける", body }, closed: 280, epicPull: 300, round: 1 });
+    assert.match(text, /作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます/);
+    assert.doesNotMatch(text, /bot が、作業の sub-issue を立て/);
+  });
+
   it("keeps the six questions of #263 word for word", () => {
     assert.deepEqual(CHECKLIST, [
       "外部サービスや CLI に頼るか",
@@ -177,9 +182,5 @@ describe("beta on a triaged issue", () => {
   });
   it("keeps a beta that is on with no event, as a person's", () => {
     assert.equal(betaAfterTriage(["beta"], [], false), true);
-  });
-  it("names #262 as the repository of the sub-issue reads it", () => {
-    assert.match(betaNote("Gasho.Epic"), /Beta 機能のフラグで包む（#262）/);
-    assert.match(betaNote("Gasho.Web"), /Beta 機能のフラグで包む（4rtofl\/Gasho\.Epic#262）/);
   });
 });
