@@ -1,6 +1,8 @@
 // The triage bot (4rtofl/Gasho.Epic#12), run by .github/workflows/triage.yml.
 //
-//   node scripts/triage/main.ts triage   the `triage` label went on an issue: ask Claude, open the sub-issues
+//   node scripts/triage/main.ts triage   the `triage` label went on an issue: ask Claude, put on bump:*, the issue
+//                                        type and `beta`. It opens no sub-issues: the person who takes the work on
+//                                        opens them and ties them to the issue (#461)
 //   node scripts/triage/main.ts sync     a person put a bump:* label on an issue: put the same on its open sub-issues
 //   node scripts/triage/main.ts prompt N print what Claude would read for issue N; writes nothing, calls no Claude
 //
@@ -31,7 +33,6 @@ import {
   renderWaitingComment,
   validateResult,
   type Bump,
-  type ExistingSubIssue,
   type LabelEvent,
 } from "./plan.ts";
 import { GitHubError, env, github, type GitHub } from "../lib/github.ts";
@@ -223,7 +224,6 @@ async function gather(issue: Issue, judge?: { verdict: Verdict; original: number
     }
   }
   const subs = await subIssues(number);
-  const existing: ExistingSubIssue[] = subs.map((s) => ({ repo: repoOf(s), number: s.number, title: s.title, state: s.state }));
   const labels = names(issue.labels);
   const events = await ghAll<LabelEvent>(`${issuePath(EPIC, number)}/events`);
   const fixedBump = humanBump(labels, events);
@@ -232,11 +232,10 @@ async function gather(issue: Issue, judge?: { verdict: Verdict; original: number
     docs,
     issue: { number, title: issue.title, author, type: issue.type?.name, labels, body: issue.body ?? "" },
     comments,
-    existing,
     fixedBump,
     judge,
   });
-  return { subs, existing, labels, events, fixedBump, userMessage };
+  return { subs, labels, events, fixedBump, userMessage };
 }
 
 async function triage(event: any) {
@@ -270,26 +269,19 @@ async function triage(event: any) {
   }
 
   try {
-    const { subs, existing, labels, events, fixedBump, userMessage } = await gather(issue, judge);
-    console.log(`asking ${MODEL}: ${userMessage.length} characters, ${existing.length} sub-issues so far, bump ${fixedBump ?? "open"}`);
+    const { subs, labels, events, fixedBump, userMessage } = await gather(issue, judge);
+    console.log(`asking ${MODEL}: ${userMessage.length} characters, ${subs.length} sub-issues so far, bump ${fixedBump ?? "open"}`);
 
     const { result, model } = await askClaude(userMessage);
-    const plan = buildPlan(result, { parent: number, fixedBump, existing, labels, events, judge });
+    const plan = buildPlan(result, { fixedBump, labels, events, judge });
     console.log(JSON.stringify({ result, plan }, null, 2));
 
     if (plan.decision === "needs_info") {
-      await comment(number, renderComment(plan, [], { model, runUrl: runUrl() }));
+      await comment(number, renderComment(plan, { model, runUrl: runUrl() }));
       return;
     }
 
-    const created: { repo: string; number: number; title: string }[] = [];
-    for (const p of plan.create) {
-      await ensureLabel(p.repo, plan.bump);
-      const sub = await gh<Issue>("POST", `/repos/${OWNER}/${p.repo}/issues`, { title: p.title, body: p.body, labels: p.labels });
-      await gh("POST", `${issuePath(EPIC, number)}/sub_issues`, { sub_issue_id: sub.id });
-      console.log(`opened ${p.repo}#${sub.number} and made it a sub-issue of #${number}`);
-      created.push({ repo: p.repo, number: sub.number, title: p.title });
-    }
+    // Sub-issues someone opened and tied to the issue before the triage get its bump, as sync does
     for (const s of subs.filter((s) => s.state === "open")) await setBump(repoOf(s), s, plan.bump);
 
     await ensureLabel(EPIC, plan.bump);
@@ -308,7 +300,7 @@ async function triage(event: any) {
       typeFailed = true;
       await gh("PATCH", issuePath(EPIC, number), { labels: newLabels });
     }
-    await comment(number, renderComment(plan, created, { model, runUrl: runUrl(), typeFailed }));
+    await comment(number, renderComment(plan, { model, runUrl: runUrl(), typeFailed }));
   } catch (e) {
     await comment(number, renderErrorComment(runUrl())).catch((c) => console.error(`could not comment: ${c}`));
     throw e;

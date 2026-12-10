@@ -102,17 +102,6 @@ export function betaAfterTriage(labels: string[], events: LabelEvent[], want: bo
   return want;
 }
 
-/** The line the triage bot adds to every sub-issue of a Beta feature. Names #262 as the sub-issue's repository reads it. */
-export function betaNote(repo: string): string {
-  const ref = repo === EPIC ? "#262" : `${OWNER}/${EPIC}#262`;
-  return [
-    "## Beta 機能",
-    "",
-    `- Beta 機能のフラグで包む（${ref}）。Beta チャネルで On のときだけ動くようにし、Stable では動かさない`,
-    `- 機能の ID は ${FEATURE_LIST} に足す（Gasho.Hub の作業で）。ほかのリポジトリは、その ID が有効かを読んで分ける`,
-  ].join("\n");
-}
-
 /** Who closed an issue: a pull request (or a commit, with the pull requests it belongs to), as the ClosedEvent says. */
 export interface Closer {
   kind: "pull_request" | "commit" | "none";
@@ -222,11 +211,11 @@ export function judgeBody(input: {
     "",
     "## 判定",
     "",
-    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから `triage` を付けます。Triage の bot が、作業の sub-issue を立てます。",
+    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから `triage` を付けます。Triage の bot が、変更の大きさ（`bump:*`）と Issue type を決めます（改善なら `beta` も付けます）。作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます。",
     "",
     ...VERDICT_ORDER.map((v) => `- \`${VERDICTS[v].label}\`（${VERDICTS[v].what}）：${VERDICTS[v].work}`),
     "",
-    `Beta 機能の一覧（${FEATURE_LIST}）の \`judge\` には、この Issue を書きます。一覧の形は、4rtofl/Gasho.Hub の \`docs/beta-features.md\` にあります。`,
+    `どの判定でも、Beta 機能の一覧（${FEATURE_LIST}）を変える作業が 4rtofl/Gasho.Hub に要り、一覧の \`judge\` には、この Issue を書きます。プラグインにするときは、4rtofl/Gasho.Plugins の作業も要ります。一覧の形は、4rtofl/Gasho.Hub の \`docs/beta-features.md\` にあります。`,
     "",
   );
   return lines.join("\n");

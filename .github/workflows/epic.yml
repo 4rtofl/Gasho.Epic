@@ -27,8 +27,8 @@
 #   しない。epic/ 以外の PR は人がマージする
 #
 # 動くときと、作り直す親（#91）。API の上限に当たらないよう、きっかけのわかる実行は、関わる親だけを作り直す：
-# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。bot が sub-issue を
-#   立てたときも、立ったことで知らせが来る。各リポジトリの epic-notify.yml が repository_dispatch で知らせる）。知らせには
+# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
+#   epic-notify.yml が repository_dispatch で知らせる。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
 # - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の

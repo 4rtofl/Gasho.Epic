@@ -1,20 +1,15 @@
 // The parts of the triage bot that decide things without touching GitHub or Claude: who may start a triage, what
-// Claude's answer must look like, which sub-issues to open from it, and what the bot writes back. main.ts does the
-// rest. Tested in plan.test.ts.
+// Claude's answer must look like, which labels it leads to, and what the bot writes back. The bot opens no sub-issues:
+// the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
 
-import { BETA_LABEL, VERDICTS, betaAfterTriage, betaNote, betaWanted, type Verdict } from "../beta/plan.ts";
+import { BETA_LABEL, VERDICTS, betaAfterTriage, betaWanted, type Verdict } from "../beta/plan.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
 export const TRIAGE_LABEL = "triage";
 /** The hidden marker of the bot's own comments, to tell them from others when a later run reads the thread. */
 export const MARKER = "<!-- gasho-triage -->";
-/** At most one sub-issue per repository, so never more than the repositories there are. */
-export const MAX_SUB_ISSUES = 7;
-const MAX_TITLE = 256; // GitHub's limit for an issue title
-const MAX_BODY = 60000; // under GitHub's 65536 for an issue body
-
-/** The repositories the bot may open sub-issues in, with what each holds (README.md of this repository, #2). */
+/** The repositories, with what each holds (README.md of this repository, #2): Claude reads their documents. */
 export const REPOS: { name: string; about: string }[] = [
   { name: "Gasho.Daemon", about: "Rust の gasho-daemon。terminal-host、status line の中継、worktree の hook など" },
   { name: "Gasho.Hub", about: "gasho-hub（Gasho サーバー）と protocol。gasho-daemon と、すべての表示側（Web・Mobile・GPUI）がつなぐ" },
@@ -38,12 +33,6 @@ export const BUMPS: Record<Bump, { label: string; color: string; description: st
 export type IssueType = "Feature" | "Bug" | "Task" | "Epic";
 export const ISSUE_TYPES: IssueType[] = ["Feature", "Bug", "Task", "Epic"];
 
-export interface ProposedSubIssue {
-  repo: string;
-  title: string;
-  body: string;
-}
-
 /** Claude's answer (the JSON schema in prompt.ts). */
 export interface TriageResult {
   decision: "triage" | "needs_info";
@@ -51,22 +40,6 @@ export interface TriageResult {
   issue_type: IssueType;
   reason: string;
   questions: string[];
-  order: string;
-  sub_issues: ProposedSubIssue[];
-}
-
-export interface ExistingSubIssue {
-  repo: string;
-  number: number;
-  title: string;
-  state: string;
-}
-
-export interface PlannedSubIssue {
-  repo: string;
-  title: string;
-  body: string;
-  labels: string[];
 }
 
 export interface Plan {
@@ -77,9 +50,6 @@ export interface Plan {
   issueType: IssueType;
   reason: string;
   questions: string[];
-  order: string;
-  create: PlannedSubIssue[];
-  skipped: { repo: string; title: string; why: string }[];
   /** Whether the issue carries `beta` after the triage (#264): a Feature, or a judge issue that says beta:iterate. */
   beta: boolean;
   /** The verdict, when the issue is a judge issue (#263). */
@@ -151,103 +121,45 @@ export function validateResult(raw: unknown): TriageResult {
   if (!BUMP_ORDER.includes(r.bump as Bump)) fail(`bump ${String(r.bump)}`);
   if (!ISSUE_TYPES.includes(r.issue_type as IssueType)) fail(`issue_type ${String(r.issue_type)}`);
   if (!isString(r.reason) || !r.reason.trim()) fail("no reason");
-  if (!isString(r.order)) fail("order is not a string");
   if (!Array.isArray(r.questions) || !r.questions.every(isString)) fail("questions is not a list of strings");
-  if (!Array.isArray(r.sub_issues)) fail("sub_issues is not a list");
-  const subs = r.sub_issues.map((s, i): ProposedSubIssue => {
-    if (typeof s !== "object" || s === null) fail(`sub_issues[${i}] is not an object`);
-    const o = s as Record<string, unknown>;
-    if (!isString(o.repo) || !REPO_NAMES.includes(o.repo)) fail(`sub_issues[${i}].repo ${String(o.repo)}`);
-    if (!isString(o.title) || !o.title.trim()) fail(`sub_issues[${i}] has no title`);
-    if (!isString(o.body) || !o.body.trim()) fail(`sub_issues[${i}] has no body`);
-    return { repo: o.repo, title: o.title, body: o.body };
-  });
   if (r.decision === "needs_info" && (r.questions as string[]).length === 0) fail("needs_info without questions");
-  if (r.decision === "triage" && subs.length === 0) fail("triage without sub-issues");
   return {
     decision: r.decision,
     bump: r.bump as Bump,
     issue_type: r.issue_type as IssueType,
     reason: r.reason.trim(),
     questions: (r.questions as string[]).map((q) => q.trim()).filter(Boolean),
-    order: r.order.trim(),
-    sub_issues: subs,
   };
 }
 
-/** How a sub-issue names its parent: `#N` inside Gasho.Epic, `4rtofl/Gasho.Epic#N` elsewhere. */
-export function parentRef(repo: string, parent: number): string {
-  return repo === EPIC ? `#${parent}` : `${OWNER}/${EPIC}#${parent}`;
-}
-
 /**
- * A sub-issue's body: the sentence that ties it to its parent (as the hand-made ones begin), then Claude's text, then
- * for a Beta feature the note that the work goes behind its flag (#264).
- */
-export function subIssueBody(repo: string, parent: number, nth: number, body: string, beta = false): string {
-  const note = beta ? `\n\n${betaNote(repo)}` : "";
-  const text = `${parentRef(repo, parent)} の ${nth} つめの作業です。${body.trim()}${note}\n`;
-  return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}\n\n（長すぎたので、ここで切りました）\n` : text;
-}
-
-/**
- * What the bot does with Claude's answer: the bump a person chose wins, one sub-issue per repository, none where one is.
- * `beta` goes on a Feature (and on a judge issue that says beta:iterate) unless a person decided otherwise: `labels`
- * and `events` are the issue's, `verdict` is given for a judge issue. Only a Feature's sub-issues get the Beta note: a
- * judge issue's work is about a feature that is behind its flag already.
+ * What the bot does with Claude's answer: the bump a person chose wins. `beta` goes on a Feature (and on a judge issue
+ * that says beta:iterate) unless a person decided otherwise: `labels` and `events` are the issue's, `verdict` is given
+ * for a judge issue.
  */
 export function buildPlan(
   result: TriageResult,
-  ctx: { parent: number; fixedBump?: Bump; existing: ExistingSubIssue[]; labels?: string[]; events?: LabelEvent[]; judge?: { verdict: Verdict } },
+  ctx: { fixedBump?: Bump; labels?: string[]; events?: LabelEvent[]; judge?: { verdict: Verdict } },
 ): Plan {
-  const bump = ctx.fixedBump ?? result.bump;
   const judge = ctx.judge !== undefined;
-  const beta = betaAfterTriage(ctx.labels ?? [], ctx.events ?? [], betaWanted({ issueType: result.issue_type, judge, verdict: ctx.judge?.verdict }));
-  const note = beta && !judge;
-  const create: PlannedSubIssue[] = [];
-  const skipped: Plan["skipped"] = [];
-  if (result.decision === "triage") {
-    const seen = new Set<string>();
-    for (const s of result.sub_issues) {
-      const title = s.title.trim().slice(0, MAX_TITLE);
-      const had = ctx.existing.find((e) => e.repo === s.repo);
-      if (had) {
-        skipped.push({ repo: s.repo, title, why: `すでに ${OWNER}/${had.repo}#${had.number} がある` });
-      } else if (seen.has(s.repo)) {
-        skipped.push({ repo: s.repo, title, why: "同じリポジトリへの 2 つめ" });
-      } else if (create.length >= MAX_SUB_ISSUES) {
-        skipped.push({ repo: s.repo, title, why: `${MAX_SUB_ISSUES} を超えた` });
-      } else {
-        seen.add(s.repo);
-        const nth = ctx.existing.length + create.length + 1;
-        create.push({ repo: s.repo, title, body: subIssueBody(s.repo, ctx.parent, nth, s.body, note), labels: [BUMPS[bump].label] });
-      }
-    }
-  }
   return {
     decision: result.decision,
-    bump,
+    bump: ctx.fixedBump ?? result.bump,
     bumpFixed: ctx.fixedBump !== undefined,
     issueType: result.issue_type,
     reason: result.reason,
     questions: result.questions,
-    order: result.order,
-    create,
-    skipped,
-    beta,
+    beta: betaAfterTriage(ctx.labels ?? [], ctx.events ?? [], betaWanted({ issueType: result.issue_type, judge, verdict: ctx.judge?.verdict })),
     verdict: ctx.judge?.verdict,
   };
 }
 
-const FOOTER_EDIT =
-  "違っていれば、`bump:*` のラベルを付け替えてください（bot は人が付けたラベルを上書きしません）。sub-issue は、それぞれを直接直してください。";
+const FOOTER_EDIT = "違っていれば、`bump:*` のラベルを付け替えてください（bot は人が付けたラベルを上書きしません）。";
+const FOOTER_SUB_ISSUES =
+  "sub-issue は、bot は立てません。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます（CONTRIBUTING.md の「sub-issue の立て方」）。";
 
-/** The bot's comment after a triage. `created` are the sub-issues opened in this run, in the plan's order. */
-export function renderComment(
-  plan: Plan,
-  created: { repo: string; number: number; title: string }[],
-  info: { model: string; runUrl?: string; typeFailed?: boolean },
-): string {
+/** The bot's comment after a triage. */
+export function renderComment(plan: Plan, info: { model: string; runUrl?: string; typeFailed?: boolean }): string {
   const lines = [MARKER, "## トリアージ", ""];
   if (plan.decision === "needs_info") {
     lines.push("決めるのに足りないことがあるので、教えてください。", "");
@@ -264,17 +176,11 @@ export function renderComment(
         : []),
       `- 理由：${plan.reason}`,
       "",
-      "### sub-issue",
+      FOOTER_EDIT,
       "",
+      // A Feature's work goes behind its flag; a judge issue's feature is behind it already
+      FOOTER_SUB_ISSUES + (plan.beta && !plan.verdict ? "各 sub-issue には「Beta 機能のフラグで包む（#262）」の節を入れます。" : ""),
     );
-    if (created.length === 0) lines.push("新しく立てたものはありません。");
-    created.forEach((c, i) => lines.push(`${i + 1}. ${OWNER}/${c.repo}#${c.number}：${c.title}`));
-    if (plan.skipped.length > 0) {
-      lines.push("", "立てなかったもの：", "");
-      for (const s of plan.skipped) lines.push(`- ${s.repo}「${s.title}」：${s.why}`);
-    }
-    if (plan.order) lines.push("", `順番：${plan.order}`);
-    lines.push("", FOOTER_EDIT);
   }
   const run = info.runUrl ? `（[実行](${info.runUrl})）` : "";
   lines.push("", `<sub>Gasho Triage が ${info.model} で決めました${run}。</sub>`, "");

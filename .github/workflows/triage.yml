@@ -1,9 +1,10 @@
 # Issue のトリアージの bot（#12）。中身は scripts/triage/。
 #
 # - triage：Issue に `triage` のラベルが付いたら、Claude（sigw 経由）に Issue と各リポジトリの資料を読ませ、変更の大きさ
-#   （bump:*）と Issue type を決めて、各リポジトリに sub-issue を立て、この Issue につなぐ。決めきれなければコメントで聞く
-#   Feature と決めたら `beta` を付け、sub-issue に「Beta 機能のフラグで包む（#262）」の節を足す（#264）。Beta の判定の Issue
-#   （beta.yml が立てる）では、判定のラベル（beta:*）に従って、判定のあとの作業の sub-issue を立てる
+#   （bump:*）と Issue type を決めて付ける。決めきれなければコメントで聞く。Feature と決めたら `beta` を付ける（#264）。
+#   Beta の判定の Issue（beta.yml が立てる）では、判定のラベル（beta:*）が 1 つだけあるかを確かめ、無い・2 つ以上なら
+#   `triage` を外してコメントする。改善（beta:iterate）なら `beta` を付ける
+#   sub-issue は立てない（#461）。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ（CONTRIBUTING.md）
 # - sync：人が Issue に bump:* のラベルを付けたら、それを正として、開いている sub-issue のラベルをそれに合わせる
 #
 # `opened` では動かさない。テンプレートが付ける `triage` で `labeled` も起きるので、二重に動くため。やり直すときは、
@@ -47,7 +48,7 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # Issue を立ててラベルを付け、各リポジトリの README などを読むだけ
+          # ラベルと Issue type を付け、sub-issue のラベルを合わせ、各リポジトリの README などを読むだけ
           permission-issues: write
           permission-contents: read
       # org の外の人が立てた Issue では取り替えられないが、そのときスクリプトは Claude を呼ばずに、メンテナーを待つと
