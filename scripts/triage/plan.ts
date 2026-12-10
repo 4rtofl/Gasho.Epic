@@ -2,6 +2,8 @@
 // Claude's answer must look like, which sub-issues to open from it, and what the bot writes back. main.ts does the
 // rest. Tested in plan.test.ts.
 
+import { BETA_LABEL, VERDICTS, betaAfterTriage, betaNote, betaWanted, type Verdict } from "../beta/plan.ts";
+
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
 export const TRIAGE_LABEL = "triage";
@@ -78,6 +80,10 @@ export interface Plan {
   order: string;
   create: PlannedSubIssue[];
   skipped: { repo: string; title: string; why: string }[];
+  /** Whether the issue carries `beta` after the triage (#264): a Feature, or a judge issue that says beta:iterate. */
+  beta: boolean;
+  /** The verdict, when the issue is a judge issue (#263). */
+  verdict?: Verdict;
 }
 
 /** Whether the person who put the triage label on may start a triage (and spend a call to Claude). */
@@ -110,11 +116,17 @@ export function humanBump(labels: string[], events: LabelEvent[]): Bump | undefi
   });
 }
 
-/** The parent's labels after a triage: `triage` off, and the chosen bump:* alone unless a person chose it. */
-export function parentLabels(labels: string[], bump: Bump, bumpFixed: boolean): string[] {
+/**
+ * The parent's labels after a triage: `triage` off, and the chosen bump:* alone unless a person chose it. `beta` on or
+ * off as given (Plan.beta, where a person's choice already won); left as it is when not given.
+ */
+export function parentLabels(labels: string[], bump: Bump, bumpFixed: boolean, beta?: boolean): string[] {
   const bumpLabels = BUMP_ORDER.map((b) => BUMPS[b].label);
-  const kept = labels.filter((l) => l !== TRIAGE_LABEL && (bumpFixed || !bumpLabels.includes(l)));
-  return kept.includes(BUMPS[bump].label) ? kept : [...kept, BUMPS[bump].label];
+  let kept = labels.filter((l) => l !== TRIAGE_LABEL && (bumpFixed || !bumpLabels.includes(l)));
+  if (!kept.includes(BUMPS[bump].label)) kept = [...kept, BUMPS[bump].label];
+  if (beta === false) kept = kept.filter((l) => l !== BETA_LABEL);
+  if (beta === true && !kept.includes(BETA_LABEL)) kept = [...kept, BETA_LABEL];
+  return kept;
 }
 
 /** For an issue's labels, which bump:* labels to take off and whether to put `want` on, so that it alone remains. */
@@ -168,15 +180,30 @@ export function parentRef(repo: string, parent: number): string {
   return repo === EPIC ? `#${parent}` : `${OWNER}/${EPIC}#${parent}`;
 }
 
-/** A sub-issue's body: the sentence that ties it to its parent (as the hand-made ones begin), then Claude's text. */
-export function subIssueBody(repo: string, parent: number, nth: number, body: string): string {
-  const text = `${parentRef(repo, parent)} の ${nth} つめの作業です。${body.trim()}\n`;
+/**
+ * A sub-issue's body: the sentence that ties it to its parent (as the hand-made ones begin), then Claude's text, then
+ * for a Beta feature the note that the work goes behind its flag (#264).
+ */
+export function subIssueBody(repo: string, parent: number, nth: number, body: string, beta = false): string {
+  const note = beta ? `\n\n${betaNote(repo)}` : "";
+  const text = `${parentRef(repo, parent)} の ${nth} つめの作業です。${body.trim()}${note}\n`;
   return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}\n\n（長すぎたので、ここで切りました）\n` : text;
 }
 
-/** What the bot does with Claude's answer: the bump a person chose wins, one sub-issue per repository, none where one is. */
-export function buildPlan(result: TriageResult, ctx: { parent: number; fixedBump?: Bump; existing: ExistingSubIssue[] }): Plan {
+/**
+ * What the bot does with Claude's answer: the bump a person chose wins, one sub-issue per repository, none where one is.
+ * `beta` goes on a Feature (and on a judge issue that says beta:iterate) unless a person decided otherwise: `labels`
+ * and `events` are the issue's, `verdict` is given for a judge issue. Only a Feature's sub-issues get the Beta note: a
+ * judge issue's work is about a feature that is behind its flag already.
+ */
+export function buildPlan(
+  result: TriageResult,
+  ctx: { parent: number; fixedBump?: Bump; existing: ExistingSubIssue[]; labels?: string[]; events?: LabelEvent[]; judge?: { verdict: Verdict } },
+): Plan {
   const bump = ctx.fixedBump ?? result.bump;
+  const judge = ctx.judge !== undefined;
+  const beta = betaAfterTriage(ctx.labels ?? [], ctx.events ?? [], betaWanted({ issueType: result.issue_type, judge, verdict: ctx.judge?.verdict }));
+  const note = beta && !judge;
   const create: PlannedSubIssue[] = [];
   const skipped: Plan["skipped"] = [];
   if (result.decision === "triage") {
@@ -193,7 +220,7 @@ export function buildPlan(result: TriageResult, ctx: { parent: number; fixedBump
       } else {
         seen.add(s.repo);
         const nth = ctx.existing.length + create.length + 1;
-        create.push({ repo: s.repo, title, body: subIssueBody(s.repo, ctx.parent, nth, s.body), labels: [BUMPS[bump].label] });
+        create.push({ repo: s.repo, title, body: subIssueBody(s.repo, ctx.parent, nth, s.body, note), labels: [BUMPS[bump].label] });
       }
     }
   }
@@ -207,6 +234,8 @@ export function buildPlan(result: TriageResult, ctx: { parent: number; fixedBump
     order: result.order,
     create,
     skipped,
+    beta,
+    verdict: ctx.judge?.verdict,
   };
 }
 
@@ -229,6 +258,10 @@ export function renderComment(
     lines.push(
       `- 変更の大きさ：\`${bump.label}\`（${bump.what}）${plan.bumpFixed ? "。人が付けたラベルのまま" : ""}`,
       `- Issue type：${plan.issueType}${info.typeFailed ? "（付けられませんでした。手で付けてください）" : ""}`,
+      ...(plan.verdict ? [`- 判定：\`${VERDICTS[plan.verdict].label}\`（${VERDICTS[plan.verdict].what}）`] : []),
+      ...(plan.beta
+        ? [`- Beta 機能：\`${BETA_LABEL}\` を付けました。Epic の PR のマージで閉じると、判定の Issue が立ちます（#263）`]
+        : []),
       `- 理由：${plan.reason}`,
       "",
       "### sub-issue",
@@ -255,6 +288,22 @@ export function renderWaitingComment(): string {
     "## トリアージ",
     "",
     "Issue をありがとうございます。トリアージは、メンテナーが `triage` のラベルを外して付け直したときに始めます。",
+    "",
+  ].join("\n");
+}
+
+/**
+ * The bot's comment when a judge issue got `triage` without exactly one verdict label: no call to Claude. The bot takes
+ * `triage` off first, so that putting it on again starts the triage.
+ */
+export function renderVerdictComment(found: string[]): string {
+  const labels = Object.values(VERDICTS).map((v) => `\`${v.label}\`（${v.what}）`).join("・");
+  const what = found.length === 0 ? "判定のラベルがありません" : `判定のラベルが ${found.length} つあります（${found.map((l) => `\`${l}\``).join("・")}）`;
+  return [
+    MARKER,
+    "## トリアージ",
+    "",
+    `この Issue は Beta の判定の Issue ですが、${what}。${labels} のどれか 1 つを付け、判定のあとの作業を書き足してから、\`triage\` を付け直してください。`,
     "",
   ].join("\n");
 }

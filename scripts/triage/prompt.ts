@@ -2,6 +2,7 @@
 // issue with the repositories' documents as the user message. main.ts gathers the inputs and makes the call.
 
 import { BUMPS, BUMP_ORDER, ISSUE_TYPES, REPOS, REPO_NAMES, type Bump } from "./plan.ts";
+import { FEATURE_LIST, VERDICTS, VERDICT_ORDER, type Verdict } from "../beta/plan.ts";
 
 /** The answer's shape (structured outputs). plan.ts validateResult checks what the schema cannot. */
 export const RESULT_SCHEMA = {
@@ -95,6 +96,18 @@ title：${EXAMPLE_TITLE}
 body：
 ${EXAMPLE_BODY}
 
+## Beta 機能
+
+Feature と決めた Issue は、Beta 機能として出します（4rtofl/Gasho.Epic#263）。bot が親の Issue に \`beta\` のラベルを付け、各 sub-issue の末尾に「Beta 機能のフラグで包む」節を足します。だから Feature の sub-issue の案は、その機能が Beta 機能のフラグ（${FEATURE_LIST}）の中で動く前提で書きます。フラグの仕組みそのものの説明は書きません。Feature かどうかは、使う側から見て機能が増える・変わるかで決めます。Bug・Task・Epic は Beta 機能にしません。
+
+## Beta の判定の Issue
+
+「Beta の判定：」で始まる Issue は、Beta に出した機能の行き先を、人が決めた Issue です。判定（下の 4 つのどれか）が渡されます。Issue の本文とコメントに書かれた、判定のあとの作業を、sub-issue の案にします。判定は変えません。
+
+${VERDICT_ORDER.map((v) => `- ${VERDICTS[v].label}（${VERDICTS[v].what}）：${VERDICTS[v].work}`).join("\n")}
+
+どの判定でも、Beta 機能の一覧を変える作業を、Gasho.Hub の sub-issue に入れます（一覧の \`judge\` には、この判定の Issue を書く）。プラグインにするときは、Gasho.Plugins にも sub-issue を書きます。判定の Issue の issue_type は、正規版・プラグイン・廃止なら Task、改善なら Feature にします。
+
 ## 決めきれないとき
 
 何を変えるのか、どのリポジトリを変えるのかが、Issue と資料から決められないときは、decision を needs_info にし、questions に、書いた人に聞くことを、具体的に 1〜5 個書きます。そのとき、sub_issues は空にします。自分で決められることは聞きません。bump と issue_type は、そのときも今の見立てを入れます。
@@ -142,6 +155,8 @@ export function buildUserMessage(input: {
   comments: CommentInput[];
   existing: { repo: string; number: number; title: string; state: string }[];
   fixedBump?: Bump;
+  /** For a judge issue (#263): the verdict people chose, and the issue it judges. */
+  judge?: { verdict: Verdict; original: number };
 }): string {
   const parts: string[] = [];
   parts.push("各リポジトリの資料です（トップの一覧と、README など）。\n");
@@ -171,6 +186,10 @@ export function buildUserMessage(input: {
     parts.push("<existing_sub_issues>");
     for (const e of input.existing) parts.push(`- 4rtofl/${e.repo}#${e.number}（${e.state}）：${escape(e.title)}`);
     parts.push("</existing_sub_issues>\n");
+  }
+  if (input.judge) {
+    const v = VERDICTS[input.judge.verdict];
+    parts.push(`この Issue は、4rtofl/Gasho.Epic#${input.judge.original} の Beta の判定の Issue です。判定：${v.label}（${v.what}）。\n`);
   }
   parts.push(
     input.fixedBump

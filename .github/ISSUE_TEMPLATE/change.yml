@@ -32,6 +32,18 @@ body:
         - 〜すると、〜になる
     validations:
       required: true
+  # Feature の Issue は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決める（#263）。この 2 つは、そのとき
+  # bot が立てる判定の Issue に写す。テンプレートでは Feature かどうかで欄を出し分けられないので、必須にしない
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: 仮説
+      description: 機能を足す・変えるとき（Feature）に書きます。これが入ると、何がよくなるはずか。Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます
+  - type: textarea
+    id: trial
+    attributes:
+      label: 確かめ方
+      description: 機能を足す・変えるとき（Feature）に書きます。Beta のあいだ、どんな場面で使ってみれば、仮説が当たったかわかるか
   - type: dropdown
     id: size
     attributes:

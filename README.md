@@ -38,6 +38,7 @@ bot の動き（トリアージ、自動マージ、Epic の PR の振り分け�
 | トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+| Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 
 ## Issue のトリアージ
 
@@ -50,6 +51,32 @@ Issue は、このリポジトリにだけ、テンプレート（「変更の�
 やり直すときは、`triage` を外して付け直します。bot が動くのは、このリポジトリで triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。
 
 人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
+
+Feature と決めた Issue には `beta` を付け、sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を足します。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
+
+## Beta 機能の流れ
+
+機能の追加（Feature）は、Beta 機能として Beta チャネルに出し、コントリビューターが自分の Gasho で使ってから、正規版・プラグイン・改善・廃止を決めます（#263）。利用者の使い方は集めません。判定は、使ったコントリビューターの相談で決めます。Beta の期間と判定の期日は置きません。
+
+1. 起票：「変更の提案」のテンプレートで立てる。Feature なら「仮説」（何がよくなるはずか）と「確かめ方」（どんな場面で使ってみるか）を書く
+2. Beta：トリアージの bot が Feature と決めた Issue に `beta` を付け、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を足す。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
+3. 判定の Issue：`beta` の Issue が Epic の PR のマージで閉じる（Beta チャネルに出る）と、bot（[`beta.yml`](.github/workflows/beta.yml)）が、このリポジトリに「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、仮説、確かめ方、#218 の基準の問いのチェックリスト
+4. 判定：使って気づいたことを、判定の Issue にコメントする。決められると思ったら、そこで相談して決め、`beta:ga`（正規版）・`beta:plugin`（プラグイン）・`beta:iterate`（改善）・`beta:drop`（廃止）のどれか 1 つを付ける
+5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、`triage` を付ける。トリアージの bot が sub-issue を立てる。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える。判定のラベルが無い・2 つ以上あるときは、bot は `triage` を外し、1 つ付けるようコメントする
+6. 改善（`beta:iterate`）なら、トリアージの bot が判定の Issue に `beta` を付ける。それが Epic の PR のマージで閉じると、bot がもう一度「Beta の判定：<元の題>（2 周め）」を立てる。何周まで許すかは決めていない
+
+判定の Issue の bot が行うのは、判定の Issue を立てることだけです。判定を決めること、期限を置くこと、知らせを送ることはしません。
+
+- 立てないとき：`beta` の無い Issue、not planned で閉じた Issue、手やほかの PR（Epic の PR でないもの）で閉じた Issue
+- 同じ Issue に 2 つ立てない：判定の Issue の本文に、どの Issue で立てたかの印（`<!-- gasho-beta-judged: <番号> -->`）を入れ、閉じた Issue を指す Issue（timeline の cross-reference）にその印があれば立てない
+- ラベル `beta`・`beta:*` は、無ければ bot が作る（`beta` はトリアージの bot が付けるとき、`beta:*` は判定の Issue を立てるとき）
+- 人が付けた・外した `beta` は、`bump:*` と同じく、bot が上書きしない。トリアージをやり直して Feature でなくなったときは、bot が付けた `beta` だけを外す
+- 取りこぼしたとき（実行が落ちた・止まった）は、Actions の「Beta」を、閉じた Issue の番号を入れて手で動かす（`gh workflow run beta.yml -R 4rtofl/Gasho.Epic -f issue=<番号>`）。条件の確かめと、2 つ立てない防ぎは同じに通る
+- 書き込まずに確かめるときは、`GH_TOKEN=$(gh auth token) node scripts/beta/main.ts plan <番号>`
+
+この流れは、#263 が入ったあとに立つ Feature から使います。それより前の Feature と、#261・#262・#263 は対象外です。
+
+判定とは別に、Beta で配った版の組を Stable に格上げするのは、「[Stable を Publish する](#stable-を-publish-する)」の手順です。Stable の利用者には、Beta 機能は届きません。正規版にした機能は、判定のあとの作業（フラグの分岐を消す）が入った版が Stable に格上げされたときに届きます。
 
 ## sub PR の自動マージ
 
