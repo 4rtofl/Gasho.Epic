@@ -27,6 +27,8 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。7 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
+bot の動き（トリアージ、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
+
 ## bot と GitHub App
 
 このリポジトリの bot は、次の GitHub App のトークンで動きます。API の上限（1 時間に 5,000 回）は App のインストールごとに数えるので、呼び出しの多い Epic の bot は App を分けて、ほかの bot を止めないようにしています（#86）。

@@ -39,7 +39,7 @@ bot が動くのは、Gasho.Epic で triage 以上の権限がある人が `tria
 
 Issue に取りかかるときは、作業を始める前に、作業する sub-issue に自分を Assign し、Status を「In progress」にします。親の Issue（Gasho.Epic の Issue）も、最初の sub-issue に取りかかるときに、同じようにします。誰がどれを進めているかを、Issue の一覧から分かるようにするためです。
 
-Status は Issue の「Status」（Backlog・Todo・In progress・In review）で、組織 4rtofl のどのリポジトリでも同じ値を使います。コマンドで行うときは、次のようにします（`<リポジトリ>` と `<番号>` を置き換える）。
+Status は Issue の「Status」で、組織 4rtofl のどのリポジトリでも同じ 7 つの値（Backlog・Todo・In progress・In review・Done・Not planned・Duplicate）を使います。コマンドで行うときは、次のようにします（`<リポジトリ>` と `<番号>` を置き換える）。
 
 ```sh
 gh issue edit <番号> -R 4rtofl/<リポジトリ> --add-assignee @me
@@ -49,6 +49,8 @@ gh api graphql \
 ```
 
 `IS_kgAE` は「In progress」の ID です。ほかの値の ID は、`gh api graphql -f query='{ organization(login: "4rtofl") { planningStatuses(first: 20) { nodes { id name } } } }'` で見られます。
+
+PR がマージされて sub-issue が閉じると、bot が sub-issue の Status を「Done」にします（[#236](https://github.com/4rtofl/Gasho.Epic/issues/236)）。手で直す必要はありません。
 
 ## ブランチと PR
 
@@ -109,7 +111,9 @@ Closes 4rtofl/Gasho.Hub#115
 
 ### 自動レビューの追いかけの Issue
 
-自動レビューが「approve と追いかけの Issue」と答えると、Epic の PR はマージされ、足りない所が Gasho.Epic の Issue として立ちます。この Issue には `triage` を付けず、本文で CODEOWNERS の人に知らせます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです。知らせを受けた人が中身を見て、進めるなら `triage` を付けます。要らなければ、not planned で閉じます。
+自動レビューは、4 つの観点ごとに、ok・gap（足りない所や確かめきれない所）・problem・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人のレビューに回すのは、problem があるときなど、README の「[自動レビュー](README.md#自動レビュー)」に書いた場合だけです（[#273](https://github.com/4rtofl/Gasho.Epic/issues/273)）。
+
+gap があって「approve と追いかけの Issue」になると、Epic の PR はマージされ、足りない所が Gasho.Epic の Issue として立ちます。この Issue には `triage` を付けず、本文で CODEOWNERS の人に知らせます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです。知らせを受けた人が中身を見て、進めるなら `triage` を付けます。要らなければ、not planned で閉じます。
 
 ### Gasho.Epic の PR
 
@@ -122,6 +126,14 @@ Gasho.Epic の PR は、bot の `epic/` のブランチのもののほかは、�
 - sub PR が各リポジトリの main に入っても、それだけではリリースに出ません。gitlink を進める Epic の PR がマージされるまで待ちます
 - リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` は、Cloudflare の Worker が 15 分ごとに起動します。gitlink が前のリリースから進んでいれば、gitlink のコミットにタグを打って出します。各リポジトリの main にはコミットを push しません
 - 版の上げ方（x.y.z と、x.y を揃える系列）は、README の「[版](README.md#版)」にあります。リリースの細かい動きは、各リポジトリの README の「リリース」の節にあります
+
+### チャネル（Beta と Stable）
+
+利用者に届く版は、Beta と Stable の 2 つのチャネルに分かれます（[#261](https://github.com/4rtofl/Gasho.Epic/issues/261)）。
+
+- Beta：上の流れで出た版は、すべて Beta に届きます。既定のチャネルは Beta です
+- Stable：Gasho.Epic のルートの `stable.json` に書いた版の組が届きます。Beta で配った版の組を、人が選んで格上げします。格上げは、人が `stable.json` を書き換える PR を出し、必須のチェックが通ったあとにマージして行います。Publish する bot はありません
+- `stable.json` の形と CI が確かめること、格上げの手順は、README の「[チャネル（Beta と Stable）](README.md#チャネルbeta-と-stable)」と「[Stable を Publish する](README.md#stable-を-publish-する)」にあります
 
 ## main のルールセット
 
@@ -139,7 +151,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
-| Gasho.Epic | `epic-acceptance`・`scripts` | このファイル。手元では `npm ci` のあと `npm run typecheck` と `npm test` |
+| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる） | このファイル。手元では `npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` |
 | Gasho.Daemon | `fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
 | Gasho.Hub | `go`・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
@@ -148,3 +160,24 @@ main のルールセットが求めるチェックです。手元で確かめる
 | Gasho.Plugins | `plugins`・`UI/UX review` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
 
 Gasho.Epic の `epic-acceptance` は、`epic/` のブランチの PR では上の「Epic の PR」の条件で、ほかの PR では CI が終わったあとに bot が success で付けます。
+
+## この決まりを変えるとき
+
+このファイルは、貢献の流れを変える変更と一緒に直します。流れが変わったのにこのファイルが古いままだと、決まりと実際がずれていきます（[#297](https://github.com/4rtofl/Gasho.Epic/issues/297)）。
+
+貢献の流れに入るのは、次のものです。
+
+- Issue のテンプレートとトリアージ
+- ラベル
+- Status
+- ブランチと PR の書き方
+- sub PR の自動マージ
+- Epic の PR の振り分けと自動レビュー
+- リリースとチャネル
+- main のルールセットと必須のチェック
+- 各リポジトリの手元で確かめるコマンド
+
+これらを変えるときは、次のようにします。
+
+- 流れを変える Issue では、Gasho.Epic の sub-issue で、このファイルを直します。直す PR は、流れを変える PR と同じ Epic の PR で入れます。トリアージの bot も、流れを変える Issue には、このファイルを直す Gasho.Epic の sub-issue を立てます
+- 各リポジトリの必須のチェックや、手元で確かめるコマンドを変えるときは、そのリポジトリの CONTRIBUTING.md と、このファイルの「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表も直します
