@@ -1,7 +1,7 @@
 // What the staging stage (#614, #623) does with an Epic pull request, with no GitHub in it: main.ts reads and writes.
 //
-// - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub, Gasho.Daemon or
-//   Gasho.Plugins. The bot puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it
+// - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub or Gasho.Daemon. Not
+//   Gasho.Plugins: the stage carries no plugin (GASHO_PLUGINS=none), so a change there could not be checked. The bot puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it
 //   a target, and `staging:skip` to take it off (the bot never puts `staging:skip` on).
 // - deploy: a target that is not a draft (the bot took the draft off, or the head moved). The build of the head goes up.
 // - teardown: two people approved the head commit (#611: the hidden comment of the pull request's body), the pull
@@ -13,7 +13,7 @@ export const LABEL = { name: "staging", color: "0e8a16", description: "Epic の 
 export const SKIP_LABEL = "staging:skip";
 export const UI_UX_LABEL = "ui-ux";
 /** The repositories with a screen or what the screen talks to: a sub-issue in one of them makes a `ui-ux` parent a target. */
-export const STAGED_REPOS = ["Gasho.Web", "Gasho.Hub", "Gasho.Daemon", "Gasho.Plugins"];
+export const STAGED_REPOS = ["Gasho.Web", "Gasho.Hub", "Gasho.Daemon"];
 /** The commit status the bot puts on the head: its details link is the stage. */
 export const STATUS = "staging";
 

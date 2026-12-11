@@ -30,7 +30,9 @@ describe("parentOf", () => {
 describe("autoTarget", () => {
   it("needs ui-ux and a sub-issue in a repository with a screen", () => {
     assert.equal(autoTarget(parent()), true);
-    for (const r of ["Gasho.Hub", "Gasho.Daemon", "Gasho.Plugins"]) assert.equal(autoTarget(parent({ subIssueRepos: [r] })), true);
+    for (const r of ["Gasho.Hub", "Gasho.Daemon"]) assert.equal(autoTarget(parent({ subIssueRepos: [r] })), true);
+    // The stage carries no plugin: a change only in Gasho.Plugins could not be checked there.
+    assert.equal(autoTarget(parent({ subIssueRepos: ["Gasho.Plugins"] })), false);
     assert.equal(autoTarget(parent({ labels: ["bump:minor"] })), false);
     assert.equal(autoTarget(parent({ subIssueRepos: ["Gasho.Epic", "Gasho.GPUI", "Gasho.Mobile"] })), false);
   });

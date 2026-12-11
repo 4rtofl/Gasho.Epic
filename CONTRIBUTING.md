@@ -162,7 +162,7 @@ Closes 4rtofl/Gasho.Hub#115
 
 ### 検証ステージ
 
-親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。レビューする人は、PR のステータス `staging` の詳細（Details）のリンクを開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
+親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。レビューする人は、PR のステータス `staging` の詳細（Details）のリンクを開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
 
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
