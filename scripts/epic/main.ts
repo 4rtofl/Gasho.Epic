@@ -23,6 +23,11 @@
 // #216), worked out again only when the head changes, and keeps the route in the body. review:auto pull requests are
 // handed to the next job (`auto-review`, review.ts) through the step's output `reviews`. With EPIC_AUTO_REVIEW on,
 // review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
+// The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
+// each repository before the commit it moves to, in three groups (another Epic's work that waits for its approval,
+// work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval needs an
+// approval itself, even with bump:patch, and goes through the same review lanes; the carried sub PRs' diffs count in
+// the route and the automatic review as the own ones do. Worked out only when the head changes, and kept in the body.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -57,6 +62,27 @@ import {
   type PullReview,
 } from "./lane.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
+import {
+  alreadyInMain,
+  candidatesAfter,
+  carriedForReview,
+  carriedOf,
+  carriedParents,
+  carriesPending,
+  carryComment,
+  carrySection,
+  commitsQuery,
+  commitsToLookUp,
+  emptyCarry,
+  epicVerdict,
+  epicsQuery,
+  parseCarry,
+  parseCommits,
+  parseEpics,
+  type Carry,
+  type OwnPull,
+  type Range,
+} from "./carry.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
 import {
@@ -310,20 +336,23 @@ async function schemaAround(repo: string, commit: string): Promise<{ before?: st
   return { before: parent ? await app.text(`${path}?ref=${parent}`) : undefined, after: await app.text(`${path}?ref=${commit}`) };
 }
 
-/** The sub PRs of the done sub-issues, each once, with the commit each merged as. */
-function donePulls(subs: SubIssue[]): { repo: string; number: number; commit: string }[] {
-  const out: { repo: string; number: number; commit: string }[] = [];
+/** The sub PRs of the done sub-issues, each once, with the commit each merged as and when. */
+function donePulls(subs: SubIssue[]): OwnPull[] {
+  const out: OwnPull[] = [];
   for (const s of subs) {
     const v = classify(s);
-    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit });
+    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit, at: v.at });
   }
   return out;
 }
 
+/** The sub PRs the route and the automatic review read: the parent's own, then those it carries along (#239). */
+const reviewPulls = (subs: SubIssue[], carry: Carry | undefined) => [...donePulls(subs).map(({ repo, number, commit }) => ({ repo, number, commit })), ...carriedForReview(carry)];
+
 /** Works the route out from GitHub (route.ts): the sub PRs' files, the schema, the releases and the pull request's timeline. */
-async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull): Promise<Routing> {
+async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, carry: Carry | undefined): Promise<Routing> {
   const pulls: SubPull[] = [];
-  for (const p of donePulls(subs)) {
+  for (const p of reviewPulls(subs, carry)) {
     const files = (await app.all<PullFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)).map((f) => ({
       filename: f.filename,
       status: f.status,
@@ -391,13 +420,13 @@ interface LaneOutcome {
  * the body and worked out again only when the head changes (#90, #91: reading the sub PRs takes API requests). The
  * label goes on before the body is written, so that a run stopped in between leaves the bot's label, not a person's.
  */
-async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, head: string, dryRun: boolean): Promise<LaneOutcome> {
+async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, head: string, carry: Carry | undefined, dryRun: boolean): Promise<LaneOutcome> {
   const prev = parseState(pr.body);
-  const key = reviewKey(donePulls(subs));
+  const key = reviewKey(reviewPulls(subs, carry));
   let routing: Routing;
   if (prev && prev.head === head && prev.key === key) routing = prev.routing;
   else {
-    routing = await routeOf(parent, subs, bump, pr);
+    routing = await routeOf(parent, subs, bump, pr, carry);
     console.log(`#${pr.number}: routed to ${routing.route} (${[...routing.hard.map((h) => h.id), ...routing.score.map((s) => `${s.id}${s.points}`)].join(" ") || "nothing hit"}; ${routing.total} points)`);
   }
   const bot = pr.user?.login ?? "";
@@ -415,6 +444,117 @@ async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<type
   const state: LaneState = { head, routing, key, label: decision.lane, person: decision.person, personAt: decision.personAt };
   const owners = await codeownersOnce();
   return { state, decision, text: { section: laneSection(state, decision, { active: ACTIVE, owners }), lane: decision.lane, active: ACTIVE } };
+}
+
+// ---- What the pull request carries along (#238, #239; carry.ts) ----
+
+/** How main's gitlink stands to where the pull request points a submodule, and the commits in between when it moves it. */
+interface SubmoduleStatus {
+  path: string;
+  repo: string;
+  /** identical, behind, ahead or diverged, as compare says (identical too when main points there already). */
+  status: string;
+  range?: Range;
+}
+
+/** Whether `commit` is `to` or an ancestor of it: read once per pair a run. */
+const containsCache = new Map<string, Promise<boolean>>();
+function contains(repo: string, to: string, commit: string): Promise<boolean> {
+  const k = `${repo}:${commit}...${to}`;
+  let got = containsCache.get(k);
+  if (!got) {
+    got = app.rest<{ status: string }>("GET", `/repos/${OWNER}/${repo}/compare/${commit}...${to}`).then(
+      (c) => c.status === "ahead" || c.status === "identical",
+      (e) => {
+        if (isStatus(e, 404)) return false;
+        throw e;
+      },
+    );
+    containsCache.set(k, got);
+  }
+  return got;
+}
+
+/** Candidates looked at per sub PR at most: the first commit on main after it merged nearly always took it. */
+const MAX_CANDIDATES = 5;
+
+/** The last 100 commits on main that changed a submodule's gitlink, newest first: read once per submodule a run. */
+const pathCommits = new Map<string, Promise<{ sha: string; date: string; message: string }[]>>();
+function pathCommitsOnce(path: string) {
+  let got = pathCommits.get(path);
+  if (!got) {
+    got = mainOnce().then(async ({ sha }) =>
+      (await app.rest<{ sha: string; commit: { message: string; committer: { date: string } | null } }[]>("GET", `${REPO}/commits?sha=${sha}&path=${encodeURIComponent(path)}&per_page=100`)).map(
+        (c) => ({ sha: c.sha, date: c.commit.committer?.date ?? "", message: c.commit.message }),
+      ),
+    );
+    pathCommits.set(path, got);
+  }
+  return got;
+}
+
+/**
+ * The parent's own sub PRs that another Epic pull request put in main's gitlink first, and which one: the commits on
+ * main that moved the submodule after the sub PR merged, oldest first, until one points at it or past it. What was
+ * found before (known, from the body) stays: main's history does not change. by 0: looked for and not found (a gitlink
+ * moved by hand, or long ago), not looked for again.
+ */
+async function earlierOf(parentNumber: number, own: OwnPull[], statuses: SubmoduleStatus[], known: Carry["earlier"]): Promise<Carry["earlier"]> {
+  const out: Carry["earlier"] = [];
+  for (const s of statuses) {
+    for (const o of alreadyInMain(own, [s])) {
+      const had = known.find((k) => k.repo === o.repo && k.pr === o.number);
+      if (had) {
+        out.push(had);
+        continue;
+      }
+      let by = 0;
+      for (const c of candidatesAfter(await pathCommitsOnce(s.path), s.path, o.at).slice(0, MAX_CANDIDATES)) {
+        if (await contains(s.repo, c.to, o.commit)) {
+          by = c.pr === parentNumber ? 0 : c.pr;
+          break;
+        }
+      }
+      out.push({ repo: o.repo, pr: o.number, by });
+    }
+  }
+  return out;
+}
+
+/**
+ * What the pull request carries along (carry.ts): kept in the body and worked out again only when the head or the own
+ * sub PRs change (#90, #91). The commits come from the compares reconcile makes anyway; then one GraphQL request for
+ * their pull requests and parents, one for those parents' Epic pull requests, and for the own sub PRs main has already,
+ * the commits on main that moved their submodule.
+ */
+async function carryOf(parentNumber: number, subs: SubIssue[], statuses: SubmoduleStatus[], head: string, body: string | null | undefined): Promise<Carry> {
+  const own = donePulls(subs);
+  const key = reviewKey(own);
+  const prev = parseCarry(body);
+  if (prev && prev.head === head && prev.key === key) return prev;
+  const carry = emptyCarry(head, key);
+  const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
+  carry.unchecked = ranges.filter((r) => r.missing > 0).map((r) => ({ path: r.path, repo: r.repo, count: r.missing }));
+  const look = commitsToLookUp(ranges, own);
+  if (look.length > 0) {
+    const infos = parseCommits(await app.graphql<any>(commitsQuery(look)), look);
+    const { pulls, commits } = carriedOf(infos, own, parentNumber);
+    carry.pulls = pulls;
+    carry.commits = commits;
+    const parents = carriedParents(infos, pulls);
+    if (parents.length > 0) {
+      const numbers = parents.map((p) => p.number);
+      const epics = parseEpics(await app.graphql<any>(epicsQuery(numbers)), numbers);
+      const owners = await codeownersOnce();
+      carry.epics = parents.map((p) => epicVerdict(p, epics.get(p.number) ?? [], { owners, active: ACTIVE }));
+    }
+  }
+  carry.earlier = await earlierOf(parentNumber, own, statuses, prev?.earlier ?? []);
+  const pending = carry.epics.filter((e) => e.kind === "pending").map((e) => `#${e.parent}`);
+  console.log(
+    `#${parentNumber}: carries ${carry.pulls.length} pull request(s) and ${carry.commits.length} bare commit(s)${pending.length ? `; waiting for an approval: ${pending.join(" ")}` : ""}${carry.unchecked.length ? `; not looked at: ${carry.unchecked.map((u) => u.path).join(" ")}` : ""}${carry.earlier.some((e) => e.by) ? `; in main first: ${carry.earlier.filter((e) => e.by).map((e) => `${e.repo}#${e.pr} by #${e.by}`).join(" ")}` : ""}`,
+  );
+  return carry;
 }
 
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
@@ -495,14 +635,23 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   const changes: Change[] = [];
   const kept: { path: string; why: string }[] = [];
+  const statuses: SubmoduleStatus[] = [];
   for (const t of targets(subs, submodules)) {
     const now = entries.find((e) => e.path === t.path && e.mode === "160000")?.sha;
     if (!now) {
       kept.push({ path: t.path, why: "main に、この submodule が無い" });
       continue;
     }
-    if (now === t.commit) continue;
-    const cmp = await app.rest<{ status: string }>("GET", `/repos/${OWNER}/${t.repo}/compare/${now}...${t.commit}`);
+    if (now === t.commit) {
+      statuses.push({ path: t.path, repo: t.repo, status: "identical" });
+      continue;
+    }
+    // compare lists the commits of now...t.commit too (250 at most): what goes in with this pull request (carry.ts).
+    const cmp = await app.rest<{ status: string; total_commits?: number; commits?: { sha: string }[] }>("GET", `/repos/${OWNER}/${t.repo}/compare/${now}...${t.commit}`);
+    const listed = (cmp.commits ?? []).map((c) => c.sha);
+    const range: Range | undefined =
+      cmp.status === "ahead" ? { path: t.path, repo: t.repo, from: now, to: t.commit, commits: listed, missing: Math.max(0, (cmp.total_commits ?? listed.length) - listed.length) } : undefined;
+    statuses.push({ path: t.path, repo: t.repo, status: cmp.status, range });
     if (cmp.status === "ahead") changes.push({ path: t.path, repo: t.repo, from: now, to: t.commit, pr: t.pr });
     else if (cmp.status === "diverged") kept.push({ path: t.path, why: `main の \`${now.slice(0, 7)}\` と \`${t.commit.slice(0, 7)}\` が分かれている` });
     // behind or identical: main already points at a later commit, which has this work too
@@ -546,12 +695,17 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     }
   }
 
-  // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
-  // gets it on the next run (its CI starts one).
-  const lane = open && headSha && needsApproval(bump) && subsDone.state === "success" ? await reviewLane(parent, subs, bump, open, headSha, dryRun) : undefined;
+  // What goes into the gitlink with this pull request (#239): bump:patch needs an approval too when some of it waits for one.
+  const carry = headSha ? await carryOf(parentNumber, subs, statuses, headSha, open?.body) : undefined;
+  const need = needsApproval(bump, carriesPending(carry));
+
+  // bump:minor and bump:major (and bump:patch that carries work waiting for an approval): the review lane, once every
+  // sub-issue is on main (#216). A pull request opened just now gets it on the next run (its CI starts one).
+  const lane = open && headSha && need && subsDone.state === "success" ? await reviewLane(parent, subs, bump, open, headSha, carry, dryRun) : undefined;
 
   const title = prTitle(parent);
-  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text);
+  const carryText = carry && { section: changes.length > 0 ? carrySection(carry, bump) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
+  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, carryText);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);
@@ -578,10 +732,10 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     pr = { ...pr, draft: false };
   } else if (draft) console.log(`#${pr.number} stays a draft${hold ? ` (\`${HOLD_LABEL}\`)` : ""}`);
 
-  // bump:minor and bump:major wait for a code owner's approval of the head commit (#180).
-  // review:auto with the automatic side on waits for the automatic review instead (#216).
+  // bump:minor and bump:major (and bump:patch carrying work that waits, #239) wait for a code owner's approval of the
+  // head commit (#180). review:auto with the automatic side on waits for the automatic review instead (#216).
   let a: Acceptance = subsDone;
-  if (needsApproval(bump) && subsDone.state === "success") {
+  if (need && subsDone.state === "success") {
     const { approval: got, owners } = await approval(pr, headSha, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
     a = gate(subsDone, true, got, owners);
     if (lane) {

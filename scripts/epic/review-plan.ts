@@ -24,6 +24,8 @@ export type CriterionId = (typeof CRITERIA)[number]["id"];
 export const SYSTEM_PROMPT = `あなたは Gasho（gasho-daemon・gasho-hub・gasho-web などのポリレポ）の Epic の PR を受け入れてよいかを、軽く確かめるレビュアーです。
 Epic の PR は、親の Issue の sub-issue を閉じた各リポジトリの PR（sub PR）をまとめたものです。sub PR はもう各リポジトリの main に入っています。ここで見るのは「受け入れてよいか、あとから直しにくいものが無いか」です。
 
+Epic の PR は、ほかの Epic の sub PR や、Epic につながらない PR を一緒にリリースへ運ぶことがあります（各リポジトリの main で、sub PR より前に入ったもの）。それは kind="carried-pr" で渡します。carried-pr は、この親の sub-issue の完了の条件や範囲では見ず、その PR の説明に対して、tests と protocol と、明らかに壊していないかを見ます。
+
 決まった規則が、この PR を「自動レビュー」の側に振り分けました（危ない場所に触らず、変更も小さいと見た）。あなたが見るのは、次の 4 つだけです。
 
 1. completion：各 sub-issue の「完了の条件」（「終わりの条件」など）を、マージされた差分が満たしているか
@@ -166,7 +168,15 @@ export function validateResult(raw: unknown): ReviewResult {
 export interface ReviewInput {
   parent: { number: number; title: string; body: string };
   subIssues: { repo: string; number: number; title: string; body: string; pr?: number; stateReason: string | null }[];
-  pulls: { repo: string; number: number; title: string; body: string; files: { filename: string; status?: string; additions: number; deletions: number; patch?: string }[] }[];
+  pulls: {
+    repo: string;
+    number: number;
+    title: string;
+    body: string;
+    files: { filename: string; status?: string; additions: number; deletions: number; patch?: string }[];
+    /** A pull request carried along into the gitlink (#239), not one of the parent's own: the Epic parent it belongs to, if any. */
+    carried?: { parent?: number };
+  }[];
 }
 
 /** Characters of diff Claude reads at most, all files together, and of one file. */
@@ -199,7 +209,8 @@ export function buildUserMessage(input: ReviewInput): { text: string; omitted: s
   }
   let left = DIFF_BUDGET;
   for (const p of input.pulls) {
-    parts.push(`<data kind="sub-pr" ref="4rtofl/${p.repo}#${p.number}">`, `# ${p.title}`, "", cut(p.body, TEXT_BUDGET / 2), "");
+    const kind = p.carried ? `kind="carried-pr"${p.carried.parent ? ` epic="${p.carried.parent}"` : ""}` : `kind="sub-pr"`;
+    parts.push(`<data ${kind} ref="4rtofl/${p.repo}#${p.number}">`, `# ${p.title}`, "", cut(p.body, TEXT_BUDGET / 2), "");
     for (const f of p.files) {
       const head = `## ${f.filename}（${f.status ?? "modified"}、+${f.additions} -${f.deletions}）`;
       if (f.patch === undefined) {
