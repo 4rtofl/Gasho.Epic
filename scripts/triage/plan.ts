@@ -1,25 +1,20 @@
-// The parts of the triage bot that decide things without touching GitHub or Claude: who may start a triage, what
-// Claude's answer must look like, which labels it leads to, and what the bot writes back. The bot opens no sub-issues:
-// the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
+// The parts of the labeling bot (4rtofl/Gasho.Epic#618) that decide things without touching GitHub: what the issue
+// form declares (the size of the change and whether the UI/UX changes), which labels and issue type that leads to, and
+// which of them a person already chose. No AI: the person who opens the issue declares, and this reads it. The bot opens
+// no sub-issues: the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
 
-import { BETA_LABEL, VERDICTS, betaAfterTriage, betaWanted, type Verdict } from "../beta/plan.ts";
+import { BETA_LABEL, formField, verdictOf } from "../beta/plan.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
-export const TRIAGE_LABEL = "triage";
-/** The hidden marker of the bot's own comments, to tell them from others when a later run reads the thread. */
+/** The hidden marker of the bot's own comments. */
 export const MARKER = "<!-- gasho-triage -->";
-/** The repositories, with what each holds (README.md of this repository, #2): Claude reads their documents. */
-export const REPOS: { name: string; about: string }[] = [
-  { name: "Gasho.Daemon", about: "Rust の gasho-daemon。terminal-host、status line の中継、worktree の hook など" },
-  { name: "Gasho.Hub", about: "gasho-hub（Gasho サーバー）と protocol。gasho-daemon と、すべての表示側（Web・Mobile・GPUI）がつなぐ" },
-  { name: "Gasho.Web", about: "画面（gasho-web）、プラグインの SDK（plugin-sdk）、E2E" },
-  { name: "Gasho.Mobile", about: "Kotlin Multiplatform の iOS・Android アプリ。gasho-hub につなぐ" },
-  { name: "Gasho.GPUI", about: "GPUI のネイティブアプリ。gasho-hub につなぐ" },
-  { name: "Gasho.Plugins", about: "Gasho のプラグイン。プラグインごとに版を持つ" },
-  { name: "Gasho.Epic", about: "このリポジトリ。submodule、Issue の運用（テンプレート・トリアージの bot）、版の系列" },
-];
-export const REPO_NAMES = REPOS.map((r) => r.name);
+
+/** The questions of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
+export const SIZE_FIELD = "変更の大きさ";
+export const UI_FIELD = "UI/UX の変更";
+/** A question only bug.yml asks: how the bot tells a bug from a change. */
+export const BUG_FIELD = "起きたこと";
 
 export type Bump = "major" | "minor" | "patch";
 export const BUMP_ORDER: Bump[] = ["major", "minor", "patch"];
@@ -30,42 +25,62 @@ export const BUMPS: Record<Bump, { label: string; color: string; description: st
   patch: { label: "bump:patch", color: "C5DEF5", description: "軽微な修正。版の z を上げる。sub PR は自動でマージする", what: "軽微な修正" },
 };
 
-export type IssueType = "Feature" | "Bug" | "Task" | "Epic";
-export const ISSUE_TYPES: IssueType[] = ["Feature", "Bug", "Task", "Epic"];
+/** The label of a change to the UI/UX (#610): #611 and #614 read it for the Epic pull request. */
+export const UI_LABEL = "ui-ux";
+export const UI = { label: UI_LABEL, color: "5319E7", description: "UI/UX が変わる。Epic の PR を検証ステージで触って確かめる（#616）" };
 
-/** Claude's answer (the JSON schema in prompt.ts). */
-export interface TriageResult {
-  decision: "triage" | "needs_info";
-  bump: Bump;
-  issue_type: IssueType;
-  reason: string;
-  questions: string[];
+export type Size = "Feature" | "patch" | "nitpick";
+export const SIZES: Size[] = ["Feature", "patch", "nitpick"];
+export type IssueType = "Feature" | "Bug" | "Task";
+
+/** What the issue declares. A field missing from the body is `undefined`; one with a value the bot cannot read is "unreadable". */
+export interface Declaration {
+  size: Size | "unreadable" | undefined;
+  ui: boolean | "unreadable" | undefined;
 }
 
-export interface Plan {
-  decision: "triage" | "needs_info";
-  bump: Bump;
-  /** A person put the bump:* label on before the run: it stays, whatever Claude said. */
-  bumpFixed: boolean;
-  issueType: IssueType;
-  reason: string;
-  questions: string[];
-  /** Whether the issue carries `beta` after the triage (#264): a Feature, or a judge issue that says beta:iterate. */
-  beta: boolean;
-  /** The verdict, when the issue is a judge issue (#263). */
-  verdict?: Verdict;
+/**
+ * Reads one answer: the first word, as the form's options start with it (`Feature（…）`, `あり（…）`) and as a person
+ * writes it by hand in a judge issue's body. Case is ignored for the sizes. `matches` gives the value of each word.
+ */
+function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "unreadable" | undefined {
+  if (text === undefined) return undefined;
+  const t = text.trim().replace(/^[`*_\s]+/, "");
+  for (const [re, v] of matches) if (re.test(t)) return v;
+  return "unreadable";
 }
 
-/** Whether the person who put the triage label on may start a triage (and spend a call to Claude). */
-export function isTrusted(permission: { permission?: string; role_name?: string } | undefined): boolean {
-  if (!permission) return false;
-  return ["admin", "maintain", "write", "triage"].includes(permission.role_name ?? "") ||
-    ["admin", "write"].includes(permission.permission ?? "");
+/** The answers to the two questions in an issue's body (from the form, or written by hand under the same headings). */
+export function readDeclaration(body: string | null | undefined): Declaration {
+  return {
+    size: readAnswer<Size>(formField(body, SIZE_FIELD), [
+      [/^feature(?![a-z])/i, "Feature"],
+      [/^patch(?![a-z])/i, "patch"],
+      [/^nitpick(?![a-z])/i, "nitpick"],
+    ]),
+    ui: readAnswer<boolean>(formField(body, UI_FIELD), [
+      [/^あり/, true],
+      [/^なし/, false],
+    ]),
+  };
 }
 
-/** The bump on the issue's labels; the largest if there are several. */
-export function bumpFromLabels(labels: string[]): Bump | undefined {
-  return BUMP_ORDER.find((b) => labels.includes(BUMPS[b].label));
+/** Whether the issue declares its size in the new form (#618): what makes it a parent waiting for its Epic pull request. */
+export function declaresSize(body: string | null | undefined): boolean {
+  const s = readDeclaration(body).size;
+  return s !== undefined && s !== "unreadable";
+}
+
+/** The bump and issue type a size leads to (#610): a patch is a Bug in a bug report and a Task otherwise. */
+export function classify(size: Size, bug: boolean): { bump: Bump; issueType: IssueType; beta: boolean } {
+  switch (size) {
+    case "Feature":
+      return { bump: "minor", issueType: "Feature", beta: true };
+    case "patch":
+      return { bump: "patch", issueType: bug ? "Bug" : "Task", beta: false };
+    case "nitpick":
+      return { bump: "patch", issueType: "Task", beta: false };
+  }
 }
 
 export interface LabelEvent {
@@ -74,9 +89,23 @@ export interface LabelEvent {
   actor?: { type?: string } | null;
 }
 
+/** The last time the label went on or off, by whom. */
+function lastMove(label: string, events: LabelEvent[]): LabelEvent | undefined {
+  return events.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === label).at(-1);
+}
+
 /**
- * The bump a person chose: among the bump:* labels on the issue, those whose last `labeled` event was not by a bot
- * (the bot's own choice from an earlier run may change; a person's never does). The largest if there are several.
+ * Whether a person decided the label: the last time it went on or off was not a bot's doing, or it is on with no event
+ * (as on an issue from before the bot). Such a label stays as it is.
+ */
+export function personMoved(label: string, labels: string[], events: LabelEvent[]): boolean {
+  const last = lastMove(label, events);
+  return last ? last.actor?.type !== "Bot" : labels.includes(label);
+}
+
+/**
+ * The bump a person chose: among the bump:* labels on the issue, those whose last `labeled` event was not by a bot.
+ * The largest if there are several.
  */
 export function humanBump(labels: string[], events: LabelEvent[]): Bump | undefined {
   return BUMP_ORDER.find((b) => {
@@ -86,150 +115,107 @@ export function humanBump(labels: string[], events: LabelEvent[]): Bump | undefi
   });
 }
 
-/**
- * The parent's labels after a triage: `triage` off, and the chosen bump:* alone unless a person chose it. `beta` on or
- * off as given (Plan.beta, where a person's choice already won); left as it is when not given.
- */
-export function parentLabels(labels: string[], bump: Bump, bumpFixed: boolean, beta?: boolean): string[] {
-  const bumpLabels = BUMP_ORDER.map((b) => BUMPS[b].label);
-  let kept = labels.filter((l) => l !== TRIAGE_LABEL && (bumpFixed || !bumpLabels.includes(l)));
-  if (!kept.includes(BUMPS[bump].label)) kept = [...kept, BUMPS[bump].label];
-  if (beta === false) kept = kept.filter((l) => l !== BETA_LABEL);
-  if (beta === true && !kept.includes(BETA_LABEL)) kept = [...kept, BETA_LABEL];
-  return kept;
-}
-
 /** For an issue's labels, which bump:* labels to take off and whether to put `want` on, so that it alone remains. */
 export function bumpLabelChange(labels: string[], want: Bump): { remove: string[]; add?: string } {
   const remove = BUMP_ORDER.filter((b) => b !== want && labels.includes(BUMPS[b].label)).map((b) => BUMPS[b].label);
   return { remove, add: labels.includes(BUMPS[want].label) ? undefined : BUMPS[want].label };
 }
 
-function fail(message: string): never {
-  throw new Error(`Claude's answer is not usable: ${message}`);
+export interface IssueInput {
+  body: string | null;
+  labels: string[];
+  events: LabelEvent[];
+  /** A judge issue of the Beta flow (#263): `beta` goes on only when its verdict is beta:iterate. */
+  judge: boolean;
 }
 
-function isString(v: unknown): v is string {
-  return typeof v === "string";
-}
+/** What changed that the bot answers: a new issue, an edit of the body (with the body before), a verdict label. */
+export type Trigger = { kind: "opened" } | { kind: "edited"; before: string | null } | { kind: "verdict" };
 
-/** Checks Claude's parsed JSON against what the rest of the bot relies on, beyond what the schema enforces. */
-export function validateResult(raw: unknown): TriageResult {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) fail("not an object");
-  const r = raw as Record<string, unknown>;
-  if (r.decision !== "triage" && r.decision !== "needs_info") fail(`decision ${String(r.decision)}`);
-  if (!BUMP_ORDER.includes(r.bump as Bump)) fail(`bump ${String(r.bump)}`);
-  if (!ISSUE_TYPES.includes(r.issue_type as IssueType)) fail(`issue_type ${String(r.issue_type)}`);
-  if (!isString(r.reason) || !r.reason.trim()) fail("no reason");
-  if (!Array.isArray(r.questions) || !r.questions.every(isString)) fail("questions is not a list of strings");
-  if (r.decision === "needs_info" && (r.questions as string[]).length === 0) fail("needs_info without questions");
-  return {
-    decision: r.decision,
-    bump: r.bump as Bump,
-    issue_type: r.issue_type as IssueType,
-    reason: r.reason.trim(),
-    questions: (r.questions as string[]).map((q) => q.trim()).filter(Boolean),
-  };
+export interface Plan {
+  /** The issue's labels afterwards; undefined when they stay. */
+  labels?: string[];
+  /** The issue type to set; undefined when it stays. */
+  issueType?: IssueType;
+  /** The bump to put on the open sub-issues, as sync does; undefined when they stay. */
+  subBump?: Bump;
+  /** The answers the bot could not read: it comments on them and leaves their labels as they are. */
+  unreadable: string[];
+  /** What the bot did, for the log. */
+  notes: string[];
 }
 
 /**
- * What the bot does with Claude's answer: the bump a person chose wins. `beta` goes on a Feature (and on a judge issue
- * that says beta:iterate) unless a person decided otherwise: `labels` and `events` are the issue's, `verdict` is given
- * for a judge issue.
+ * What the bot does with an issue. It answers only the questions whose answer changed (all of them on a new issue), so
+ * that a title edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's
+ * bump:* (humanBump), `beta` and `ui-ux` (personMoved). The issue type follows the size whenever the size changes.
  */
-export function buildPlan(
-  result: TriageResult,
-  ctx: { fixedBump?: Bump; labels?: string[]; events?: LabelEvent[]; judge?: { verdict: Verdict } },
-): Plan {
-  const judge = ctx.judge !== undefined;
-  return {
-    decision: result.decision,
-    bump: ctx.fixedBump ?? result.bump,
-    bumpFixed: ctx.fixedBump !== undefined,
-    issueType: result.issue_type,
-    reason: result.reason,
-    questions: result.questions,
-    beta: betaAfterTriage(ctx.labels ?? [], ctx.events ?? [], betaWanted({ issueType: result.issue_type, judge, verdict: ctx.judge?.verdict })),
-    verdict: ctx.judge?.verdict,
-  };
-}
+export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
+  const now = readDeclaration(issue.body);
+  const before = trigger.kind === "edited" ? readDeclaration(trigger.before) : undefined;
+  const sizeChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.size !== before!.size);
+  const uiChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.ui !== before!.ui);
+  const plan: Plan = { unreadable: [], notes: [] };
+  let labels = [...issue.labels];
+  let changed = false;
 
-const FOOTER_EDIT = "違っていれば、`bump:*` のラベルを付け替えてください（bot は人が付けたラベルを上書きしません）。";
-const FOOTER_SUB_ISSUES =
-  "sub-issue は、bot は立てません。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます（CONTRIBUTING.md の「sub-issue の立て方」）。";
+  if (sizeChanged && now.size === "unreadable") plan.unreadable.push(SIZE_FIELD);
+  if (uiChanged && now.ui === "unreadable") plan.unreadable.push(UI_FIELD);
 
-/** The bot's comment after a triage. */
-export function renderComment(plan: Plan, info: { model: string; runUrl?: string; typeFailed?: boolean }): string {
-  const lines = [MARKER, "## トリアージ", ""];
-  if (plan.decision === "needs_info") {
-    lines.push("決めるのに足りないことがあるので、教えてください。", "");
-    for (const q of plan.questions) lines.push(`- ${q}`);
-    lines.push("", plan.reason, "", "Issue を書き足すか、コメントで答えてから、`triage` のラベルを外して付け直すと、もう一度トリアージします。");
-  } else {
-    const bump = BUMPS[plan.bump];
-    lines.push(
-      `- 変更の大きさ：\`${bump.label}\`（${bump.what}）${plan.bumpFixed ? "。人が付けたラベルのまま" : ""}`,
-      `- Issue type：${plan.issueType}${info.typeFailed ? "（付けられませんでした。手で付けてください）" : ""}`,
-      ...(plan.verdict ? [`- 判定：\`${VERDICTS[plan.verdict].label}\`（${VERDICTS[plan.verdict].what}）`] : []),
-      ...(plan.beta
-        ? [`- Beta 機能：\`${BETA_LABEL}\` を付けました。Epic の PR のマージで閉じると、判定の Issue が立ちます（#263）`]
-        : []),
-      `- 理由：${plan.reason}`,
-      "",
-      FOOTER_EDIT,
-      "",
-      // A Feature's work goes behind its flag; a judge issue's feature is behind it already
-      FOOTER_SUB_ISSUES + (plan.beta && !plan.verdict ? "各 sub-issue には「Beta 機能のフラグで包む（#262）」の節を入れます。" : ""),
-    );
+  // The size: bump:*, the issue type and `beta`. A verdict label on a judge issue moves only `beta`.
+  const size = now.size === "unreadable" ? undefined : now.size;
+  if (size && (sizeChanged || trigger.kind === "verdict")) {
+    const bug = formField(issue.body, BUG_FIELD) !== undefined;
+    const c = classify(size, bug);
+    const v = verdictOf(labels);
+    const beta = issue.judge ? v.kind === "one" && v.verdict === "iterate" : c.beta;
+    if (trigger.kind !== "verdict") {
+      const fixed = humanBump(labels, issue.events);
+      const bump = fixed ?? c.bump;
+      if (!fixed) {
+        const change = bumpLabelChange(labels, bump);
+        labels = labels.filter((l) => !change.remove.includes(l));
+        if (change.add) labels.push(change.add);
+        changed ||= change.remove.length > 0 || change.add !== undefined;
+      }
+      plan.subBump = bump;
+      plan.issueType = c.issueType;
+      plan.notes.push(`${SIZE_FIELD}：${size} → ${BUMPS[bump].label}${fixed ? "（人が付けたまま）" : ""}・${c.issueType}`);
+    }
+    if (!personMoved(BETA_LABEL, labels, issue.events) && labels.includes(BETA_LABEL) !== beta) {
+      labels = beta ? [...labels, BETA_LABEL] : labels.filter((l) => l !== BETA_LABEL);
+      changed = true;
+      plan.notes.push(`${BETA_LABEL}：${beta ? "付ける" : "外す"}`);
+    }
   }
-  const run = info.runUrl ? `（[実行](${info.runUrl})）` : "";
-  lines.push("", `<sub>Gasho Triage が ${info.model} で決めました${run}。</sub>`, "");
-  return lines.join("\n");
+
+  // The UI/UX: `ui-ux` on for あり, off for なし
+  if (uiChanged && typeof now.ui === "boolean") {
+    if (personMoved(UI_LABEL, labels, issue.events)) plan.notes.push(`${UI_LABEL}：人が付け外ししたまま`);
+    else if (labels.includes(UI_LABEL) !== now.ui) {
+      labels = now.ui ? [...labels, UI_LABEL] : labels.filter((l) => l !== UI_LABEL);
+      changed = true;
+      plan.notes.push(`${UI_LABEL}：${now.ui ? "付ける" : "外す"}`);
+    }
+  }
+
+  if (changed) plan.labels = labels;
+  return plan;
 }
 
-/** The bot's comment when someone without write or triage access started it: no call to Claude yet. */
-export function renderWaitingComment(): string {
+/** The bot's comment when it could not read an answer: it put no label for it. */
+export function renderUnreadableComment(fields: string[]): string {
+  const how: Record<string, string> = {
+    [SIZE_FIELD]: "`Feature`・`patch`・`nitpick` のどれか",
+    [UI_FIELD]: "`あり`・`なし` のどちらか",
+  };
   return [
     MARKER,
-    "## トリアージ",
+    "## ラベル",
     "",
-    "Issue をありがとうございます。トリアージは、メンテナーが `triage` のラベルを外して付け直したときに始めます。",
+    `本文の${fields.map((f) => `「${f}」`).join("・")}が読めなかったので、そのラベルは付けていません。見出し（\`### ${fields[0]}\` など）の下の行を、次の語で始めてください。本文を直すと、bot が読み直します。`,
     "",
-  ].join("\n");
-}
-
-/**
- * The bot's comment when a judge issue got `triage` without exactly one verdict label: no call to Claude. The bot takes
- * `triage` off first, so that putting it on again starts the triage.
- */
-export function renderVerdictComment(found: string[]): string {
-  const labels = Object.values(VERDICTS).map((v) => `\`${v.label}\`（${v.what}）`).join("・");
-  const what = found.length === 0 ? "判定のラベルがありません" : `判定のラベルが ${found.length} つあります（${found.map((l) => `\`${l}\``).join("・")}）`;
-  return [
-    MARKER,
-    "## トリアージ",
-    "",
-    `この Issue は Beta の判定の Issue ですが、${what}。${labels} のどれか 1 つを付け、判定のあとの作業を書き足してから、\`triage\` を付け直してください。`,
+    ...fields.map((f) => `- ${f}：${how[f]}`),
     "",
   ].join("\n");
-}
-
-/** The bot's comment when the run failed after it started. */
-export function renderErrorComment(runUrl: string | undefined): string {
-  const run = runUrl ? `[実行のログ](${runUrl})を見てください。` : "Actions のログを見てください。";
-  return [MARKER, "## トリアージ", "", `トリアージに失敗しました。${run}直したら、\`triage\` のラベルを外して付け直すと、やり直します。`, ""].join("\n");
-}
-
-/** Prices of Claude Opus 5.5 per million tokens (input, output, cache write for 5 minutes, cache read). */
-const PRICE = { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 };
-
-/** A rough cost in dollars: the model may hand a declined request to a fallback model with other prices. */
-export function estimateCost(usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): number {
-  const m = 1_000_000;
-  return (
-    (usage.input_tokens * PRICE.input) / m +
-    (usage.output_tokens * PRICE.output) / m +
-    ((usage.cache_creation_input_tokens ?? 0) * PRICE.cacheWrite) / m +
-    ((usage.cache_read_input_tokens ?? 0) * PRICE.cacheRead) / m
-  );
 }

@@ -3,7 +3,7 @@
 // When a `beta` issue of Gasho.Epic is closed by the merge of its Epic pull request (it went out on the Beta channel),
 // the bot opens "Beta の判定：<元の題>" in Gasho.Epic: a link to the issue, its hypothesis and how to try it, and the
 // questions of #218. People judge there; the bot decides nothing, sets no deadline and sends no notice. A judge issue
-// that said `beta:iterate` gets `beta` from the triage bot, and when it closes the same way, the bot opens the next
+// that said `beta:iterate` gets `beta` from the labeling bot (scripts/triage/), and when it closes the same way, the bot opens the next
 // round for the same feature. It opens one judge issue per closed issue at most: it looks for one among the issues that
 // refer to the closed issue (plan.ts existingJudge).
 //

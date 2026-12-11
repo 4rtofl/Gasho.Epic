@@ -1,14 +1,14 @@
-# 機能を足す・変える・直す Issue。立つと bot がトリアージし、変更の大きさ（bump:* のラベル）と Issue type を決める。
-# sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ。ここで聞くのは、その判断に要ることだけ。
+# 機能を足す・変える・直す Issue。立てる人が変更の大きさと UI/UX の変更を選び、bot（scripts/triage/。AI は呼ばない）が、
+# それでラベル（bump:*・beta・ui-ux）と Issue type を付ける（#618）。sub-issue は、取りかかる人が、変更が要るリポジトリに
+# 立てて、この Issue につなぐ。ここで聞くのは、その判断に要ることだけ。
 name: 変更の提案
 description: 機能を足す・変える・直す。どのリポジトリの変更でも、ここから始めます
 type: Feature
-labels: ["triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。立てると bot が読み、変更の大きさ（`bump:*` のラベル）と Issue type を決めます。各リポジトリでの作業は、取りかかる人が、変更が要るリポジトリに sub-issue を立てて、この Issue につなぎます。わからない所は「わからない」のままでかまいません。
+        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。「変更の大きさ」と「UI/UX の変更」の答えで、bot がラベル（`bump:*`・`beta`・`ui-ux`）と Issue type を付けます。各リポジトリでの作業は、取りかかる人が、変更が要るリポジトリに sub-issue を立てて、この Issue につなぎます。この 2 つは必ず選びます。ほかの欄で、わからない所は「わからない」のままでかまいません。
   - type: textarea
     id: background
     attributes:
@@ -47,21 +47,29 @@ body:
   - type: dropdown
     id: size
     attributes:
-      label: 変更の大きさの見立て
-      description: 版のどこを上げる変更か。最後は bot が決め、`bump:*` のラベルで示します
+      label: 変更の大きさ
+      description: bot がこの答えで、`bump:*` のラベル・Issue type・`beta` を付けます。迷ったら大きいほうを選びます。違っていれば、あとで本文を直すか、ラベルを付け替えます
       options:
-        - わからない
-        - 大型の変更（言語・フレームワークの刷新など。x を上げる）
-        - 機能の追加（y を上げる）
-        - 軽微な修正（z を上げる）
-      default: 0
+        - Feature（機能を足す・変える。版の y を上げ、Beta 機能として出す）
+        - patch（直す・整える。版の z を上げる）
+        - nitpick（文言・試験・文書など、ふるまいの変わらない小さな直し。版の z を上げる）
+    validations:
+      required: true
+  - type: dropdown
+    id: ui
+    attributes:
+      label: UI/UX の変更
+      description: 画面の見た目や操作（Web・Mobile・GPUI）が変わるか。「あり」なら bot が `ui-ux` を付け、Epic の PR を検証ステージで触って確かめます
+      options:
+        - あり（画面の見た目や操作が変わる）
+        - なし
     validations:
       required: true
   - type: dropdown
     id: repos
     attributes:
       label: 関わりそうなリポジトリ
-      description: bot が変更の大きさを決めるときと、取りかかる人が sub-issue を立てるときの手がかりにします
+      description: 取りかかる人が sub-issue を立てるときの手がかりにします
       multiple: true
       options:
         - わからない

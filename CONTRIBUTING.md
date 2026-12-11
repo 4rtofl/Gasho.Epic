@@ -7,30 +7,41 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 ## 流れ
 
 1. Gasho.Epic に、テンプレートから Issue を立てる（親の Issue）
-2. トリアージの bot が、変更の大きさ（`bump:*`）と Issue type を決める
+2. 立てる人がテンプレートで選んだ「変更の大きさ」と「UI/UX の変更」から、bot が `bump:*`・Issue type・`beta`・`ui-ux` を付ける（AI は呼ばない）
 3. 取りかかる人が、変更が要るリポジトリに sub-issue を立てて親の Issue につなぎ、取りかかる。自分を Assign し、Status を「In progress」にする
 4. そのリポジトリにブランチを作り、PR（sub PR）を出す。必須のチェックが通ると、自動でマージされる
 5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。sub-issue がすべて閉じると、`bump:*` とレビューの振り分けに従ってマージされる
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
-7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて `triage` を付ける。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
+7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
 ## Issue
 
 ### 立てる
 
 - Issue は、Gasho.Epic に立てます。どのリポジトリの変更でも、1 つのリポジトリの中で閉じる変更でも同じです（[#6](https://github.com/4rtofl/Gasho.Epic/issues/6)）。各リポジトリには、Gasho.Epic の Issue につながない Issue を立てません。各リポジトリに立てるのは、親の Issue につなぐ sub-issue だけです（「[sub-issue を立てる](#sub-issue-を立てる)」）
-- テンプレート（「変更の提案」「不具合」）から立てます。空の Issue は立てられません。トリアージの bot が、テンプレートの項目を手がかりにするためです
+- テンプレート（「変更の提案」「不具合」）から立てます。空の Issue は立てられません。bot が、テンプレートの「変更の大きさ」と「UI/UX の変更」を読んでラベルを付けるためです
 - ほかのリポジトリの Issue は、`4rtofl/Gasho.Hub#1` のように、リポジトリ名を付けて書きます。`#1` だけだと、そのリポジトリの Issue を指します
 
-### トリアージ
+### 変更の大きさと UI/UX の変更
 
-テンプレートから立てると、`triage` のラベルが付きます。`triage` が付くと、トリアージの bot が次をします。
+テンプレートでは、次の 2 つを必ず選びます（[#610](https://github.com/4rtofl/Gasho.Epic/issues/610)）。
 
-- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
-- 決めきれないときは、ラベルを付けずに、コメントで聞く
-- Feature と決めた Issue には `beta` を付ける。Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決める（#263）。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
+- 変更の大きさ：Feature（機能を足す・変える）・patch（直す・整える）・nitpick（文言・試験・文書など、ふるまいの変わらない小さな直し）。迷ったら大きいほうを選びます
+- UI/UX の変更：あり（画面の見た目や操作が変わる）・なし
 
-bot が動くのは、Gasho.Epic で triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。やり直すときは、`triage` を外して付け直します。人が付けた `bump:*` は、bot が上書きしません。人が `bump:*` を付けると、bot は、開いている sub-issue のラベルもそれに合わせます。詳しくは README の「[Issue のトリアージ](README.md#issue-のトリアージ)」にあります。
+Issue が立つと、bot（AI は呼ばない）が、答えから次のラベルと Issue type を付けます。
+
+| 変更の大きさ | `bump:*` | Issue type | `beta` |
+| --- | --- | --- | --- |
+| Feature | `bump:minor` | Feature | 付ける |
+| patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
+| nitpick | `bump:patch` | Task | 付けない |
+
+- UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめます（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）
+- `bump:major` は選択肢に置きません。要るときは、人がラベルを付け替えます
+- Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます（#263）。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
+
+見立てが変わったら、本文の答えを書き換えます。bot が、答えの変わった欄のラベルを付け直します。人が付けた・外した `bump:*`・`beta`・`ui-ux` は、bot が上書きしません。人が `bump:*` を付けると、bot は、開いている sub-issue のラベルもそれに合わせます。詳しくは README の「[Issue のラベル](README.md#issue-のラベル)」にあります。
 
 bot は sub-issue を立てません（[#461](https://github.com/4rtofl/Gasho.Epic/issues/461)）。sub-issue の分け方は、取りかかる人が作業の中で決めます。
 
@@ -152,7 +163,7 @@ Closes 4rtofl/Gasho.Hub#115
 
 自動レビューは、4 つの観点ごとに、ok・gap（足りない所や確かめきれない所）・problem・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人のレビューに回すのは、problem があるときなど、README の「[自動レビュー](README.md#自動レビュー)」に書いた場合だけです（[#273](https://github.com/4rtofl/Gasho.Epic/issues/273)）。
 
-gap があって「approve と追いかけの Issue」になると、Epic の PR はマージされ、足りない所が Gasho.Epic の Issue として立ちます。この Issue には `triage` を付けず、本文で CODEOWNERS の人に知らせます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです。知らせを受けた人が中身を見て、進めるなら `triage` を付けます。要らなければ、not planned で閉じます。
+gap があって「approve と追いかけの Issue」になると、Epic の PR はマージされ、足りない所が Gasho.Epic の Issue として立ちます。この Issue には、立てる bot が `bump:patch`・Task を付け、`ui-ux` は付けません（試験・文書・残った作業が主なため。[#618](https://github.com/4rtofl/Gasho.Epic/issues/618)）。本文で CODEOWNERS の人に知らせます。知らせを受けた人が中身を見て、違えばラベルを付け替えます。`bump:patch` の Epic の PR は人が見ずにマージされるので、人のレビューに回すときは `bump:minor` に、画面が変わるなら `ui-ux` も付けます。進めるときは、取りかかる人が sub-issue を立ててつなぎます（つなぐまで、Epic の PR は開きません）。要らなければ、not planned で閉じます。
 
 ### Gasho.Epic の PR
 
@@ -206,7 +217,7 @@ Gasho.Epic の `epic-acceptance` は、`epic/` のブランチの PR では上�
 
 貢献の流れに入るのは、次のものです。
 
-- Issue のテンプレートとトリアージ
+- Issue のテンプレートとラベル（変更の大きさと UI/UX の変更）
 - ラベル
 - Status
 - ブランチと PR の書き方

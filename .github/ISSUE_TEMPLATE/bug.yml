@@ -1,14 +1,14 @@
-# 不具合の Issue。どのリポジトリで直すかわからなくても、ここに立てる。bot がトリアージし、変更の大きさと Issue type を決める。
+# 不具合の Issue。どのリポジトリで直すかわからなくても、ここに立てる。立てる人が変更の大きさと UI/UX の変更を選び、bot
+# （scripts/triage/。AI は呼ばない）が、それでラベル（bump:*・beta・ui-ux）と Issue type を付ける（#618）。
 # sub-issue は、取りかかる人が、直すリポジトリに立てて、この Issue につなぐ。
 name: 不具合
 description: 思ったとおりに動かない。どこで起きたかわからなくても、ここに立てます
 type: Bug
-labels: ["triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        不具合は、どのリポジトリで直すかわからなくても、ここに立ててください。bot が読み、変更の大きさ（`bump:*` のラベル）を決めます。直すリポジトリは、取りかかる人が調べて決め、そこに sub-issue を立てて、この Issue につなぎます。
+        不具合は、どのリポジトリで直すかわからなくても、ここに立ててください。「変更の大きさ」と「UI/UX の変更」の答えで、bot がラベル（`bump:*`・`beta`・`ui-ux`）と Issue type を付けます。直すリポジトリは、取りかかる人が調べて決め、そこに sub-issue を立てて、この Issue につなぎます。
   - type: textarea
     id: actual
     attributes:
@@ -45,6 +45,27 @@ body:
         - gasho-hub
         - gasho-web（画面の配信・更新）
         - プラグイン
+    validations:
+      required: true
+  - type: dropdown
+    id: size
+    attributes:
+      label: 変更の大きさ
+      description: 直すのに要る変更の大きさの見立てです。bot がこの答えで、`bump:*` のラベル・Issue type・`beta` を付けます。ふつうの不具合は patch です
+      options:
+        - Feature（直すのに機能を足す・変える。版の y を上げ、Beta 機能として出す）
+        - patch（直す。版の z を上げる）
+        - nitpick（文言・表示のずれなど、小さな直し。版の z を上げる）
+    validations:
+      required: true
+  - type: dropdown
+    id: ui
+    attributes:
+      label: UI/UX の変更
+      description: 画面の見た目や操作（Web・Mobile・GPUI）が変わるか。「あり」なら bot が `ui-ux` を付け、Epic の PR を検証ステージで触って確かめます
+      options:
+        - あり（画面の見た目や操作が変わる）
+        - なし
     validations:
       required: true
   - type: textarea

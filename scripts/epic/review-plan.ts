@@ -292,16 +292,17 @@ export function skippedBody(why: string, meta: ReviewMeta): string {
 }
 
 /**
- * A follow-up issue in Gasho.Epic. It has no `triage` (#257): the bot wrote it from the diffs it read, so a person reads it
- * first and puts `triage` on it, and the issue does not go on through triage and the automatic merges by itself. The body
- * mentions the code owners (the `*` line of .github/CODEOWNERS) so that GitHub lets them know.
+ * A follow-up issue in Gasho.Epic. The bot that opens it puts its labels on (#618): a follow-up is mostly tests, docs and
+ * leftovers, so `bump:patch`, the issue type Task and no `ui-ux`. People change the labels when that is wrong. Nothing
+ * goes on by itself: the Epic pull request opens once a person ties a sub-issue to it. The body mentions the code owners
+ * (the `*` line of .github/CODEOWNERS) so that GitHub lets them know.
  */
 export function followupIssue(
   f: { title: string; body: string },
   epicPr: number,
   parent: number,
   owners: string[],
-): { title: string; body: string; labels: string[] } {
+): { title: string; body: string; labels: string[]; type: string } {
   const who = owners.length ? owners.map((o) => `@${o}`).join(" ") : "CODEOWNERS（`.github/CODEOWNERS` の `*` の行に人がいない）";
   return {
     title: f.title,
@@ -310,8 +311,12 @@ export function followupIssue(
       "",
       `<sub>#${parent} の Epic の PR（#${epicPr}）の自動レビューが、受け入れたうえで追いかけとして立てました。</sub>`,
       "",
-      `${who} bot が立てたので、\`triage\` を付けていません。中身を見て、進めるなら \`triage\` を付けてください（トリアージに進みます）。要らなければ、not planned で閉じてください。`,
+      `${who} bot が立てたので、変更の大きさは patch（\`bump:patch\`・Task）、UI/UX の変更はなし、としてあります。\`bump:patch\` の Epic の PR は、人が見ずにマージされます。人のレビューに回すときは \`bump:minor\` に、画面が変わるなら \`ui-ux\` も付けて、ラベルを付け替えてください。進めるときは、取りかかる人が sub-issue を立ててつなぎます。要らなければ、not planned で閉じてください。`,
     ].join("\n"),
-    labels: [],
+    labels: [FOLLOWUP_BUMP],
+    type: "Task",
   };
 }
+
+/** The bump of a follow-up issue (#618). */
+export const FOLLOWUP_BUMP = "bump:patch";

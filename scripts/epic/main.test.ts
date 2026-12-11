@@ -15,9 +15,10 @@ type Route = (req: IncomingMessage, path: string, body: string) => Reply | undef
 
 const EPIC = "/repos/4rtofl/Gasho.Epic";
 const LIMIT = { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4321", "x-ratelimit-reset": "1796634000", "x-ratelimit-resource": "core" };
-const issue = (number: number, labels: string[] = [], subIssues = 0) => ({
+const issue = (number: number, labels: string[] = [], subIssues = 0, body: string | null = null) => ({
   number,
   title: `parent ${number}`,
+  body,
   state: "open",
   html_url: `https://github.com/4rtofl/Gasho.Epic/issues/${number}`,
   labels: labels.map((name) => ({ name })),
@@ -228,9 +229,10 @@ describe("main.ts", () => {
     }
   });
 
-  it("opens a draft with an empty commit for a parent that waits for triage (#180)", async () => {
-    const gh = fake({ parents: [issue(73, ["triage"], 0)], subs: [] });
-    const r = await run("issues", { action: "opened", issue: { ...issue(73, ["triage"], 0), parent_issue_url: null } }, gh.route);
+  it("opens a draft with an empty commit for a parent opened from an issue form, before it has sub-issues (#180, #618)", async () => {
+    const body = "### 背景\n\nb\n\n### 変更の大きさ\n\npatch（直す・整える。版の z を上げる）\n\n### UI/UX の変更\n\nなし";
+    const gh = fake({ parents: [issue(73, [], 0, body)], subs: [] });
+    const r = await run("issues", { action: "opened", issue: { ...issue(73, [], 0, body), parent_issue_url: null } }, gh.route);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(gh.posted("/git/commits"), [{ message: "submodule を更新する: 進めるものは無い（#73）\n\n#73 の sub-issue の作業で、main の submodule より先に進めるものは無い。", tree: TREE, parents: [MAIN] }]);
     assert.deepEqual(gh.posted("/git/refs"), [{ ref: "refs/heads/epic/73", sha: NEW }]);
