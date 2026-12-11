@@ -1,0 +1,192 @@
+# 検証ステージ（#614・#623）に上げる・破棄する。中身は scripts/staging/ と infra/staging/。
+#
+# - Staging build（staging-build.yml）が終わったら（workflow_run）：その PR を判定し直し（scripts/staging/plan.ts）、
+#   - deploy：ビルドを R2 の pr/<番号>/<sha>/ に上げ、前の sha のビルドを消し、受付（入口の Worker）に知らせる。PR の head に
+#     ステータス `staging` を付け、詳細の URL をステージのリンク（<STAGING_URL>/<番号>/）にする
+#   - teardown（PR が閉じた・`staging:skip`・対象でなくなった・今のコミットに 2 人の Approve がそろった）：受付から消し、R2 の
+#     pr/<番号>/ を消す。上がっていたときだけ、`staging` を「破棄した」にする
+#   bot が対象にした PR には、ラベル `staging` を付ける
+# - Epic（epic.yml）が終わったら：2 人の Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する
+# - 手で動かす（PR の番号を入れる）：その PR を判定し直し、破棄だけをする（上げるのは Staging build のあと）
+#
+# workflow_run と workflow_dispatch は main のこのファイルと scripts/ だけを動かす。ビルドは、鍵の無い Staging build の artifact を
+# 取ってくるだけで、その中のものは動かさない（R2 に置くだけ）。artifact の manifest.json の PR と sha が、この実行の PR と head に
+# 合わなければ上げない。
+#
+# 鍵（リポジトリの secret。検証ステージの R2 への書き込みと受付への通知だけに絞ったもの。README の「検証ステージ」）：
+#   STAGING_R2_ACCESS_KEY_ID・STAGING_R2_SECRET_ACCESS_KEY：R2 の API トークン（バケット gasho-epic-staging の Object Read & Write だけ）
+#   STAGING_R2_ENDPOINT：https://<アカウントの ID>.r2.cloudflarestorage.com
+#   STAGING_NOTIFY_TOKEN：入口の Worker の secret NOTIFY_TOKEN と同じ値
+# と、リポジトリの変数 STAGING_URL（入口の Worker の origin。例：https://<ホスト名>）。どれかが無いあいだは、落ちずに飛ばし、
+# notice を出す。
+name: Staging
+
+on:
+  workflow_run:
+    workflows: [Staging build, Epic] # staging-build.yml と epic.yml の name。変えるときは、ここも変える
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 判定し直して、破棄するなら破棄する PR の番号
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  BUCKET: gasho-epic-staging # infra/staging/wrangler.jsonc の r2_buckets と同じ
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  pull-request:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Staging build' &&
+        github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number) ||
+      github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: staging-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # Staging build の artifact を取る
+      pull-requests: write # ラベル staging
+      issues: write # ラベル staging（無ければ作る）
+      statuses: write # ステータス staging
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: plan
+        run: node scripts/staging/main.ts plan "$PR" --label
+        env:
+          PR: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+          GH_TOKEN: ${{ github.token }}
+      - id: keys
+        env:
+          R2_KEY: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          R2_SECRET: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
+          NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
+          URL: ${{ vars.STAGING_URL }}
+        run: |
+          if [ -n "$R2_KEY" ] && [ -n "$R2_SECRET" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$NOTIFY" ] && [ -n "$URL" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=検証ステージ::鍵か STAGING_URL がまだ無いので、検証ステージ（${{ steps.plan.outputs.action }}）を飛ばした（README の「検証ステージ」）"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ---- 上げる ----
+      - id: check
+        if: steps.plan.outputs.action == 'deploy' && steps.keys.outputs.ok == 'true' && github.event_name == 'workflow_run'
+        env:
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          BUILT: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.html_url }}
+        run: |
+          if [ "$BUILT" != "$SHA" ]; then
+            echo "::notice::head が進んだ（$BUILT → $SHA）。新しい head の Staging build を待つ"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          elif [ "$CONCLUSION" != "success" ]; then
+            [ "$CONCLUSION" = "cancelled" ] || node scripts/staging/main.ts status "$SHA" failure "検証ステージのビルドが落ちた（$CONCLUSION）" "$RUN"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.go == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: staging-build
+          path: build
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - if: steps.check.outputs.go == 'true'
+        env:
+          PR: ${{ steps.plan.outputs.pr }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
+          NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
+          URL: ${{ vars.STAGING_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # artifact は PR のコードが作ったもの：中身は動かさず、PR と sha が合うことだけ確かめて置く
+          [ "$(jq -r .pr build/manifest.json)" = "$PR" ] && [ "$(jq -r .sha build/manifest.json)" = "$SHA" ] || { echo "::error::manifest.json の PR か sha が合わない"; exit 1; }
+          aws s3 cp build/bundle.tar.gz "s3://$BUCKET/pr/$PR/$SHA/bundle.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          aws s3 cp build/manifest.json "s3://$BUCKET/pr/$PR/$SHA/manifest.json" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          aws s3 rm "s3://$BUCKET/pr/$PR/" --recursive --exclude "$SHA/*" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          curl -fsS -X POST -H "authorization: Bearer $NOTIFY" -H 'content-type: application/json' \
+            -d "{\"pr\":$PR,\"sha\":\"$SHA\"}" "${URL%/}/_staging/api/deployments"
+          echo
+          node scripts/staging/main.ts status "$SHA" success "検証ステージに上げた（${SHA:0:7}）。開くと起き、15 分触らないと休む" "${URL%/}/$PR/"
+
+      # ---- 破棄する ----
+      - if: steps.plan.outputs.action == 'teardown' && steps.keys.outputs.ok == 'true'
+        env:
+          PR: ${{ steps.plan.outputs.pr }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          REASON: ${{ steps.plan.outputs.reason }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
+          NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
+          URL: ${{ vars.STAGING_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/staging/teardown.sh "$PR" "$SHA" "$REASON"
+
+  # 2 人の Approve がそろった PR を破棄する（#611 が epic.yml で PR の本文に書いたあと）
+  approved:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Epic'
+    concurrency:
+      group: staging-approved
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: approved
+        run: node scripts/staging/main.ts approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: steps.approved.outputs.prs != '[]'
+        env:
+          PRS: ${{ steps.approved.outputs.prs }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
+          NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
+          URL: ${{ vars.STAGING_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$R2_ENDPOINT" ] || [ -z "$NOTIFY" ] || [ -z "$URL" ]; then
+            echo "::notice title=検証ステージ::鍵か STAGING_URL がまだ無いので、2 人の Approve がそろった PR（$PRS）の破棄を飛ばした"
+            exit 0
+          fi
+          for pr in $(echo "$PRS" | jq -r '.[]'); do
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" -q .head.sha)
+            scripts/staging/teardown.sh "$pr" "$sha" "今のコミットに 2 人の Approve がそろった"
+          done

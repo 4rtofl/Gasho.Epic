@@ -50,7 +50,8 @@ export const HARD: HardRule[] = [
     label: "自動化の仕組みそのもの",
     withTests: true,
     paths: [
-      { repo: "Gasho.Epic", path: /^(scripts|\.github)\/|^versions\.json$/ },
+      // infra/: the staging stage (#614) and what comes after it in Gasho.Epic. It holds keys of CF and decides who gets in.
+      { repo: "Gasho.Epic", path: /^(scripts|\.github|infra)\/|^versions\.json$/ },
       { repo: "*", path: /^\.github\/workflows\/(sub-pr-auto-merge|epic-notify)\.ya?ml$/ },
     ],
   },

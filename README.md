@@ -39,6 +39,7 @@ bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分�
 | sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| 検証ステージ（ラベル `staging`・ステータス `staging`） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
 
 ## Issue のラベル
 
@@ -217,7 +218,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 | 必須の条件 | 判定のしかた |
 |---|---|
 | H1 `bump:major` | 親のラベル |
-| H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`versions.json`（この規則のファイルも）、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
+| H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`infra/`（検証ステージ）・`versions.json`（この規則のファイルも）、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
 | H3 DB のスキーマ・migration | Hub `go/internal/{migrations,hubdb}` |
 | H4 protocol から名前が消えた・型が変わった | Daemon の `protocol.schema.json` を sub PR の前後で比べる（定義・プロパティ・`anyOf` の型・enum の値が消えた、必須になった、型・`$ref`・`const` が変わった）。schema を変えていなければ、protocol のファイルの消えた名前で見る |
 | H5 plugin-sdk の公開名が消えた | Web `packages/plugin-sdk/src` の export・`SDK_EXPORTS` |
@@ -372,3 +373,56 @@ Publish は人が手で行います。いつ、どの組を出すかの基準や
 4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
 
 前の組に戻す PR も出せます（新しく入れる人に前の組を配りたいとき）。CI はそれを止めません。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。
+
+## 検証ステージ
+
+UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウザーで触って確かめる場です（#614・#623）。CF の Workers・Durable Objects・Containers・R2 で動きます。中身は [`infra/staging/`](infra/staging/)（入口の Worker・受付の DO・枠のコンテナ）、[`scripts/staging/`](scripts/staging/)（判定とビルド）、[`staging-build.yml`](.github/workflows/staging-build.yml)・[`staging.yml`](.github/workflows/staging.yml)・[`staging-deploy.yml`](.github/workflows/staging-deploy.yml) です。手元での試し方と作りの細かいところは [infra/staging/README.md](infra/staging/README.md) にあります。
+
+### 対象ときっかけ
+
+- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます（`staging:skip` は bot が付けません）
+- Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミットから daemon・hub・web をビルドします。そのあと main の Staging（`workflow_run`）が、R2 の `pr/<番号>/<sha>/` に置き、受付に知らせ、head にステータス `staging` を付けます。詳細（Details）のリンクがステージです
+- 今のコミットに 2 人の Approve がそろったとき（#611 が PR の本文に書く隠しコメント）・PR が閉じたとき・`staging:skip` が付いたとき：受付から消し、R2 のビルドを消します。`staging` は「破棄した」になります
+- 入口の Worker は、main への push で `infra/staging/` が変わったときに、Staging deploy がデプロイします
+- 鍵がまだ無いあいだは、どの workflow も落ちずに飛ばし、notice を出します
+
+### 開き方
+
+- `https://<ステージのホスト>/<PR の番号>/` を開きます。Discord でログインし、許可の一覧（Discord のユーザー ID）に載っている人だけが入れます
+- 画面は origin の `/` の直下で動きます（hub の口も画面も `/` から始まるため）。`/<番号>/` を開くと、Worker が PR を cookie に覚えて `/` を開きます。**同じブラウザーで同時に開ける PR は 1 つだけです。** 別の PR の `/<番号>/` を開くと切り替わり、前の PR の画面の保存（localStorage など）は消えます。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
+- 中では、その PR の gasho-daemon・gasho-hub・gasho-web が動きます。エージェントは Gasho.Daemon のモック（`GASHO_MOCK_AGENTS=1`）で、AI は呼びません。ログインや鍵もありません。起動のたびに見本の会話が入ります
+- 同時に起きている枠は n（既定 2）までです。埋まっているときは待ち行列に入り、ページに順番が出ます（ページを閉じると順番を失います）
+- プラグインは、まだ載せていません（`GASHO_PLUGINS=none`）。Gasho.Plugins だけに sub-issue がある PR は対象にしません。載せるかは、あとで別に決めます
+- 15 分、人が触らない（動いているセッションも無い）と休みます。休むとコンテナが止まり、ディスクの中身（会話）も消えます。画面に「休止中」が出るので、「再開する」で起こします
+
+### 利用者が用意するもの
+
+マージのあとに、利用者が CF と GitHub で用意します。この PR の作業では、CF には何もしていません。
+
+1. **ホスト名**：Worker が origin の `/` 全体を使うので、ほかのサイトのパスの下には置けません。workers.dev のままにするか、Workers のカスタムドメイン（例：`gasho-staging.4rtofl.org` のような 1 段のサブドメイン）を選びます。カスタムドメインにするときは、`infra/staging/wrangler.jsonc` に `routes`（`custom_domain: true`）を足す PR を出します
+2. **R2 のバケット** `gasho-epic-staging`
+3. **Discord の OAuth アプリ**：Redirect に `https://<ホスト>/auth/callback` を足します。スコープは `identify` だけです
+4. **Worker の secret**（`npx wrangler secret put <名前>`。`infra/staging/` で）：`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`（長い乱数）、`NOTIFY_TOKEN`（長い乱数。下の `STAGING_NOTIFY_TOKEN` と同じ値）
+5. **GitHub の Environment `staging`**（Worker のデプロイだけが使う）
+   - secret `CLOUDFLARE_API_TOKEN`（Workers Scripts・Containers・Workers R2 Storage の編集だけ）と `CLOUDFLARE_ACCOUNT_ID`
+   - 変数 `STAGING_ALLOWED_DISCORD_IDS`（入れる人の Discord のユーザー ID。カンマで区切る。人が増えたら足して、Staging deploy を手で動かす）と `STAGING_DISCORD_CLIENT_ID`
+6. **リポジトリの secret と変数**（Staging が R2 に上げ、受付に知らせるのに使う）
+   - secret `STAGING_R2_ACCESS_KEY_ID`・`STAGING_R2_SECRET_ACCESS_KEY`：R2 の API トークン。バケット `gasho-epic-staging` の Object Read & Write だけに絞る
+   - secret `STAGING_R2_ENDPOINT`：`https://<アカウントの ID>.r2.cloudflarestorage.com`
+   - secret `STAGING_NOTIFY_TOKEN`：Worker の `NOTIFY_TOKEN` と同じ値
+   - 変数 `STAGING_URL`：`https://<ホスト>`
+
+鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
+
+### インスタンスの大きさ
+
+モックを入れた構成（gasho-daemon・gasho-hub・gasho-web・Caddy）を Docker で測り、lite（1/16 vCPU・256 MiB・2 GB）にしました。
+
+| 測ったとき | メモリー |
+|---|---|
+| 起動のあと、何もしていない | RSS で Caddy 45〜50 MB・gasho-hub 33〜36 MB・gasho-daemon 9〜11 MB・gasho-web 7〜11 MB |
+| 画面を開き、Claude Code・Codex・Antigravity のモックで 4 セッションを動かして会話した最大 | cgroup の memory.peak で 119〜120 MiB（うちファイルのキャッシュ約 73 MiB、anon 約 33 MiB） |
+
+lite と同じ制限（`--cpus 0.0625 --memory 256m`）でも、起動から画面が返るまで約 17 秒で、会話もできました。ビルド（`bundle.tar.gz`）は 33 MiB、展開すると 70 MiB です。
+
+方式は既定（`default`）のままにしています。`durable_object` の方式ならスナップショットで休む前の状態を残せますが、`max_instances` が書けず（wrangler が断る）、同時に動くコンテナの上限を CF の設定で抑えられなくなるためです。休むと状態は消え、起きるたびに見本の会話が入り直します。

@@ -1,0 +1,64 @@
+# 検証ステージ（#614・#623）の入口の Worker（infra/staging/）を、main への push で CF にデプロイする。PR では動かさない
+# （PR の型と試験は ci.yml の job scripts）。
+#
+# 鍵は GitHub の Environment `staging` に置く（README の「検証ステージ」）：
+#   secret CLOUDFLARE_API_TOKEN（Workers Scripts・Containers・Workers R2 Storage の編集だけ）・CLOUDFLARE_ACCOUNT_ID
+#   変数 STAGING_ALLOWED_DISCORD_IDS（入れる人の Discord のユーザー ID）・STAGING_DISCORD_CLIENT_ID
+# Worker の secret（DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN）は、利用者が wrangler secret put で一度だけ入れる。
+# 鍵が無いあいだは、落ちずに飛ばし、notice を出す。
+name: Staging deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/staging/**
+      - .github/workflows/staging-deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: staging
+    steps:
+      - id: keys
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=検証ステージ::Environment staging に CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID がまだ無いので、入口の Worker のデプロイを飛ばした（README の「検証ステージ」）"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.keys.outputs.ok == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: steps.keys.outputs.ok == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: infra/staging/package-lock.json
+      - if: steps.keys.outputs.ok == 'true'
+        run: npm ci
+        working-directory: infra/staging
+      # コンテナのイメージは、wrangler が手元（runner）の Docker でビルドして上げる
+      - if: steps.keys.outputs.ok == 'true'
+        run: npx wrangler deploy --var "ALLOWED_DISCORD_IDS:$ALLOWED" --var "DISCORD_CLIENT_ID:$CLIENT"
+        working-directory: infra/staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ALLOWED: ${{ vars.STAGING_ALLOWED_DISCORD_IDS }}
+          CLIENT: ${{ vars.STAGING_DISCORD_CLIENT_ID }}
