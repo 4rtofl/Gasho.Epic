@@ -286,6 +286,8 @@ export function prBody(
   series?: SeriesChange,
   bump?: string,
   lane?: LaneText,
+  /** A `ui-ux` parent's pull request (pair.ts, #619): two people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
+  pair?: { section?: string },
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -313,10 +315,15 @@ export function prBody(
     lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
   if (lane) lines.push("", lane.section);
+  if (pair?.section) lines.push("", pair.section);
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
-  if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  if (pair) {
+    lines.push(
+      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今のコミットにその 2 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+    );
+  } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
       `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
