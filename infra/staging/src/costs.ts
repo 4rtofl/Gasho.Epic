@@ -1,8 +1,9 @@
 // This billing period's cost of the staging stage, for the dashboard (#615, #631), with no Cloudflare in it, so
 // node --test can test it with a fake of the GraphQL Analytics API.
 //
-// - It reads only the stage's own usage: the Worker by its script name, its Durable Objects by their namespace IDs, its
-//   container by its application ID, and its R2 bucket by name. Never the account's other Workers.
+// - It reads only the stage's own usage: the Worker and its Durable Objects' requests by the script name, the rest of
+//   the Durable Objects' usage by their namespace IDs, the container by its application ID, and the R2 bucket by name.
+//   Never the account's other Workers.
 // - The included amounts of the Workers Paid plan are shared with the account's other Workers, whose usage it does not
 //   read, so it does not take them off: the amount is the price of all the usage, before the included amounts. An upper
 //   bound of what the stage adds to the bill. The page says so.
@@ -15,7 +16,8 @@
  * Checked on 2026-12-11 against:
  * - Workers: https://developers.cloudflare.com/workers/platform/pricing/
  * - Durable Objects: https://developers.cloudflare.com/durable-objects/platform/pricing/
- *   (duration is billed for 128 MB per object, whatever it uses: active seconds × 128 MB / 1 GB)
+ *   (duration is billed for 128 MB per object, whatever it uses. The analytics API's `duration` is already in GB-s:
+ *   activeTime (µs) / 1e6 × 0.128, checked on the account on 2026-12-11)
  * - Containers: https://developers.cloudflare.com/containers/pricing/
  *   (memory and disk by the instance type's size, CPU by active use; egress by region: $0.025 to $0.05 per GB, the
  *   highest is taken)
@@ -44,8 +46,6 @@ export type PriceKey = keyof typeof PRICES;
 /** The date the prices above were checked. */
 export const PRICES_CHECKED = "2026-12-11";
 
-/** A Durable Object's duration is billed for 128 MB (DO pricing, footnote 5): GB-s per active second. */
-export const DO_GB = 128 / 1000;
 /** Incoming WebSocket messages are billed as DO requests at 20:1 (DO pricing, footnote 2). */
 export const WS_MESSAGES_PER_REQUEST = 20;
 
@@ -121,17 +121,17 @@ export function queries(t: Target, p: Period): { queries: Query[]; unset: Partia
   const unset: Partial<Record<Section, string>> = {};
   if (NAME.test(t.scriptName)) {
     out.push({ section: "workers", dataset: "workersInvocationsAdaptive", filter: { scriptName: t.scriptName, ...time }, selection: "sum { requests cpuTimeUs }" });
+    out.push({ section: "durableObjects", dataset: "durableObjectsInvocationsAdaptiveGroups", filter: { scriptName: t.scriptName, ...time }, selection: "sum { requests }" });
   }
   const ns = (t.doNamespaceIds ?? []).filter((s) => HEX32.test(s));
   if (ns.length) {
-    out.push({ section: "durableObjects", dataset: "durableObjectsInvocationsAdaptiveGroups", filter: { namespaceId_in: ns, ...time }, selection: "sum { requests }" });
     out.push({
       section: "durableObjects",
       dataset: "durableObjectsPeriodicGroups",
       filter: { namespaceId_in: ns, ...time },
-      selection: "sum { activeTime rowsRead rowsWritten inboundWebsocketMsgCount }",
+      selection: "sum { duration rowsRead rowsWritten inboundWebsocketMsgCount }",
     });
-  } else unset.durableObjects = "DO の名前空間の ID がありません（README「費用の見込み」）";
+  } else unset.durableObjects = "DO の名前空間の ID が無いので、稼働時間と SQLite の行は出せません（README「費用の見込み」）";
   const app = appId(t.containerAppId);
   if (app) {
     out.push({
@@ -250,7 +250,7 @@ export function price(answers: { dataset: string; rows: Row[] }[], p: Period, as
       const ws = sum("inboundWebsocketMsgCount");
       if (ws > 0) out.durableObjects.push(line("doRequests", "WebSocket の受信（20 通で 1 リクエスト）", ws / WS_MESSAGES_PER_REQUEST));
       out.durableObjects.push(
-        line("doDurationGbS", "稼働時間（128 MB として）", (sum("activeTime") / 1e6) * DO_GB),
+        line("doDurationGbS", "稼働時間（128 MB として）", sum("duration")),
         line("doRowsRead", "SQLite の読んだ行", sum("rowsRead")),
         line("doRowsWritten", "SQLite の書いた行", sum("rowsWritten")),
       );

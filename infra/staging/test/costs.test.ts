@@ -44,6 +44,8 @@ describe("queries", () => {
     assert.deepEqual(unset, {});
     const text = qs.map((q) => graphql(ACCOUNT, q));
     assert.equal(text.length, 6);
+    assert.match(text.find((t) => t.includes("durableObjectsInvocationsAdaptiveGroups")) ?? "", /scriptName: "gasho-epic-staging"/);
+    assert.match(text.find((t) => t.includes("durableObjectsPeriodicGroups")) ?? "", /namespaceId_in/);
     for (const t of text) {
       assert.match(t, new RegExp(`accountTag: "${ACCOUNT}"`));
       assert.match(t, /datetime_geq: "2026-12-01T00:00:00.000Z", datetime_lt: "2027-01-01T00:00:00.000Z"/);
@@ -52,7 +54,7 @@ describe("queries", () => {
   });
   it("leaves out a part whose IDs are not known, and says so", () => {
     const { queries: qs, unset } = queries({ ...full, doNamespaceIds: [], containerAppId: undefined }, p);
-    assert.deepEqual(qs.map((q) => q.dataset), ["workersInvocationsAdaptive", "r2OperationsAdaptiveGroups", "r2StorageAdaptiveGroups"]);
+    assert.deepEqual(qs.map((q) => q.dataset), ["workersInvocationsAdaptive", "durableObjectsInvocationsAdaptiveGroups", "r2OperationsAdaptiveGroups", "r2StorageAdaptiveGroups"]);
     assert.ok(unset.durableObjects);
     assert.ok(unset.containers);
   });
@@ -72,7 +74,7 @@ describe("costs", () => {
   const rows = {
     workersInvocationsAdaptive: [{ sum: { requests: 2_000_000, cpuTimeUs: 3_000_000_000 } }],
     durableObjectsInvocationsAdaptiveGroups: [{ sum: { requests: 500_000 } }, { sum: { requests: 500_000 } }],
-    durableObjectsPeriodicGroups: [{ sum: { activeTime: 3600e6, rowsRead: 1e6, rowsWritten: 2e6, inboundWebsocketMsgCount: 200 } }],
+    durableObjectsPeriodicGroups: [{ sum: { duration: 3600 * 0.128, rowsRead: 1e6, rowsWritten: 2e6, inboundWebsocketMsgCount: 200 } }],
     containersUsageAdaptiveGroups: [{ sum: { cpuTimeSec: 1000, allocatedMemory: 3600 * 2 ** 30, allocatedDisk: 3600e9, txBytes: 2e9 } }],
     r2OperationsAdaptiveGroups: [
       { sum: { requests: 1_000_000 }, dimensions: { actionType: "PutObject" } },
@@ -111,6 +113,14 @@ describe("costs", () => {
     near(c.usd, total);
     near(c.projectedUsd, (total * 31) / 15);
     assert.ok(c.sections.every((s) => s.problems.length === 0));
+  });
+
+  it("shows the Durable Objects' requests before their namespace IDs are known", async () => {
+    const f = fake(rows);
+    const c = await costs({ target: { ...full, doNamespaceIds: undefined }, token: "tok", now, billingDay: 1, fetcher: f.fetcher });
+    const d = c.sections.find((s) => s.section === "durableObjects");
+    assert.deepEqual(d?.lines.map((l) => l.key), ["doRequests"]);
+    assert.match(d?.problems[0] ?? "", /稼働時間と SQLite の行は出せません/);
   });
 
   it("shows the rest when a dataset fails or an ID is not set", async () => {

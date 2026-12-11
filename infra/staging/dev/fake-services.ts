@@ -17,7 +17,7 @@ const id = process.env.FAKE_DISCORD_ID ?? "100000000000000001";
 const ROWS: Record<string, unknown[]> = {
   workersInvocationsAdaptive: [{ sum: { requests: 48_000, cpuTimeUs: 95_000_000 } }],
   durableObjectsInvocationsAdaptiveGroups: [{ sum: { requests: 61_000 } }],
-  durableObjectsPeriodicGroups: [{ sum: { activeTime: 172_800e6, rowsRead: 120_000, rowsWritten: 9_000, inboundWebsocketMsgCount: 40_000 } }],
+  durableObjectsPeriodicGroups: [{ sum: { duration: 172_800 * 0.128, rowsRead: 120_000, rowsWritten: 9_000, inboundWebsocketMsgCount: 40_000 } }],
   containersUsageAdaptiveGroups: [{ sum: { cpuTimeSec: 5_400, allocatedMemory: 36_000 * 256 * 2 ** 20, allocatedDisk: 36_000 * 2e9, txBytes: 3e9 } }],
   r2OperationsAdaptiveGroups: [
     { sum: { requests: 40 }, dimensions: { actionType: "PutObject" } },

@@ -39,6 +39,8 @@ Epic の PR の検証ステージの入口の Worker・受付の Durable Object�
 - 値段を掛けた、**込みの量を引く前の額（上限の見込み）**です。込みの量（Workers Paid の 1,000 万リクエストなど）はアカウントのほかの Worker と分け合っていて、ほかの使用量を読まないので引きません。請求の情報（支払い・請求書）も読みません
 - 値段は `src/costs.ts` の `PRICES` にまとめてあります。出典（CF の料金のページ）と確かめた日はそのコメントにあります。値段が変わったら、ここだけ直します
 - 出す項目：Workers（リクエスト・CPU 時間）、DO（リクエスト・WebSocket の受信・稼働時間・SQLite の行）、コンテナ（メモリー・CPU・ディスク・外への転送）、R2（Class A・B の操作・保存量）
+- DO のリクエストはスクリプトの名前で絞るので、名前空間の ID が無くても出ます。稼働時間（分析 API の `duration`。128 MB として数えた GB 秒）と SQLite の行は、名前空間の ID で絞ります。DO の保存量は、分析 API が名前空間で絞れない（`durableObjectsStorageGroups` に `namespaceId` のフィルターが無い）ので出しません
+- 残したこと：コンテナの値（`containersUsageAdaptiveGroups` の `allocatedMemory`・`allocatedDisk` がバイト秒、`cpuTimeSec` が秒、`txBytes` がバイト）は、CF のドキュメントのとおりに数えています。データがまだ無く、実際の値では確かめていないので、最初のデプロイのあとに、CF のダッシュボードのコンテナの使用量と比べて確かめます
 - 分析 API の鍵（`CF_ANALYTICS_TOKEN`）が無いときは「鍵が無い」と出し、ほかの欄は動きます。ID が無い欄や、分析 API が断った欄は「出せません」と理由を出し、ほかの欄は出します
 
 DO の名前空間とコンテナのアプリの ID は、Staging deploy が、デプロイの鍵（もとから Workers のスクリプトとコンテナを読める）で、デプロイの前とあとに引きます（`deploy/ids.ts`）。Worker の変数 `DO_NAMESPACE_IDS_AUTO`・`CONTAINER_APP_ID_AUTO` に入れ、デプロイで変わったとき（初めてのデプロイなど）だけ、引き直した値でもう一度デプロイします。引けなくても workflow は落ちず、notice を出します。
