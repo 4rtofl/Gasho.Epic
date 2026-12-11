@@ -28,11 +28,14 @@ export function duration(ms: number): string {
   return `${s} 秒`;
 }
 
-/** A moment in Japan's time: 2026-12-11 09:05. */
-export function when(ms: number | Date): string {
+/** A moment in Japan's time: 2026/12/11 09:05, or 2026/12/11 09:05:07 with the seconds. */
+export function when(ms: number | Date, seconds = false): string {
   const d = new Date(typeof ms === "number" ? ms + 9 * 3600_000 : ms.getTime() + 9 * 3600_000);
-  return d.toISOString().slice(0, 16).replace("T", " ");
+  return d.toISOString().slice(0, seconds ? 19 : 16).replace("T", " ").replaceAll("-", "/");
 }
+
+/** A table that scrolls sideways when the screen is narrower than it. */
+const table = (head: string, rows: string[]) => `<div class="scroll"><table><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
 
 export const usd = (v: number) => `$${v < 0.01 && v > 0 ? v.toFixed(4) : v.toFixed(2)}`;
 
@@ -52,13 +55,13 @@ function quantity(v: number): string {
 function slotsPart(l: Listing, now: number, repo: string): string {
   const awake = l.deployments.filter((d) => d.phase === "awake").sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
   const rows = awake.map(
-    (d) => `<tr><td>${(d.slot ?? 0) + 1}</td><td>${prLink(d.pr, repo)}</td><td>起きている</td><td>${d.awakeSince !== undefined ? duration(now - d.awakeSince) : "—"}</td></tr>`,
+    (d) => `<tr><td class="num">${(d.slot ?? 0) + 1}</td><td>${prLink(d.pr, repo)}</td><td>起きている</td><td class="num">${d.awakeSince !== undefined ? duration(now - d.awakeSince) : "—"}</td></tr>`,
   );
-  for (let i = awake.length; i < l.n; i++) rows.push(`<tr><td>—</td><td class="muted">空き</td><td>—</td><td>—</td></tr>`);
+  for (let i = awake.length; i < l.n; i++) rows.push(`<tr><td class="num">—</td><td class="muted">空き</td><td>—</td><td class="num">—</td></tr>`);
   const over = awake.length > l.n ? `<p class="muted">起きている枠（${awake.length}）が n を超えています。止めずに、休むのを待ちます。</p>` : "";
   return `<h2>枠（n = ${l.n}）</h2>
-<table><thead><tr><th>枠</th><th>PR</th><th>状態</th><th>起きてから</th></tr></thead><tbody>${rows.join("")}</tbody></table>${over}
-<form method="post" action="/admin/n" style="margin-top:.8rem">
+${table(`<th class="num">枠</th><th>PR</th><th>状態</th><th class="num">起きてから</th>`, rows)}${over}
+<form method="post" action="/admin/n">
 <label>n（同時に起きている枠の数）を <input type="number" name="n" min="1" max="${l.max}" value="${l.n}" required> にする</label>
 <button type="submit">変える</button> <span class="muted">上限は max_instances の ${l.max}。デプロイし直さずに変わります。減らしても、起きている枠は止めず、休むのを待ちます。</span>
 </form>`;
@@ -68,11 +71,12 @@ const prLink = (pr: number, repo: string) => `<a href="/${pr}/">#${pr}</a> <a cl
 
 function queuePart(l: Listing, now: number, repo: string): string {
   if (!l.queue.length) return `<h2>待ち行列</h2><p class="muted">待っている PR はありません。</p>`;
-  const items = l.queue.map((pr) => {
+  const rows = l.queue.map((pr, i) => {
     const d = l.deployments.find((x) => x.pr === pr);
-    return `<li>${prLink(pr, repo)}${d?.queuedAt !== undefined ? ` <span class="muted">${duration(now - d.queuedAt)}前から</span>` : ""}</li>`;
+    return `<tr><td class="num">${i + 1}</td><td>${prLink(pr, repo)}</td><td class="num">${d?.queuedAt !== undefined ? `${duration(now - d.queuedAt)}前から` : "—"}</td></tr>`;
   });
-  return `<h2>待ち行列</h2><ol>${items.join("")}</ol>`;
+  return `<h2>待ち行列</h2>
+${table(`<th class="num">順番</th><th>PR</th><th class="num">待っている時間</th>`, rows)}`;
 }
 
 function deploymentsPart(l: Listing, repo: string): string {
@@ -88,7 +92,7 @@ function deploymentsPart(l: Listing, repo: string): string {
       return `<tr><td>${prLink(d.pr, repo)}</td><td><code>${esc(d.sha.slice(0, 12))}</code></td><td>${when(d.deployedAt)}</td><td>${PHASE[d.phase] ?? esc(d.phase)}</td><td class="num">${duration(d.awakeTotalMs)}</td><td>${sleep}${remove}</td></tr>`;
     });
   return `<h2>デプロイ</h2>
-<table><thead><tr><th>PR</th><th>sha</th><th>上げた時刻</th><th>状態</th><th class="num">起きていた時間の合計</th><th>操作</th></tr></thead><tbody>${rows.join("")}</tbody></table>
+${table(`<th>PR</th><th>sha</th><th>上げた時刻（日本時間）</th><th>状態</th><th class="num">起きていた時間の合計</th><th>操作</th>`, rows)}
 <p class="muted">破棄すると受付から消え、枠が空きます。R2 のビルドは消しません（PR が閉じるか 2 人の Approve がそろうと、workflow が消します）。head が変わると、また上がります。</p>`;
 }
 
@@ -109,16 +113,17 @@ function costsPart(v: CostView): string {
     for (const p of s.problems) rows.push(`<tr><td colspan="4" class="muted">出せません：${esc(p)}</td></tr>`);
   }
   return `${head}
-<p>期間 ${when(c.period.start)} 〜 ${when(c.period.end)}（日本時間）の、${when(c.asOf)} までの額：<b>${usd(c.usd)}</b>。この調子で期間の終わりまで使うと <b>${usd(c.projectedUsd)}</b>。</p>
+<p>期間 ${when(c.period.start)} 〜 ${when(c.period.end)}（日本時間）の、${when(c.asOf)}（日本時間）までの額：<b>${usd(c.usd)}</b>。この調子で期間の終わりまで使うと <b>${usd(c.projectedUsd)}</b>。</p>
 ${caveat}
-<table><thead><tr><th>項目</th><th class="num">使用量</th><th>値段</th><th class="num">額</th></tr></thead><tbody>${rows.join("")}</tbody></table>
+${table(`<th>項目</th><th class="num">使用量</th><th>値段</th><th class="num">額</th>`, rows)}
 <p class="muted">分析 API の値は、CF の請求に使う値と少しずれることがあります。値段の端数の切り上げはしていません。</p>`;
 }
 
 export function adminPage(o: { user: string; listing: Listing; costs: CostView; repo: string; now: number; notice?: Notice; status?: number }): Response {
   const notice = o.notice ? `<p class="notice${o.notice.ok ? " ok" : ""}">${esc(o.notice.text)}</p>` : "";
-  const body = `<h1>検証ステージの管理</h1>
-<p class="muted">${esc(o.user)} でログイン中・<a href="/_staging/">一覧</a>・<a href="/auth/logout">ログアウト</a></p>
-${notice}${slotsPart(o.listing, o.now, o.repo)}${queuePart(o.listing, o.now, o.repo)}${deploymentsPart(o.listing, o.repo)}${costsPart(o.costs)}`;
+  const body = `<header class="bar"><h1>検証ステージ 管理</h1>
+<nav>${esc(o.user)} さん でログイン中 ｜ <a href="/_staging/">一覧</a> ｜ <a href="/auth/logout">ログアウト</a></nav></header>
+<main>${notice}${slotsPart(o.listing, o.now, o.repo)}${queuePart(o.listing, o.now, o.repo)}${deploymentsPart(o.listing, o.repo)}${costsPart(o.costs)}</main>
+<footer>表示した時刻：${when(o.now, true)}（日本時間）</footer>`;
   return page("検証ステージの管理", body, o.status ?? 200, {}, true);
 }
