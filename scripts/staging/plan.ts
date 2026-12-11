@@ -1,17 +1,21 @@
 // What the staging stage (#614, #623) does with an Epic pull request, with no GitHub in it: main.ts reads and writes.
 //
 // - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub or Gasho.Daemon. Not
-//   Gasho.Plugins: the stage carries no plugin (GASHO_PLUGINS=none), so a change there could not be checked. The bot puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it
-//   a target, and `staging:skip` to take it off (the bot never puts `staging:skip` on).
+//   Gasho.Plugins: the stage carries no plugin (GASHO_PLUGINS=none), so a change there could not be checked. The bot
+//   puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it a target, and
+//   `staging:skip` to take it off (the bot never puts `staging:skip` on).
 // - deploy: a target that is not a draft (the bot took the draft off, or the head moved). The build of the head goes up.
 // - teardown: two people approved the head commit (#611: the hidden comment of the pull request's body), the pull
 //   request closed, or it is no longer a target (`staging:skip`, or a person took `staging` off). The deployment and its
 //   builds in R2 go.
 // - none: a draft, or not a target and never put up.
 
+import { isUiUx, parsePairState } from "../epic/pair.ts";
+
+export { parsePairState, UI_UX_LABEL } from "../epic/pair.ts";
+
 export const LABEL = { name: "staging", color: "0e8a16", description: "Epic の PR：検証ステージに上げる（#614）" };
 export const SKIP_LABEL = "staging:skip";
-export const UI_UX_LABEL = "ui-ux";
 /** The repositories with a screen or what the screen talks to: a sub-issue in one of them makes a `ui-ux` parent a target. */
 export const STAGED_REPOS = ["Gasho.Web", "Gasho.Hub", "Gasho.Daemon"];
 /** The commit status the bot puts on the head: its details link is the stage. */
@@ -53,29 +57,9 @@ export function parentOf(pr: Pick<PullRequest, "headRef" | "sameRepo">): number 
 
 /** Whether the bot makes it a target by itself: `ui-ux` and a sub-issue where the screen is. */
 export const autoTarget = (parent: Parent) =>
-  parent.labels.includes(UI_UX_LABEL) && parent.subIssueRepos.some((r) => STAGED_REPOS.includes(r));
+  isUiUx(parent.labels) && parent.subIssueRepos.some((r) => STAGED_REPOS.includes(r));
 
-// ---- What #611 writes in the body (scripts/epic/pair.ts of PR #621) ----
-
-/** Whether two approved the head commit, as the Epic bot last wrote it. */
-export interface PairState {
-  head: string;
-  approved: boolean;
-  by: string[];
-}
-
-/** The hidden comment `<!-- gasho-epic-two-approvals {...} -->` of the body; the same as pair.ts's parsePairState. */
-export function parsePairState(body: string | null | undefined): PairState | undefined {
-  const m = /<!-- gasho-epic-two-approvals (\{.*?\}) -->/.exec(body ?? "");
-  if (!m) return undefined;
-  try {
-    const s = JSON.parse(m[1]);
-    if (typeof s?.head !== "string" || typeof s?.approved !== "boolean" || !Array.isArray(s?.by)) return undefined;
-    return { head: s.head, approved: s.approved, by: s.by.filter((u: unknown) => typeof u === "string") };
-  } catch {
-    return undefined;
-  }
-}
+// ---- What #611 writes in the body (scripts/epic/pair.ts) ----
 
 /** Two people approved this very head commit. */
 export function approvedHead(pr: Pick<PullRequest, "body" | "headSha">): boolean {
