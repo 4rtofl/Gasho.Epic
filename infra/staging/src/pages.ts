@@ -3,12 +3,38 @@
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** The dashboard's wider page and tables. */
+/**
+ * The dashboard's look (#641): an office intranet system of the 2000s. A navy bar on top, ruled tables with grey
+ * heads and every other row tinted, blue underlined links, plain square buttons, notices in a pale yellow box, and the
+ * system's own small Gothic. No rounded corners, shadows, gradients or cards; always light. Tables scroll sideways on
+ * a narrow screen. Every text colour is 4.5:1 or more on its ground (WCAG 2.1 AA).
+ */
 const ADMIN_STYLE = `<style>
-body{max-width:64rem;margin-top:2rem}h2{font-size:1.1rem;margin-top:2rem}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:.3rem .6rem;border-bottom:1px solid #8884;vertical-align:top}
-td.num,th.num{text-align:right}form.inline{display:inline}.notice{padding:.5rem .8rem;border:1px solid #d1242f;border-radius:6px}
-.ok{border-color:#1a7f37}input[type=number]{width:4rem}
+html{color-scheme:light}
+body{max-width:none;margin:0;padding:0;color:#000;background:#fff;font:13px/1.5 "MS PGothic","Hiragino Kaku Gothic ProN","Noto Sans JP",Meiryo,sans-serif}
+a{color:#0000ee;text-decoration:underline}a:visited{color:#551a8b}
+.muted{opacity:1;color:#555}a.muted{color:#0000ee}a.muted:visited{color:#551a8b}
+header.bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 16px;background:#0a246a;color:#fff;padding:5px 10px;border-bottom:3px solid #6b7fb3}
+header.bar h1{margin:0;font-size:15px;font-weight:bold;letter-spacing:.1em}
+header.bar nav{font-size:12px}header.bar a,header.bar a:visited{color:#fff}
+main{max-width:980px;padding:8px 12px 0}
+h2{margin:18px 0 6px;padding:3px 6px;font-size:13px;font-weight:bold;background:#e4e4e4;border-left:6px solid #0a246a;border-bottom:1px solid #a0a0a0}
+h2::before{content:"■ ";color:#0a246a}
+p{margin:6px 0}
+.scroll{overflow-x:auto;margin:6px 0}
+table{border-collapse:collapse;border:1px solid #808080;font-variant-numeric:tabular-nums;background:#fff}
+th,td{border:1px solid #a0a0a0;padding:2px 6px;text-align:left;vertical-align:top;white-space:nowrap}
+thead th{background:#d4d8e0;font-weight:bold}tbody th{background:#ececec;font-weight:bold}
+tbody tr:nth-child(even) td{background:#f0f4fa}
+td[colspan]{white-space:normal}td.num,th.num{text-align:right}
+code{font-family:"MS Gothic",Osaka-Mono,monospace;font-size:12px}
+button{font:inherit;font-size:12px;color:#000;background:#e8e8e8;border:1px solid #707070;border-radius:0;padding:1px 10px;cursor:pointer}
+button:hover{background:#dbe8f8;border-color:#3c7fb1}button:active{background:#c8d8ee}
+input[type=number]{font:inherit;width:4em;border:1px solid #707070;border-radius:0;padding:1px 2px}
+form{margin:6px 0}form.inline{display:inline;margin:0}
+.notice{margin:8px 0;padding:6px 10px;background:#ffffe1;border:1px solid #c9a800;color:#a00000;font-weight:bold;border-radius:0}
+.notice.ok{color:#000;font-weight:normal}
+footer{margin:24px 0 0;padding:4px 12px 8px;border-top:1px solid #a0a0a0;font-size:11px;color:#555}
 </style>`;
 
 export function page(title: string, body: string, status = 200, headers: Record<string, string> = {}, wide = false): Response {
