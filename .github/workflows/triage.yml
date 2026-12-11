@@ -1,38 +1,39 @@
-# Issue のトリアージの bot（#12）。中身は scripts/triage/。
+# Issue のラベルの bot（#618。#12 のトリアージの bot を置き換えた）。中身は scripts/triage/。AI は呼ばない。
 #
-# - triage：Issue に `triage` のラベルが付いたら、Claude（sigw 経由）に Issue と各リポジトリの資料を読ませ、変更の大きさ
-#   （bump:*）と Issue type を決めて付ける。決めきれなければコメントで聞く。Feature と決めたら `beta` を付ける（#264）。
-#   Beta の判定の Issue（beta.yml が立てる）では、判定のラベル（beta:*）が 1 つだけあるかを確かめ、無い・2 つ以上なら
-#   `triage` を外してコメントする。改善（beta:iterate）なら `beta` を付ける
-#   sub-issue は立てない（#461）。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ（CONTRIBUTING.md）
+# - label：Issue が立った・本文が直された・Beta の判定の Issue で判定のラベル（beta:*）を付け外しした、のどれかで、本文の
+#   「変更の大きさ」（Feature・patch・nitpick）と「UI/UX の変更」（あり・なし）を読み、決まった対応でラベルを付ける。
+#   Feature → `bump:minor`・Feature・`beta`、patch → `bump:patch`・Bug（不具合のテンプレート）か Task、nitpick →
+#   `bump:patch`・Task。UI/UX の変更が「あり」なら `ui-ux` を付け、「なし」に直されたら外す。本文を直したときは、答えが
+#   変わった欄だけを見直す。人が付けた・外した `bump:*`・`beta`・`ui-ux`（ラベルの事象の actor が人）は上書きしない。
+#   Beta の判定の Issue では、`beta` は判定が `beta:iterate` のときだけ付ける。答えが読めないときは、ラベルを付けずに
+#   コメントで知らせる。sub-issue は立てない（#461）。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ
 # - sync：人が Issue に bump:* のラベルを付けたら、それを正として、開いている sub-issue のラベルをそれに合わせる
 #
-# `opened` では動かさない。テンプレートが付ける `triage` で `labeled` も起きるので、二重に動くため。やり直すときは、
-# `triage` を外して付け直す。トークンは Gasho Triage の App（#11）のもの。App には sub PR の自動マージ（#180）のために
-# push や PR の権限もあるが、ここでは Issue の書き込みとファイルの読み取りだけに絞る。Claude に読ませる Issue は誰でも書けるので、
-# このワークフローのトークンでは push もマージもできないようにしておく。
+# bot が起こした事象（bot が立てた Issue、bot のラベルの付け外し）では動かない。bot が立てる Issue には、立てる処理がラベルを
+# 付ける（自動レビューの追いかけは scripts/epic/review-plan.ts、Beta の判定の Issue は人が本文の欄を書き換えたとき）。
+# label 自身が付けるラベルは bump:*・beta・ui-ux だけで、label を動かす判定のラベルではないので、繰り返し動くことは無い。
 #
-# Claude は sigw を通して呼ぶ。sigw の Action が、ワークフローの OIDC トークンを sigw のトークンに取り替えるので、使った分は
-# `triage` を付けて動かしたメンバーに付く。secret の TRIAGE_SIGW_KEY には、「Org ユーザーを識別する」にした sigw キー（sgk_…）を入れる。
+# トークンは Gasho Triage の App（#11）のもの。App には sub PR の自動マージ（#180）のために push や PR の権限もあるが、
+# ここでは Issue の書き込みだけに絞る。
 name: Triage
 
 on:
   issues:
-    types: [labeled]
+    types: [opened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
 
 jobs:
-  triage:
-    if: github.event.label.name == 'triage' && github.event.sender.type != 'Bot'
+  label:
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (github.event.action == 'opened' || github.event.action == 'edited' ||
+        startsWith(github.event.label.name, 'beta:'))
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write # sigw のトークンに取り替える OIDC トークンを取るため
+    timeout-minutes: 5
     concurrency:
-      group: triage-${{ github.event.issue.number }}
+      group: label-${{ github.event.issue.number }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,26 +49,14 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # ラベルと Issue type を付け、sub-issue のラベルを合わせ、各リポジトリの README などを読むだけ
+          # ラベルと Issue type を付け、sub-issue のラベルを合わせるだけ
           permission-issues: write
-          permission-contents: read
-      # org の外の人が立てた Issue では取り替えられないが、そのときスクリプトは Claude を呼ばずに、メンテナーを待つと
-      # コメントする。だから、ここで失敗しても止めない。メンバーなのに失敗したときは、スクリプトが失敗のコメントを書く
-      - id: sigw
-        uses: 4rtofl/si-gateway/github-action@main
-        continue-on-error: true
-        with:
-          sigw-key: ${{ secrets.TRIAGE_SIGW_KEY }}
-      - run: node scripts/triage/main.ts triage
+      - run: node scripts/triage/main.ts label
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          ANTHROPIC_API_KEY: ${{ steps.sigw.outputs.api-key }} # sgk_….sgg_…
-          ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic
-          # 空なら claude-opus-5-5。変えるときは、リポジトリの変数 TRIAGE_MODEL に入れる
-          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL }}
 
   sync:
-    if: startsWith(github.event.label.name, 'bump:') && github.event.sender.type != 'Bot'
+    if: github.event.action == 'labeled' && startsWith(github.event.label.name, 'bump:') && github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:

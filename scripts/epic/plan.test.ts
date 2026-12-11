@@ -51,17 +51,19 @@ const submodules = [
 ];
 
 describe("isCandidate", () => {
-  const p = (over: Partial<Parameters<typeof isCandidate>[0]> = {}) => ({ state: "open", title: "t", labels: ["bump:minor"], subIssues: 2, ...over });
-  it("takes open parents with sub-issues, with or without a bump:* label, and parents waiting for triage", () => {
+  const p = (over: Partial<Parameters<typeof isCandidate>[0]> = {}) => ({ state: "open", title: "t", labels: ["bump:minor"], subIssues: 2, declared: false, ...over });
+  it("takes open parents with sub-issues, with or without a bump:* label, and parents that declared their size (#618)", () => {
     assert.equal(isCandidate(p()), true);
     assert.equal(isCandidate(p({ labels: [] })), true);
-    assert.equal(isCandidate(p({ labels: ["triage"], subIssues: 0 })), true);
+    assert.equal(isCandidate(p({ subIssues: 0, declared: true })), true);
   });
   it("leaves the rest", () => {
     assert.equal(isCandidate(p({ labels: ["EpicGames"] })), false);
     assert.equal(isCandidate(p({ title: "[EpicGames] x" })), false);
     assert.equal(isCandidate(p({ state: "closed" })), false);
     assert.equal(isCandidate(p({ subIssues: 0 })), false);
+    assert.equal(isCandidate(p({ subIssues: 0, labels: ["triage"] })), false);
+    assert.equal(isCandidate(p({ subIssues: 0, declared: true, labels: ["EpicGames"] })), false);
   });
 });
 
@@ -85,10 +87,10 @@ describe("closedBotPull", () => {
 });
 
 describe("parentStance", () => {
-  const p = (over: Partial<Parameters<typeof parentStance>[0]> = {}) => ({ state: "open", stateReason: null, title: "t", labels: ["bump:minor"], subRepos: ["Gasho.Hub", "Gasho.Epic"], ...over });
-  it("handles an open parent with a sub-issue in another repository, and one waiting for triage", () => {
+  const p = (over: Partial<Parameters<typeof parentStance>[0]> = {}) => ({ state: "open", stateReason: null, title: "t", labels: ["bump:minor"], subRepos: ["Gasho.Hub", "Gasho.Epic"], declared: false, ...over });
+  it("handles an open parent with a sub-issue in another repository, and one that declared its size (#618)", () => {
     assert.deepEqual(parentStance(p()), { kind: "handled" });
-    assert.deepEqual(parentStance(p({ labels: ["triage"], subRepos: [] })), { kind: "handled" });
+    assert.deepEqual(parentStance(p({ declared: true, subRepos: [] })), { kind: "handled" });
   });
   it("closes the draft of a parent of Gasho.Epic only, of an [EpicGames] parent and of one closed as not planned", () => {
     assert.equal(parentStance(p({ subRepos: ["Gasho.Epic"] })).kind, "close");
@@ -96,9 +98,11 @@ describe("parentStance", () => {
     assert.equal(parentStance(p({ title: "[EpicGames] x", labels: [] })).kind, "close");
     assert.equal(parentStance(p({ state: "closed", stateReason: "not_planned" })).kind, "close");
   });
-  it("skips a parent closed as completed, and an issue with no sub-issues that waits for no triage", () => {
+  it("skips a parent closed as completed, and an issue with no sub-issues that declared nothing (a bot's, an old one)", () => {
     assert.equal(parentStance(p({ state: "closed", stateReason: "completed" })).kind, "skip");
     assert.equal(parentStance(p({ subRepos: [] })).kind, "skip");
+    assert.equal(parentStance(p({ labels: ["triage"], subRepos: [] })).kind, "skip");
+    assert.equal(parentStance(p({ declared: true, labels: ["EpicGames"], subRepos: [] })).kind, "close");
   });
 });
 

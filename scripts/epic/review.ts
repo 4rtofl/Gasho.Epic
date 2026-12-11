@@ -3,12 +3,12 @@
 // PRs' diffs, asks Claude about the four light criteria (review-plan.ts), and writes the answer as a review comment
 // on the pull request. It changes no label and no status: the comment brings the Epic bot back (pull_request_review),
 // and the bot reads the answer (lane.ts) and acts on it. With the automatic side on (EPIC_AUTO_REVIEW), an approval with
-// follow-ups also opens those issues in Gasho.Epic, without `triage` and mentioning the code owners (the `*` line of
-// .github/CODEOWNERS on main), who put `triage` on them after reading them (#257).
+// follow-ups also opens those issues in Gasho.Epic, as patch Tasks without `ui-ux` (#618), mentioning the code owners
+// (the `*` line of .github/CODEOWNERS on main), who relabel them or close them after reading them (#257).
 //
 // Claude is called through sigw (ANTHROPIC_BASE_URL), with a plain sigw key for this review joined to a named personal
 // token (`sgk_….sgu_…`, the secret EPIC_REVIEW_SIGW_API_KEY): the runs that ask for a review are all started by bots,
-// which sigw's OIDC exchange (the one triage uses) would refuse. When the key is missing, or Claude fails, the review
+// which sigw's OIDC exchange would refuse. When the key is missing, or Claude fails, the review
 // says so and the pull request goes to a person (`epic-acceptance` never passes by mistake).
 //
 //   node scripts/epic/review.ts <pr> <key>     review the Epic pull request <pr> about the sub PRs <key> (lane.ts reviewKey)
@@ -19,7 +19,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { appendFileSync } from "node:fs";
-import { env, github, type GitHub } from "../lib/github.ts";
+import { env, github, isStatus, type GitHub } from "../lib/github.ts";
 import { autoReviewActive, laneOf, parseState, reviewKey, verdictOf, type PullReview } from "./lane.ts";
 import { EPIC, OWNER, classify, parentOfBranch, parseCodeowners, type SubIssue } from "./plan.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, followupIssue, reviewBody, skippedBody, validateResult, type ReviewInput, type ReviewMeta } from "./review-plan.ts";
@@ -202,7 +202,17 @@ async function review(number: number, wantKey: string) {
   if (result.verdict === "approve_with_followups" && ACTIVE) {
     const owners = parseCodeowners((await app.text(`${REPO}/contents/.github/CODEOWNERS?ref=main`)) ?? "");
     for (const f of result.followups) {
-      const issue = await app.rest<{ number: number; title: string }>("POST", `${REPO}/issues`, followupIssue(f, number, parent, owners));
+      const draft = followupIssue(f, number, parent, owners);
+      let issue: { number: number; title: string };
+      try {
+        issue = await app.rest("POST", `${REPO}/issues`, draft);
+      } catch (e) {
+        // The App may not set the issue type (#618): open it with the labels alone
+        if (!isStatus(e, 403, 422)) throw e;
+        console.log(`::warning::could not open the follow-up with the issue type: ${e instanceof Error ? e.message : e}`);
+        const { type: _, ...rest } = draft;
+        issue = await app.rest("POST", `${REPO}/issues`, rest);
+      }
       opened.push({ number: issue.number, title: issue.title });
       console.log(`opened #${issue.number}: ${issue.title}`);
     }

@@ -1,6 +1,6 @@
 // The parts of the Beta flow (4rtofl/Gasho.Epic#263, #264) that decide things without touching GitHub: the labels,
-// which closed issue gets a judge issue, and what that issue says. main.ts does the rest; the triage bot uses the labels
-// and the marker to put `beta` on Feature issues and to read judge issues. Tested in plan.test.ts.
+// which closed issue gets a judge issue, and what that issue says. main.ts does the rest; the labeling bot
+// (scripts/triage/) uses the labels and the marker to put `beta` on Feature issues and on judge issues that say beta:iterate. Tested in plan.test.ts.
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
@@ -67,39 +67,12 @@ export function parseJudgeMarker(body: string | null | undefined): { original: n
   return m ? { original: Number(m[1]), round: Number(m[2]) } : undefined;
 }
 
-/**
- * The verdict on a judge issue: the one beta:* verdict label on it. `none` and `several` are for the triage bot, which
- * asks for one before calling Claude.
- */
+/** The verdict on a judge issue: the one beta:* verdict label on it. The labeling bot puts `beta` on only for beta:iterate. */
 export function verdictOf(labels: string[]): { kind: "one"; verdict: Verdict } | { kind: "none" } | { kind: "several"; labels: string[] } {
   const on = VERDICT_ORDER.filter((v) => labels.includes(VERDICTS[v].label));
   if (on.length === 0) return { kind: "none" };
   if (on.length > 1) return { kind: "several", labels: on.map((v) => VERDICTS[v].label) };
   return { kind: "one", verdict: on[0] };
-}
-
-export interface LabelEvent {
-  event: string;
-  label?: { name: string } | null;
-  actor?: { type?: string } | null;
-}
-
-/**
- * Whether the issue should carry `beta` after a triage. The bot wants it on a Feature, and on a judge issue that says
- * `beta:iterate` (so that it is judged again once it closes); never on another judge issue. A person's choice wins, as
- * with bump:*: if the last time `beta` went on or off was a person's doing (or it is on with no event, as on an issue
- * from before the bot), it stays as it is.
- */
-export function betaWanted(issue: { issueType: string; judge: boolean; verdict?: Verdict }): boolean {
-  if (issue.judge) return issue.verdict === "iterate";
-  return issue.issueType === "Feature";
-}
-
-export function betaAfterTriage(labels: string[], events: LabelEvent[], want: boolean): boolean {
-  const has = labels.includes(BETA_LABEL);
-  const last = events.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === BETA_LABEL).at(-1);
-  if (last ? last.actor?.type !== "Bot" : has) return has;
-  return want;
 }
 
 /** Who closed an issue: a pull request (or a commit, with the pull requests it belongs to), as the ClosedEvent says. */
@@ -211,11 +184,20 @@ export function judgeBody(input: {
     "",
     "## 判定",
     "",
-    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから `triage` を付けます。Triage の bot が、変更の大きさ（`bump:*`）と Issue type を決めます（改善なら `beta` も付けます）。作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます。",
+    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから、下の「変更の大きさ」と「UI/UX の変更」の行を書き換えます。bot が、それで変更の大きさ（`bump:*`）・Issue type・`ui-ux` を付けます（改善なら `beta` も付けます。#618）。作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます。",
     "",
     ...VERDICT_ORDER.map((v) => `- \`${VERDICTS[v].label}\`（${VERDICTS[v].what}）：${VERDICTS[v].work}`),
     "",
     `どの判定でも、Beta 機能の一覧（${FEATURE_LIST}）を変える作業が 4rtofl/Gasho.Hub に要り、一覧の \`judge\` には、この Issue を書きます。プラグインにするときは、4rtofl/Gasho.Plugins の作業も要ります。一覧の形は、4rtofl/Gasho.Hub の \`docs/beta-features.md\` にあります。`,
+    "",
+    // The answers the labeling bot reads (scripts/triage/plan.ts readDeclaration): last, so nothing after them mixes in
+    "### 変更の大きさ",
+    "",
+    "（判定のあとに、この行を Feature・patch・nitpick のどれかに書き換える）",
+    "",
+    "### UI/UX の変更",
+    "",
+    "（判定のあとに、この行を あり・なし のどちらかに書き換える）",
     "",
   );
   return lines.join("\n");

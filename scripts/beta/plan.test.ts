@@ -2,8 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   CHECKLIST,
-  betaAfterTriage,
-  betaWanted,
   decide,
   existingJudge,
   formField,
@@ -157,30 +155,3 @@ describe("verdictOf", () => {
   });
 });
 
-describe("beta on a triaged issue", () => {
-  const bot = { type: "Bot" };
-  const person = { type: "User" };
-  it("is wanted on a Feature only, and on a judge issue only for beta:iterate", () => {
-    assert.equal(betaWanted({ issueType: "Feature", judge: false }), true);
-    for (const t of ["Bug", "Task", "Epic"]) assert.equal(betaWanted({ issueType: t, judge: false }), false, t);
-    assert.equal(betaWanted({ issueType: "Feature", judge: true, verdict: "iterate" }), true);
-    for (const v of ["ga", "plugin", "drop"] as const) assert.equal(betaWanted({ issueType: "Feature", judge: true, verdict: v }), false, v);
-  });
-  it("follows the bot's wish when no person touched it", () => {
-    assert.equal(betaAfterTriage([], [], true), true);
-    assert.equal(betaAfterTriage([], [], false), false);
-    // the bot put it on in an earlier triage; now it is not a Feature
-    assert.equal(betaAfterTriage(["beta"], [{ event: "labeled", label: { name: "beta" }, actor: bot }], false), false);
-  });
-  it("keeps a person's beta on a Bug, and does not put back one a person took off", () => {
-    assert.equal(betaAfterTriage(["beta"], [{ event: "labeled", label: { name: "beta" }, actor: person }], false), true);
-    const off = [
-      { event: "labeled", label: { name: "beta" }, actor: bot },
-      { event: "unlabeled", label: { name: "beta" }, actor: person },
-    ];
-    assert.equal(betaAfterTriage([], off, true), false);
-  });
-  it("keeps a beta that is on with no event, as a person's", () => {
-    assert.equal(betaAfterTriage(["beta"], [], false), true);
-  });
-});

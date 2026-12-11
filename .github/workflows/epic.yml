@@ -4,8 +4,8 @@
 # コミットに進める」コミットを 1 つ置き、PR を開く（#180）。レビューは、各リポジトリの PR（sub PR）ではなく、この PR で
 # まとめてする（#175）。毎回 GitHub から作り直すので、何度動いても同じになる。
 #
-# - 親の Issue が立ったら（テンプレートの `triage` が付き、sub-issue がまだ無いトリアージ前も）、空のコミットを置いて Draft の
-#   PR を開く。本文は `Closes #<親>` と sub-issue のチェックリスト
+# - 親の Issue が立ったら（テンプレートで変更の大きさを申告したものは、sub-issue がまだ無くても。#618）、空のコミットを置いて
+#   Draft の PR を開く。本文は `Closes #<親>` と sub-issue のチェックリスト
 # - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親、
 #   not planned で閉じた親の Draft の PR は閉じる
 # - PR のコミットには、ステータス `epic-acceptance` を付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの
@@ -52,7 +52,7 @@
 # bot が main の上に作るので、このファイルは main と同じになる。scripts/ は、どのきっかけでも main のものを動かす。
 #
 # トークンは Gasho Epic の App（#86）のもの。API の上限はインストールごとに数えるので、呼び出しの多いこの bot だけを
-# Gasho Triage（トリアージと sub PR の自動マージ）から分け、上限に当たっても、ほかの bot を止めないようにしている。
+# Gasho Triage（Issue のラベルと sub PR の自動マージ）から分け、上限に当たっても、ほかの bot を止めないようにしている。
 name: Epic
 
 on:
@@ -161,7 +161,7 @@ jobs:
   # review:auto の Epic の PR を、Claude で軽くレビューする（#215・#216。中身は scripts/epic/review.ts）。答えは PR にレビューの
   # コメントで書くだけで、ラベルや epic-acceptance は、答えのレビューで動く次の epic が変える。
   # Claude は sigw を通して呼ぶ。secret の EPIC_REVIEW_SIGW_API_KEY には、自動レビュー専用の普通の sigw キーと、名前を
-  # 付けた個人トークンをつないだもの（sgk_….sgu_…）を入れる。使った分は、その個人トークンの持ち主に付く。triage の
+  # 付けた個人トークンをつないだもの（sgk_….sgu_…）を入れる。使った分は、その個人トークンの持ち主に付く。
   # 「Org ユーザーを識別する」キー（OIDC の取り替え）は使わない：この job を動かす実行の actor は、どれも bot で、
   # GITHUB_MEMBERS にいないので断られる。secret が無いとき、Claude を呼べなかったときは、そう書いて、人のレビューに回す
   # （epic-acceptance を誤って通さない）。

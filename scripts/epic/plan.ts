@@ -67,20 +67,19 @@ export function parentOfBranch(ref: string): number | undefined {
 
 /** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
 export const HOLD_LABEL = "hold";
-/** The label the issue templates put on a new issue; triage takes it off (#12). */
-export const TRIAGE_LABEL = "triage";
 
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
 
 /**
  * Whether an issue may have an Epic pull request (#180), from what the list of issues tells: open, not an `[EpicGames]`
- * parent, and with sub-issues, or waiting for triage (the `triage` label, no sub-issues yet). reconcile then looks at
- * where the sub-issues are (parentStance).
+ * parent, and with sub-issues, or waiting for them: opened from an issue form that declares the size of the change
+ * (#618; `declared`, from scripts/triage/plan.ts declaresSize). reconcile then looks at where the sub-issues are
+ * (parentStance).
  */
-export function isCandidate(parent: { state: string; title: string; labels: string[]; subIssues: number }): boolean {
+export function isCandidate(parent: { state: string; title: string; labels: string[]; subIssues: number; declared: boolean }): boolean {
   if (parent.state !== "open" || isEpicGames(parent)) return false;
-  return parent.subIssues > 0 || parent.labels.includes(TRIAGE_LABEL);
+  return parent.subIssues > 0 || parent.declared;
 }
 
 /**
@@ -96,14 +95,15 @@ export function closedBotPull<P extends { body: string | null; merged_at: string
 
 /**
  * What the bot does with a parent (#180). It keeps a draft pull request on epic/<n> from the time the parent is opened:
- * before triage (the `triage` label and no sub-issues yet) and after, while a sub-issue is in another repository. It
- * closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be in Gasho.Epic, and of a
- * parent closed as not planned. Anything else (closed as completed, no sub-issues and no `triage`: a sub-issue in
- * Gasho.Epic, an old issue) gets no pull request, and an open one fails `epic-acceptance`.
+ * before it has sub-issues (it declares the size of the change in the issue form, #618) and after, while a sub-issue is in
+ * another repository. It closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be
+ * in Gasho.Epic, and of a parent closed as not planned. Anything else (closed as completed, no sub-issues and no
+ * declaration: a sub-issue in Gasho.Epic, an issue a bot opened, an old issue) gets no pull request, and an open one
+ * fails `epic-acceptance`.
  */
 export type Stance = { kind: "handled" } | { kind: "close"; why: string } | { kind: "skip"; why: string };
 
-export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[] }): Stance {
+export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[]; declared: boolean }): Stance {
   if (isEpicGames(parent)) return { kind: "close", why: "[EpicGames] の親（sub-issue が Gasho.Epic の Issue）には PR を開かない" };
   if (parent.state !== "open") {
     return String(parent.stateReason ?? "").toLowerCase() === "not_planned" ? { kind: "close", why: "親が not planned で閉じた" } : { kind: "skip", why: "親が閉じている" };
@@ -111,7 +111,7 @@ export function parentStance(parent: { state: string; stateReason?: string | nul
   if (parent.subRepos.length > 0) {
     return parent.subRepos.every((r) => r === EPIC) ? { kind: "close", why: "sub-issue がすべて Gasho.Epic の中にある" } : { kind: "handled" };
   }
-  return parent.labels.includes(TRIAGE_LABEL) ? { kind: "handled" } : { kind: "skip", why: "sub-issue が無く、トリアージを待ってもいない" };
+  return parent.declared ? { kind: "handled" } : { kind: "skip", why: "sub-issue が無く、テンプレートで変更の大きさを申告してもいない" };
 }
 
 /** The submodules in .gitmodules: the path and the repository (the last part of the URL, without .git). */

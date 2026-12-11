@@ -160,17 +160,19 @@ describe("the review the bot writes", () => {
     assert.doesNotMatch(followupIssue({ title: "t", body: "@a で" }, 5, 4, ["4rna-y"]).body, /@a /);
   });
 
-  it("opens a follow-up without triage, and mentions the code owners so that a person reads it first (#257)", () => {
+  it("opens a follow-up as a patch Task without ui-ux, and mentions the code owners so that a person reads it first (#257, #618)", () => {
     const issue = followupIssue({ title: "試験を足す", body: "b" }, 5, 4, ["4rna-y", "someone"]);
-    assert.deepEqual(issue.labels, []);
+    assert.deepEqual(issue.labels, ["bump:patch"]);
+    assert.equal(issue.type, "Task");
     assert.equal(issue.title, "試験を足す");
-    assert.match(issue.body, /^@4rna-y @someone bot が立てたので、`triage` を付けていません。/m);
+    assert.match(issue.body, /^@4rna-y @someone bot が立てたので、変更の大きさは patch/m);
+    assert.match(issue.body, /人のレビューに回すときは `bump:minor` に/);
     assert.match(issue.body, /#4 の Epic の PR（#5）/);
   });
 
   it("says so when CODEOWNERS has nobody for every file", () => {
     const issue = followupIssue({ title: "t", body: "b" }, 5, 4, []);
-    assert.deepEqual(issue.labels, []);
+    assert.deepEqual(issue.labels, ["bump:patch"]);
     assert.doesNotMatch(issue.body, /@/);
     assert.match(issue.body, /`\*` の行に人がいない/);
   });

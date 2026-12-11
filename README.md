@@ -27,7 +27,7 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。7 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
-bot の動き（トリアージ、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
+bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
 
 ## bot と GitHub App
 
@@ -35,43 +35,57 @@ bot の動き（トリアージ、自動マージ、Epic の PR の振り分け�
 
 | bot | ワークフロー | App | secret |
 |---|---|---|---|
-| トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| Issue のラベル（label・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 
-## Issue のトリアージ
+## Issue のラベル
 
-Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
+Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。テンプレートでは、「変更の大きさ」（Feature・patch・nitpick）と「UI/UX の変更」（あり・なし）を必ず選びます。bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml) の `label`、中身は [`scripts/triage/`](scripts/triage/)）が、その答えを読み、決まった対応でラベルと Issue type を付けます。AI は呼びません（#610・#618。それまでは、`triage` のラベルで Claude が決めていた）。
 
-- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける。すでにつながった、開いている sub-issue があれば、それにも同じ `bump:*` を付ける
-- 決めきれないときは、ラベルを付けずに、コメントで聞く
+| 変更の大きさ | `bump:*` | Issue type | `beta` |
+| --- | --- | --- | --- |
+| Feature | `bump:minor` | Feature | 付ける |
+| patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
+| nitpick | `bump:patch` | Task | 付けない |
+
+- UI/UX の変更が「あり」なら `ui-ux` を付け、「なし」に書き換えられたら外す。`ui-ux` は、Epic の PR の Approve の決まり（#611）と検証ステージ（#614）が読む
+- すでにつながった、開いている sub-issue があれば、それにも同じ `bump:*` を付ける
+- 動くのは、Issue が立ったとき、本文が直されたとき、Beta の判定の Issue で判定のラベル（`beta:*`）を付け外ししたとき。本文が直されたときは、答えの変わった欄だけを見直す（題やほかの欄の直しでは何もしない）。Issue type は、変更の大きさの答えが変わったときに付け直す
+- 人が付けた・外した `bump:*`・`beta`・`ui-ux`（そのラベルの最後の付け外しの actor が人）は、上書きしない
+- 答えが読めないとき（本文を手で書き換えて、選択肢の語で始まらない）は、その欄のラベルを付けず、コメントで知らせる。答えは、行の頭の語（`Feature`・`patch`・`nitpick`、`あり`・`なし`）で読む。大きさの語の大文字・小文字は問わない
+- bot が起こした事象（bot が立てた Issue、bot のラベルの付け外し）では動かない。bot が付けたラベルで、また動くことは無い
+- 人が `bump:*` を付けたら（`sync`）、bot はそれを正とし、bot が付けたほかの `bump:*` を外して、開いている sub-issue のラベルもそれに合わせる
+- ラベル `bump:*`・`beta`・`ui-ux` は、無ければ bot が作る
+- 書き込まずに確かめるときは、`GH_TOKEN=$(gh auth token) node scripts/triage/main.ts plan <番号>`（その Issue が今立ったとしたら、何をするか）
+
+テンプレートを通らない、bot が立てる Issue には、立てる処理がラベルを付けます。
+
+- 自動レビューの追いかけの Issue：`bump:patch`・Task、`ui-ux` なし（「[自動レビュー](#自動レビュー)」）
+- Beta の判定の Issue：立てるときは、作業の大きさが決まらないので付けない。本文の最後に「変更の大きさ」「UI/UX の変更」の欄を置き、判定した人が書き換えると、上と同じに付く（「[Beta 機能の流れ](#beta-機能の流れ)」）
 
 bot は sub-issue を立てません（#461）。sub-issue は、取りかかる人（エージェントも含む）が、変更が要るリポジトリに立てて、この Issue につなぎます。立て方と本文の形は、CONTRIBUTING.md の「[sub-issue を立てる](CONTRIBUTING.md#sub-issue-を立てる)」にあります。
 
-やり直すときは、`triage` を外して付け直します。bot が動くのは、このリポジトリで triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。
-
-人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
-
-Feature と決めた Issue には `beta` を付けます。その sub-issue には、立てる人が「Beta 機能のフラグで包む（#262）」の節を入れます。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
+Feature の Issue には `beta` が付きます。その sub-issue には、立てる人が「Beta 機能のフラグで包む（#262）」の節を入れます。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
 
 ## Beta 機能の流れ
 
 機能の追加（Feature）は、Beta 機能として Beta チャネルに出し、コントリビューターが自分の Gasho で使ってから、正規版・プラグイン・改善・廃止を決めます（#263）。利用者の使い方は集めません。判定は、使ったコントリビューターの相談で決めます。Beta の期間と判定の期日は置きません。
 
 1. 起票：「変更の提案」のテンプレートで立てる。Feature なら「仮説」（何がよくなるはずか）と「確かめ方」（どんな場面で使ってみるか）を書く
-2. Beta：トリアージの bot が Feature と決めた Issue に `beta` を付ける。sub-issue を立てる人が、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を入れる。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
+2. Beta：変更の大きさを Feature と申告した Issue に、bot が `beta` を付ける。sub-issue を立てる人が、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を入れる。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
 3. 判定の Issue：`beta` の Issue が Epic の PR のマージで閉じる（Beta チャネルに出る）と、bot（[`beta.yml`](.github/workflows/beta.yml)）が、このリポジトリに「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、仮説、確かめ方、#218 の基準の問いのチェックリスト
 4. 判定：使って気づいたことを、判定の Issue にコメントする。決められると思ったら、そこで相談して決め、`beta:ga`（正規版）・`beta:plugin`（プラグイン）・`beta:iterate`（改善）・`beta:drop`（廃止）のどれか 1 つを付ける
-5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、`triage` を付ける。トリアージの bot が変更の大きさと Issue type を決める。作業の sub-issue は、取りかかる人が立てて、判定の Issue につなぐ。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える。判定のラベルが無い・2 つ以上あるときは、bot は `triage` を外し、1 つ付けるようコメントする
-6. 改善（`beta:iterate`）なら、トリアージの bot が判定の Issue に `beta` を付ける。それが Epic の PR のマージで閉じると、bot がもう一度「Beta の判定：<元の題>（2 周め）」を立てる。何周まで許すかは決めていない
+5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、本文の最後の「変更の大きさ」「UI/UX の変更」の行を、`Feature`・`patch`・`nitpick` と `あり`・`なし` に書き換える。bot が `bump:*`・Issue type・`ui-ux` を付ける（「[Issue のラベル](#issue-のラベル)」）。作業の sub-issue は、取りかかる人が立てて、判定の Issue につなぐ。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える
+6. 改善（`beta:iterate`）なら、bot が判定の Issue に `beta` を付ける（判定のラベルが 1 つだけで、本文の変更の大きさが読めるとき。判定のラベルを付け替えると付け直す）。それが Epic の PR のマージで閉じると、bot がもう一度「Beta の判定：<元の題>（2 周め）」を立てる。何周まで許すかは決めていない
 
 判定の Issue の bot が行うのは、判定の Issue を立てることだけです。判定を決めること、期限を置くこと、知らせを送ることはしません。
 
 - 立てないとき：`beta` の無い Issue、not planned で閉じた Issue、手やほかの PR（Epic の PR でないもの）で閉じた Issue
 - 同じ Issue に 2 つ立てない：判定の Issue の本文に、どの Issue で立てたかの印（`<!-- gasho-beta-judged: <番号> -->`）を入れ、閉じた Issue を指す Issue（timeline の cross-reference）にその印があれば立てない
-- ラベル `beta`・`beta:*` は、無ければ bot が作る（`beta` はトリアージの bot が付けるとき、`beta:*` は判定の Issue を立てるとき）
-- 人が付けた・外した `beta` は、`bump:*` と同じく、bot が上書きしない。トリアージをやり直して Feature でなくなったときは、bot が付けた `beta` だけを外す
+- ラベル `beta`・`beta:*` は、無ければ bot が作る（`beta` は Issue のラベルの bot が付けるとき、`beta:*` は判定の Issue を立てるとき）
+- 人が付けた・外した `beta` は、`bump:*` と同じく、bot が上書きしない。本文の変更の大きさが Feature でなくなったときは、bot が付けた `beta` だけを外す
 - 取りこぼしたとき（実行が落ちた・止まった）は、Actions の「Beta」を、閉じた Issue の番号を入れて手で動かす（`gh workflow run beta.yml -R 4rtofl/Gasho.Epic -f issue=<番号>`）。条件の確かめと、2 つ立てない防ぎは同じに通る
 - 書き込まずに確かめるときは、`GH_TOKEN=$(gh auth token) node scripts/beta/main.ts plan <番号>`
 
@@ -157,8 +171,8 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 このリポジトリの親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が、ブランチ `epic/<親の番号>` の PR で submodule を更新します。レビューは、この PR でまとめてします（#175・#180）。
 
-- 親の Issue が立つと（テンプレートで立てて `triage` が付いた、トリアージ前のものも）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
-- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
+- 親の Issue が立つと（テンプレートで立てて、本文で変更の大きさを申告したものは、sub-issue がまだ無くても）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
+- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートの「変更の大きさ」を申告して sub-issue を待つ親です（古いテンプレートの「変更の大きさの見立て」は数えない。bot が立てた Issue は、sub-issue がつながってから開く）。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
 - sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
@@ -234,7 +248,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 観点ごとに、ok・gap（🟡、足りない所や確かめきれない所）・problem（❌）・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人に回すのは、problem があるとき、データの中に approve に誘う文があるとき、4 つの観点のどれかに答えていないときだけです。Claude がそれ以外で「人に回す」と答えても、bot は gap の notes を追いかけの Issue にして受け入れます（#273）。実機での確認や CI の結果は材料に無いので、それが無いことは gap にも problem にもしません。
 
 - **approve**：`epic-acceptance` が通り、自動マージでマージされます
-- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `triage` を付けず、本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます。その人が中身を見て、進めるなら `triage` を付け、要らなければ not planned で閉じます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです（#257。bot が付けたラベルでは、もともと triage.yml は動きません）
+- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `bump:patch`・Task を付け、`ui-ux` は付けません（#618）。本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます（#257）。その人が中身を見て、違えばラベルを付け替え（人のレビューに回すなら `bump:minor`）、要らなければ not planned で閉じます。sub-issue は人が立ててつなぐので、つなぐまで Epic の PR は開かず、人を通らずに自動マージまで進むことはありません。App が Issue type を付けられないときは、ラベルだけで立てます
 - **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
 
 Claude を呼べないとき（下の変数が無い・呼び出しに失敗した）は、自動レビューを飛ばしたとコメントし、人のレビューに回します。`epic-acceptance` を誤って通しません。やり直すときは、`review:auto` を付け直します。手元では `GH_TOKEN=$(gh auth token) node scripts/epic/review.ts prompt <Epic の PR の番号>` で、Claude に読ませるものが見られます（Claude は呼びません）。
@@ -248,12 +262,12 @@ Claude を呼べないとき（下の変数が無い・呼び出しに失敗し�
 | `EPIC_AUTO_REVIEW` | `on` で自動の側を有効にする（`review:auto` は自動レビューの approve で通る）。無い・ほかの値なら、試しに並べて走らせる |
 | `EPIC_REVIEW_MODEL` | 自動レビューのモデル。無ければ `claude-opus-5-5` |
 
-Claude は sigw を通して呼びます（送り先は triage と同じ `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
+Claude は sigw を通して呼びます（送り先は `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
 
 1. sigw で、目的を「Gasho Epic の自動レビュー」にした普通の sigw キーを発行する（「Org ユーザーを識別する」は入れない）。Anthropic の API キーを登録し、使えるモデルを `claude-opus-5-5`（`EPIC_REVIEW_MODEL` を使うならそれも）に絞り、月の上限額を決める
 2. 名前を付けた個人トークンを発行し、キーとつないだ `sgk_….sgu_…` を secret `EPIC_REVIEW_SIGW_API_KEY` に入れる。使った分は、その個人トークンの持ち主に付く
 
-triage の「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
+「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
 
 bot には、次を用意します。
 

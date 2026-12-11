@@ -5,7 +5,7 @@
 # 判定は人がする。bot は判定を決めず、期限も置かず、知らせも送らない。
 # - not planned で閉じた Issue、手やほかの PR で閉じた Issue、`beta` の無い Issue では立てない
 # - 同じ Issue に 2 つ立てない。閉じた Issue を指す Issue（timeline の cross-reference）の本文に、bot の印があれば立てない
-# - `beta:iterate` で直した判定の Issue（Triage が `beta` を付ける）が同じように閉じたら、次の周の判定の Issue を立てる
+# - `beta:iterate` で直した判定の Issue（triage.yml の label が `beta` を付ける）が同じように閉じたら、次の周の判定の Issue を立てる
 #
 # epic.yml の epic job には入れない。あちらは 1 つずつ動き、待っている実行を捨てるうえ、10 分ごとの補いは閉じた Issue を
 # 見ないので、閉じたときの知らせを落とすと拾い直せないため。ここは Issue ごとに 1 つずつ動かす。
