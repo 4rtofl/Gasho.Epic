@@ -33,20 +33,34 @@ const lower = (s: string) => s.toLowerCase();
 const same = (a: string, b: string) => lower(a) === lower(b);
 
 /**
- * The people of the organization: Gasho.Epic's collaborators (affiliation=all) but for the outside collaborators
- * (affiliation=outside) and bots. The Gasho Epic App cannot read the organization's members (it has no Members
- * permission), and a private member's review may not show author_association MEMBER, so the bot asks and counts by this
- * one list only. Bots are never people.
+ * The people of the organization: its members (orgs/4rtofl/members, every page) but bots (#644). With the Members
+ * permission (Read-only), the Gasho Epic App reads the private members too. Until the App has it, the bot falls back on
+ * Gasho.Epic's collaborators (affiliation=all) but the outside collaborators (affiliation=outside) and bots, where a
+ * private member may not show (#630), and says so (`fallback`). A private member's review may not show author_association
+ * MEMBER either, so the bot asks and counts by this one list only. Bots are never people.
  */
 export interface OrgPeople {
   logins: string[];
+  /** Set when the members could not be read and the list came from the collaborators. */
+  fallback?: true;
 }
 
-/** OrgPeople from the collaborators of every affiliation and the outside ones: the rest, without bots, sorted. */
-export function orgPeopleOf(all: { login: string; type?: string }[], outside: { login: string }[]): OrgPeople {
-  const logins = all.filter((c) => !isBot(c.login, c.type) && !outside.some((o) => same(o.login, c.login))).map((c) => c.login);
-  return { logins: [...new Set(logins)].sort((a, b) => a.localeCompare(b)) };
+const peopleOf = (users: { login: string; type?: string }[]) =>
+  [...new Set(users.filter((u) => !isBot(u.login, u.type)).map((u) => u.login))].sort((a, b) => a.localeCompare(b));
+
+/** OrgPeople from the organization's members: all but bots, sorted. */
+export function orgPeopleOfMembers(members: { login: string; type?: string }[]): OrgPeople {
+  return { logins: peopleOf(members) };
 }
+
+/** OrgPeople from the collaborators of every affiliation and the outside ones, when the members cannot be read. */
+export function orgPeopleOf(all: { login: string; type?: string }[], outside: { login: string }[]): OrgPeople {
+  return { logins: peopleOf(all.filter((c) => !outside.some((o) => same(o.login, c.login)))), fallback: true };
+}
+
+/** The notice for the log and the workflow when the members could not be read (#644). */
+export const MEMBERS_FALLBACK_NOTICE =
+  "Gasho Epic の App に Org の Members の読み取りが無いので、公開していないメンバーを Org の人に数えられない。collaborators から決めた（App に Organization permissions の Members を Read-only で足し、Org のインストールで承認する。#644）";
 
 export interface PairReview {
   user: string;

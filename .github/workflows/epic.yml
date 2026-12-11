@@ -158,10 +158,23 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
+      # Org のメンバーを読むだけのトークン（#644）。ui-ux の Epic の PR の「Org の人」を、公開していないメンバーも含めて
+      # 決める。App に Organization permissions の Members（Read-only）が無いと作れないので、上のトークンと分け、
+      # 失敗しても止めない。無いときは、bot がメンバーの一覧を読まずに collaborators の読み方に戻り、notice で知らせる
+      # （GH_TOKEN では読まない。権限が無いと公開メンバーだけが 200 で返り、取りこぼしに気づけないため）
+      - id: members
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
+          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          permission-members: read
       - id: epic
         run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          MEMBERS_TOKEN: ${{ steps.members.outputs.token }}
           STATUS_TOKEN: ${{ github.token }}
           # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
           EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}

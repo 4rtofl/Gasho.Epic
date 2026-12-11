@@ -4,6 +4,7 @@ import {
   counts,
   isUiUx,
   orgPeopleOf,
+  orgPeopleOfMembers,
   pairApprovalOf,
   pairComment,
   pairGate,
@@ -29,14 +30,25 @@ describe("who the people are", () => {
     assert.equal(isUiUx(["bump:minor"]), false);
   });
 
-  it("are the collaborators but the outside ones and bots", () => {
+  it("are the organization's members but bots, private ones too", () => {
+    const members = [
+      { login: "yu1sh", type: "User" },
+      { login: "4rna-y", type: "User" },
+      { login: "totosuki", type: "User" },
+      { login: "gasho-epic[bot]", type: "Bot" },
+      { login: "yu1sh", type: "User" },
+    ];
+    assert.deepEqual(orgPeopleOfMembers(members), { logins: ["4rna-y", "totosuki", "yu1sh"] });
+  });
+
+  it("fall back on the collaborators but the outside ones and bots, and say so", () => {
     const all = [
       { login: "yu1sh", type: "User" },
       { login: "4rna-y", type: "User" },
       { login: "guest", type: "User" },
       { login: "gasho-epic[bot]", type: "Bot" },
     ];
-    assert.deepEqual(orgPeopleOf(all, [{ login: "Guest" }]), { logins: ["4rna-y", "yu1sh"] });
+    assert.deepEqual(orgPeopleOf(all, [{ login: "Guest" }]), { logins: ["4rna-y", "yu1sh"], fallback: true });
   });
 
   it("leaves out the parent's author, unless a bot opened the parent", () => {

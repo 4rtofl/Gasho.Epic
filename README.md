@@ -203,7 +203,8 @@ submodule は、追加したときや最後に更新したときのコミット�
   - 起票者の Approve は数えません（Epic の PR を開くのは bot なので、GitHub は起票者の Approve を止めません。bot が数えません）。起票者が bot なら、Org の人の誰の Approve も数えます
   - head が変わったら（main が進んで bot がコミットを作り直したら）、Approve し直します
   - Changes requested を付けた Org の人がいると（起票者も含みます）、その人が Approve し直すまで通りません
-- Org の人は、Gasho.Epic の collaborators（`affiliation=all`）から、outside collaborators（`affiliation=outside`）と bot を除いた人です。Gasho Epic の App には Org の Members の権限が無く、Org のメンバーの一覧を読めないためです。レビューの `author_association` は使いません（Org の非公開メンバーは、見る側によって `MEMBER` と出ないことがあるため）。依頼先も、数える人も、この 1 つの集合から決めます
+- Org の人は、Org 4rtofl のメンバー（`orgs/4rtofl/members` の全ページ）から bot を除いた人です（#644）。Gasho Epic の App に Organization permissions の Members（Read-only）があれば、メンバーであることを公開していない人も入ります。レビューの `author_association` は使いません（Org の非公開メンバーは、見る側によって `MEMBER` と出ないことがあるため）。依頼先も、数える人も、この 1 つの集合から決めます
+  - App にまだ Members の権限が無く、Members の読み取りだけのトークン（`epic.yml` の `MEMBERS_TOKEN`）を作れなかったときと、メンバーの一覧を読めない（403・404）ときは、前の読み方に戻ります：Gasho.Epic の collaborators（`affiliation=all`）から、outside collaborators（`affiliation=outside`）と bot を除いた人です。この一覧には、公開していないメンバーが出ないことがあります（#630）。bot は動きを止めず、ログと workflow の notice で「Members の読み取りが無いので、公開していないメンバーを数えられない」と知らせます。Members の権限の無いトークンでは、メンバーの一覧を読みません（公開しているメンバーだけが 200 で返り、取りこぼしに気づけないため）。ほかの失敗（API の上限・5xx・ネットワーク）は、bot のほかの読み取りと同じく、戻さずに扱います（上限なら止めて次の補いに任せ、ほかは実行を落とす）
 - 2 人の Approve がそろったかは、ほかの処理から読めます。PR の本文の隠しコメント `<!-- gasho-epic-two-approvals {"head":…,"approved":…,"by":[…]} -->`（`scripts/epic/pair.ts` の `parsePairState`。`head` が PR の今の head と同じときだけ当てにします）と、`epic.yml` の job `epic` の出力 `approved`（その実行で 2 人がそろった PR の `[{pr, parent, head, by}]`）です。検証ステージの破棄（#614）が読みます
 - 親の Issue に `ui-ux` を付け外しすると、bot がすぐにその親を作り直します。外すと、`bump:*` の今までの流れに戻ります
 
@@ -289,6 +290,7 @@ bot には、次を用意します。
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みは、App がマージした PR の `Closes #<親の番号>` で親の Issue を閉じるために要ります（GitHub は、マージした App に Issues の書き込みが無いと閉じません。#102）
+   - Organization permissions：Members は Read-only。`ui-ux` の Epic の PR の「Org の人」を、公開していないメンバーも含めて Org のメンバーの一覧から決めるために要ります（#644。上の「UI/UX の変更がある Epic の PR」）。あとから足したときは、Org 4rtofl の設定の GitHub Apps で、Gasho Epic のインストールの権限の更新を承認するまで効きません。無いあいだは、collaborators の読み方に戻り、そう知らせます。`epic.yml` は、Members の読み取りだけのトークンを、ほかのトークンと分けて作ります（権限の無いトークンは作られないので、その段は失敗しても止めません）
    - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）

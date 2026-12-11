@@ -55,6 +55,8 @@ async function run(name: string, event: unknown, route: Route, extra: Record<str
   writeFileSync(join(dir, "summary.md"), "");
   writeFileSync(join(dir, "output"), "");
   const env = {
+    // epic.yml's token for the organization's members (#644); a test takes it away with MEMBERS_TOKEN: ""
+    MEMBERS_TOKEN: "members",
     ...extra,
     GITHUB_OUTPUT: join(dir, "output"),
     PATH: process.env.PATH,
@@ -83,6 +85,8 @@ const unhandled: Route = (_req, path) => {
 
 
 const MAIN = "d".repeat(40);
+/** The organization's members as the App reads them with the Members permission (#644): the private member yu1sh too. */
+const MEMBERS = ["4rna-y", "totosuki", "yu1sh"].map((login) => ({ login, type: "User" })).concat([{ login: "gasho-epic[bot]", type: "Bot" }]);
 const COLLABORATORS = ["4rna-y", "totosuki", "yu1sh", "guest"].map((login) => ({ login, type: "User" })).concat([{ login: "gasho-epic[bot]", type: "Bot" }]);
 const TREE = "e".repeat(40);
 const NEW = "f".repeat(40);
@@ -112,6 +116,10 @@ function fake(o: {
   reviews?: unknown[];
   /** The files of the sub PR Gasho.Hub#6 (#216). */
   files?: unknown[];
+  /** How orgs/4rtofl/members answers (#644): MEMBERS by default. */
+  members?: Reply;
+  /** The collaborators of every affiliation, for the fallback: COLLABORATORS by default. */
+  collaborators?: unknown[];
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -153,8 +161,10 @@ function fake(o: {
     if (path === `${EPIC}/pulls` && req.method === "POST") return { body: { ...json, number: 9, state: "open", merged_at: null, html_url: "https://github.com/4rtofl/Gasho.Epic/pull/9", node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: json.head, repo: { full_name: "4rtofl/Gasho.Epic" } } } };
     if (path === `${EPIC}/pulls/9`) return { body: pull ?? {} };
     if (path.startsWith(`${EPIC}/pulls/9/reviews`)) return { body: o.reviews ?? [] };
-    // #619: the people of the organization are the collaborators but the outside ones
-    if (path.startsWith(`${EPIC}/collaborators?affiliation=all`)) return { body: COLLABORATORS };
+    // #644: the people of the organization are its members; without the Members permission, the collaborators but the
+    // outside ones (#619)
+    if (path.startsWith("/orgs/4rtofl/members?")) return o.members ?? { body: MEMBERS };
+    if (path.startsWith(`${EPIC}/collaborators?affiliation=all`)) return { body: o.collaborators ?? COLLABORATORS };
     if (path.startsWith(`${EPIC}/collaborators?affiliation=outside`)) return { body: [{ login: "guest", type: "User" }] };
     if (path === `${EPIC}/pulls/9/requested_reviewers`) return { body: {} };
     if (path.startsWith(`${EPIC}/commits/${NEW}/statuses`)) return { body: [] };
@@ -438,7 +448,7 @@ describe("main.ts", () => {
   });
 
   it("a ui-ux pull request passes on two approvals of the head that count, and hands it on", async () => {
-    // yu1sh is a private member: GitHub may not say MEMBER, but the collaborators say so
+    // yu1sh is a private member: GitHub may not say MEMBER, but the members say so
     const gh = uiux({ reviews: [review("totosuki"), review("yu1sh", "APPROVED", NEW, "CONTRIBUTOR")] }, "bump:minor");
     const r = await run("pull_request_review", reviewed, gh.route);
     assert.equal(r.code, 0, r.stderr);
@@ -463,6 +473,63 @@ describe("main.ts", () => {
       assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending", JSON.stringify(reviews));
       assert.equal(r.output, "reviews=[]\napproved=[]\n");
     }
+  });
+
+  it("a ui-ux pull request asks and counts the private members the App reads, and not from the collaborators", async () => {
+    // hidden is a private member the collaborators do not show without the Members permission (#644)
+    const members = { body: [...MEMBERS, { login: "hidden", type: "User" }] };
+    const gh = uiux({ members, reviews: [review("hidden", "APPROVED", NEW, "CONTRIBUTOR")] });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki", "yu1sh"] }]);
+    const [status] = gh.posted("/statuses/") as { description: string }[];
+    assert.match(status.description, /（1\/2：@hidden）/);
+    assert.ok(r.asked.some((x) => x.startsWith("GET /orgs/4rtofl/members?")), "read the members");
+    assert.ok(!r.asked.some((x) => x.includes("/collaborators")), "did not read the collaborators");
+    assert.doesNotMatch(r.stdout, /::notice::/);
+    const asked = uiux({ members });
+    assert.equal((await run("workflow_run", ciDone, asked.route)).code, 0);
+    assert.deepEqual(asked.posted("/requested_reviewers"), [{ reviewers: ["hidden", "totosuki", "yu1sh"] }]);
+  });
+
+  it("a ui-ux pull request falls back on the collaborators when the App may not read the members, and says so", async () => {
+    for (const status of [403, 404]) {
+      const members: Reply = { status, body: { message: "Resource not accessible by integration" } };
+      const gh = uiux({ members, collaborators: COLLABORATORS.filter((c) => c.login !== "yu1sh") });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki"] }], String(status));
+      assert.match(r.stdout, /::notice::Gasho Epic の App に Org の Members の読み取りが無いので、公開していないメンバーを Org の人に数えられない/);
+      assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
+    }
+  });
+
+  it("a ui-ux pull request reads the members with MEMBERS_TOKEN only: without it, the collaborators at once, and says so", async () => {
+    // GH_TOKEN, without the Members permission, may get the public members only with 200: it never reads them
+    const gh = uiux({ collaborators: COLLABORATORS.filter((c) => c.login !== "yu1sh") });
+    const route: Route = (req, path, body) => {
+      if (path.startsWith("/orgs/4rtofl/members?") && req.headers.authorization !== "Bearer members") return { status: 403, body: { message: "wrong token" } };
+      return gh.route(req, path, body);
+    };
+    const r = await run("workflow_run", ciDone, route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /::notice::/);
+    assert.ok(!r.asked.some((x) => x.includes("/collaborators")));
+
+    const none = uiux({ collaborators: COLLABORATORS.filter((c) => c.login !== "yu1sh") });
+    const n = await run("workflow_run", ciDone, none.route, { MEMBERS_TOKEN: "" });
+    assert.equal(n.code, 0, n.stderr);
+    assert.ok(!n.asked.some((x) => x.includes("/orgs/4rtofl/members")), "did not read the members");
+    assert.match(n.stdout, /::notice::Gasho Epic の App に Org の Members の読み取りが無いので/);
+    assert.deepEqual(none.posted("/requested_reviewers"), [{ reviewers: ["totosuki"] }]);
+  });
+
+  it("a ui-ux pull request fails on any other failure to read the members, as the bot's other reads do", async () => {
+    const gh = uiux({ members: { status: 502, body: { message: "Bad Gateway" } } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.notEqual(r.code, 0);
+    assert.ok(!r.asked.some((x) => x.includes("/collaborators")), "no fallback");
+    assert.deepEqual(gh.posted("/requested_reviewers"), []);
   });
 
   it("a ui-ux parent opened by a bot counts anyone of the organization", async () => {
