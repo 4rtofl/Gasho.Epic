@@ -109,15 +109,28 @@ describe("remove", () => {
 });
 
 describe("setN", () => {
-  it("caps n by max_instances and wakes the queue when it grows", () => {
+  it("wakes the queue when it grows", () => {
     let s = three();
     s = visit(s, 1, 0).state;
     s = visit(s, 2, 0).state;
     s = visit(s, 3, 0).state;
-    const r = setN(s, 5, 3, 1);
+    const r = setN(s, 3, 3, 1);
+    assert.equal(r.error, undefined);
     assert.equal(r.state.n, 3);
     assert.deepEqual(r.effects, [{ kind: "start", pr: 3, sha: A }]);
-    assert.equal(setN(s, 0, 3, 1).state.n, 1);
+  });
+  it("refuses n over max_instances, under 1, or not an integer, and changes nothing", () => {
+    let s = three();
+    s = visit(s, 1, 0).state;
+    s = visit(s, 2, 0).state;
+    s = visit(s, 3, 0).state;
+    for (const n of [4, 0, -1, 1.5, Number.NaN]) {
+      const r = setN(s, n, 3, 1);
+      assert.ok(r.error, String(n));
+      assert.deepEqual(r.state, s, String(n));
+      assert.deepEqual(r.effects, [], String(n));
+    }
+    assert.match(setN(s, 4, 3, 1).error ?? "", /max_instances（3）/);
   });
   it("does not stop awake ones when it shrinks", () => {
     let s = three();

@@ -1,9 +1,17 @@
 // The Worker's own pages: the list of stages, the one that wakes a stage or shows its place in the queue, and the ones
 // that say no. Small, with no script but the waiting page's.
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function page(title: string, body: string, status = 200, headers: Record<string, string> = {}): Response {
+/** The dashboard's wider page and tables. */
+const ADMIN_STYLE = `<style>
+body{max-width:64rem;margin-top:2rem}h2{font-size:1.1rem;margin-top:2rem}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:.3rem .6rem;border-bottom:1px solid #8884;vertical-align:top}
+td.num,th.num{text-align:right}form.inline{display:inline}.notice{padding:.5rem .8rem;border:1px solid #d1242f;border-radius:6px}
+.ok{border-color:#1a7f37}input[type=number]{width:4rem}
+</style>`;
+
+export function page(title: string, body: string, status = 200, headers: Record<string, string> = {}, wide = false): Response {
   const html = `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>${esc(title)}</title>
@@ -11,7 +19,7 @@ function page(title: string, body: string, status = 200, headers: Record<string,
 body{font:15px/1.6 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;color:#1f2328;background:#fff}
 @media (prefers-color-scheme:dark){body{color:#e6edf3;background:#0d1117}a{color:#58a6ff}}
 h1{font-size:1.3rem}.muted{opacity:.7}ul{padding-left:1.2rem}
-</style></head><body>${body}</body></html>`;
+</style>${wide ? ADMIN_STYLE : ""}</head><body>${body}</body></html>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers } });
 }
 
@@ -25,7 +33,7 @@ export function listPage(user: string, rows: StageRow[], repo: string): Response
   const items = rows.length
     ? rows.map((r) => `<li><a href="/${r.pr}/">#${r.pr}</a> <span class="muted">${esc(r.sha.slice(0, 12))}・${esc(r.phase)}</span> <a class="muted" href="https://github.com/${esc(repo)}/pull/${r.pr}">PR</a></li>`).join("")
     : "<li>上がっている PR はありません</li>";
-  return page("Gasho の検証ステージ", `<h1>Gasho の検証ステージ</h1><p class="muted">${esc(user)} でログイン中・<a href="/auth/logout">ログアウト</a></p><ul>${items}</ul>`);
+  return page("Gasho の検証ステージ", `<h1>Gasho の検証ステージ</h1><p class="muted">${esc(user)} でログイン中・<a href="/admin">管理</a>・<a href="/auth/logout">ログアウト</a></p><ul>${items}</ul>`);
 }
 
 /** Wakes the stage or waits in the queue: asks /_staging/status/<pr> every few seconds, and opens / when it is up. */

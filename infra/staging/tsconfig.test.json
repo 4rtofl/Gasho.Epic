@@ -5,5 +5,5 @@
     "moduleResolution": "nodenext",
     "types": ["node"]
   },
-  "include": ["test/**/*.ts", "src/schedule.ts", "src/auth.ts", "src/route.ts"]
+  "include": ["test/**/*.ts", "src/schedule.ts", "src/auth.ts", "src/route.ts", "src/costs.ts", "src/admin.ts", "src/pages.ts", "deploy/ids.ts", "dev/fake-services.ts"]
 }

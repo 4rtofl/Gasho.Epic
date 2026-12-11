@@ -1,6 +1,6 @@
 // The front desk (#614, #623): one Durable Object (named "main") that keeps the slots, the queue and each pull
 // request's deployment, and starts and stops the containers (slot.ts). What it decides is in schedule.ts; this file
-// keeps the state and does the effects. The dashboard (#615) reads list() and calls setN() and sleep().
+// keeps the state and does the effects. The dashboard (#615) reads list() and calls setN(), sleep() and remove().
 //
 // An alarm runs every minute while something is awake or queued: it asks each awake container's gasho-hub when a
 // person last did something (GET /staging/idle) and puts it to sleep after 15 minutes, and wakes the queue.
@@ -13,12 +13,7 @@ const TICK_MS = 60_000;
 /** An awake one whose container is not running this long after the wake lost its start (a deploy, say): start it again. */
 const BOOT_LOST_MS = 4 * 60_000;
 
-export interface Listing {
-  n: number;
-  max: number;
-  deployments: (schedule.Deployment & { awakeTotalMs: number; ready?: boolean })[];
-  queue: number[];
-}
+export type { Listing } from "./schedule.ts";
 
 export class Reception extends DurableObject<Env> {
   private async load(): Promise<schedule.State> {
@@ -84,13 +79,15 @@ export class Reception extends DurableObject<Env> {
     await this.apply(schedule.sleep(await this.load(), pr, Date.now()));
   }
 
-  async setN(n: number): Promise<number> {
+  /** Changes n (the slots awake at once) with no deploy. Over max_instances is refused. */
+  async setN(n: number): Promise<{ ok: true; n: number } | { ok: false; error: string }> {
     const r = schedule.setN(await this.load(), n, this.max(), Date.now());
+    if (r.error) return { ok: false, error: r.error };
     await this.apply(r);
-    return r.state.n;
+    return { ok: true, n: r.state.n };
   }
 
-  async list(): Promise<Listing> {
+  async list(): Promise<schedule.Listing> {
     const s = await this.load();
     const now = Date.now();
     return {

@@ -13,13 +13,20 @@ describe("route", () => {
     assert.deepEqual(route("/_staging/api/deployments/12"), { kind: "api", pr: 12 });
     assert.deepEqual(route("/_staging/api/deployments/12/sleep"), { kind: "api", pr: 12, action: "sleep" });
   });
+  it("knows the dashboard's paths", () => {
+    assert.deepEqual(route("/admin"), { kind: "admin" });
+    assert.deepEqual(route("/admin/"), { kind: "admin" });
+    assert.deepEqual(route("/admin/n"), { kind: "adminAction", action: "setN" });
+    assert.deepEqual(route("/admin/deployments/12/sleep"), { kind: "adminAction", action: "sleep", pr: 12 });
+    assert.deepEqual(route("/admin/deployments/12/remove"), { kind: "adminAction", action: "remove", pr: 12 });
+  });
   it("opens a stage on /<number>/", () => {
     assert.deepEqual(route("/614/"), { kind: "open", pr: 614 });
     assert.deepEqual(route("/614"), { kind: "open", pr: 614 });
     assert.deepEqual(route("/0614/"), { kind: "app" });
   });
-  it("never lets gasho-hub's paths for the front desk through, nor the dashboard's place", () => {
-    for (const p of ["/staging/idle", "/staging", "//staging/idle", "/STAGING/idle", "/a%2fstaging/idle", "/admin", "/admin/x", "/_staging/x", "/auth/x"]) {
+  it("never lets gasho-hub's paths for the front desk through, nor the dashboard's other paths", () => {
+    for (const p of ["/staging/idle", "/staging", "//staging/idle", "/STAGING/idle", "/a%2fstaging/idle", "/admin/x", "/admin/deployments/0/sleep", "/admin/deployments/1/x", "/_staging/x", "/auth/x"]) {
       assert.deepEqual(route(p), { kind: "blocked" }, p);
     }
   });
