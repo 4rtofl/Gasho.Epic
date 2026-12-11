@@ -160,7 +160,8 @@ jobs:
           permission-issues: write
       # Org のメンバーを読むだけのトークン（#644）。ui-ux の Epic の PR の「Org の人」を、公開していないメンバーも含めて
       # 決める。App に Organization permissions の Members（Read-only）が無いと作れないので、上のトークンと分け、
-      # 失敗しても止めない。無いときは、bot が collaborators の読み方に戻り、notice で知らせる
+      # 失敗しても止めない。無いときは、bot がメンバーの一覧を読まずに collaborators の読み方に戻り、notice で知らせる
+      # （GH_TOKEN では読まない。権限が無いと公開メンバーだけが 200 で返り、取りこぼしに気づけないため）
       - id: members
         continue-on-error: true
         uses: actions/create-github-app-token@v3

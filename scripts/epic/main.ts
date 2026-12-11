@@ -132,9 +132,10 @@ const app: GitHub = github(env("GH_TOKEN"));
 let statusClient: GitHub | undefined;
 const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
 // The token for the organization's members (#644): epic.yml makes it apart from GH_TOKEN with the Members permission
-// only, since a token that asks for a permission the App lacks is not made at all. Empty or missing: GH_TOKEN.
+// only, since a token that asks for a permission the App lacks is not made at all. Empty or missing: the members are not
+// read (GH_TOKEN, without the Members permission, may get the public members only, with 200, and miss the rest quietly).
 let membersClient: GitHub | undefined;
-const members = () => (membersClient ??= process.env.MEMBERS_TOKEN ? github(process.env.MEMBERS_TOKEN) : app);
+const members = () => (process.env.MEMBERS_TOKEN ? (membersClient ??= github(process.env.MEMBERS_TOKEN)) : undefined);
 const REPO = `/repos/${OWNER}/${EPIC}`;
 
 interface Issue {
@@ -413,19 +414,22 @@ async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: 
 let orgPeople: Promise<OrgPeople> | undefined;
 /**
  * The people of the organization, read once a run (#644): the organization's members but bots. When the Gasho Epic App
- * may not read them (403 or 404: no Members permission yet, and so no MEMBERS_TOKEN), Gasho.Epic's collaborators but the outside ones and bots
+ * may not read them (no MEMBERS_TOKEN, or 403 or 404), Gasho.Epic's collaborators but the outside ones and bots
  * instead, with a notice; the run goes on. Any other failure (the rate limit, 5xx, the network) fails as the bot's other
  * reads do.
  */
 const orgPeopleOnce = () =>
   (orgPeople ??= (async () => {
-    try {
-      return orgPeopleOfMembers(await members().all<{ login: string; type: string }>(`/orgs/${OWNER}/members`));
-    } catch (e) {
-      if (isRateLimited(e) || !isStatus(e, 403, 404)) throw e;
-      console.log(`could not read the members of ${OWNER} (${e instanceof Error ? e.message : e}): falling back on the collaborators`);
-      console.log(`::notice::${MEMBERS_FALLBACK_NOTICE}`);
-    }
+    const client = members();
+    if (client) {
+      try {
+        return orgPeopleOfMembers(await client.all<{ login: string; type: string }>(`/orgs/${OWNER}/members`));
+      } catch (e) {
+        if (isRateLimited(e) || !isStatus(e, 403, 404)) throw e;
+        console.log(`could not read the members of ${OWNER} (${e instanceof Error ? e.message : e}): falling back on the collaborators`);
+      }
+    } else console.log(`no MEMBERS_TOKEN: falling back on the collaborators`);
+    console.log(`::notice::${MEMBERS_FALLBACK_NOTICE}`);
     const all = await app.all<{ login: string; type: string }>(`${REPO}/collaborators?affiliation=all`);
     const outside = await app.all<{ login: string }>(`${REPO}/collaborators?affiliation=outside`);
     return orgPeopleOf(all, outside);
@@ -752,7 +756,7 @@ function writeReviewQueue() {
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
   if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
-  if (membersClient && membersClient !== app) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
+  if (membersClient) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
   summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }
 

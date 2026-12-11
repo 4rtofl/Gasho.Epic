@@ -55,6 +55,8 @@ async function run(name: string, event: unknown, route: Route, extra: Record<str
   writeFileSync(join(dir, "summary.md"), "");
   writeFileSync(join(dir, "output"), "");
   const env = {
+    // epic.yml's token for the organization's members (#644); a test takes it away with MEMBERS_TOKEN: ""
+    MEMBERS_TOKEN: "members",
     ...extra,
     GITHUB_OUTPUT: join(dir, "output"),
     PATH: process.env.PATH,
@@ -502,18 +504,24 @@ describe("main.ts", () => {
     }
   });
 
-  it("a ui-ux pull request reads the members with MEMBERS_TOKEN when epic.yml made one, and with GH_TOKEN when not", async () => {
-    for (const [extra, token] of [[{ MEMBERS_TOKEN: "members" }, "members"], [{ MEMBERS_TOKEN: "" }, "app"]] as const) {
-      const gh = uiux();
-      const route: Route = (req, path, body) => {
-        if (path.startsWith("/orgs/4rtofl/members?") && req.headers.authorization !== `Bearer ${token}`) return { status: 403, body: { message: "wrong token" } };
-        return gh.route(req, path, body);
-      };
-      const r = await run("workflow_run", ciDone, route, extra);
-      assert.equal(r.code, 0, r.stderr);
-      assert.doesNotMatch(r.stdout, /::notice::/, token);
-      assert.ok(!r.asked.some((x) => x.includes("/collaborators")), token);
-    }
+  it("a ui-ux pull request reads the members with MEMBERS_TOKEN only: without it, the collaborators at once, and says so", async () => {
+    // GH_TOKEN, without the Members permission, may get the public members only with 200: it never reads them
+    const gh = uiux({ collaborators: COLLABORATORS.filter((c) => c.login !== "yu1sh") });
+    const route: Route = (req, path, body) => {
+      if (path.startsWith("/orgs/4rtofl/members?") && req.headers.authorization !== "Bearer members") return { status: 403, body: { message: "wrong token" } };
+      return gh.route(req, path, body);
+    };
+    const r = await run("workflow_run", ciDone, route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /::notice::/);
+    assert.ok(!r.asked.some((x) => x.includes("/collaborators")));
+
+    const none = uiux({ collaborators: COLLABORATORS.filter((c) => c.login !== "yu1sh") });
+    const n = await run("workflow_run", ciDone, none.route, { MEMBERS_TOKEN: "" });
+    assert.equal(n.code, 0, n.stderr);
+    assert.ok(!n.asked.some((x) => x.includes("/orgs/4rtofl/members")), "did not read the members");
+    assert.match(n.stdout, /::notice::Gasho Epic の App に Org の Members の読み取りが無いので/);
+    assert.deepEqual(none.posted("/requested_reviewers"), [{ reviewers: ["totosuki"] }]);
   });
 
   it("a ui-ux pull request fails on any other failure to read the members, as the bot's other reads do", async () => {
