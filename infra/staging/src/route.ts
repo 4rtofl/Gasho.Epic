@@ -3,8 +3,8 @@
 // The screen runs at the origin's / (Gasho.Web's screen and gasho-hub's /api, /ws/client, … are at fixed paths), so a
 // stage is not under /<number>/: /<number>/ puts the pull request in a cookie and opens /, and every path that is not
 // the Worker's own goes to the container of the pull request in the cookie. One browser has one stage open at a time.
-// The Worker's own paths are /auth/, /_staging/ and /admin (the dashboard, #615). gasho-hub's paths for the front desk
-// (/staging/) never go to a container from outside.
+// The Worker's own paths are /auth/, /_staging/ and /admin (the dashboard, #615, #631). gasho-hub's paths for the front
+// desk (/staging/) never go to a container from outside.
 
 export type Route =
   | { kind: "login" }
@@ -14,6 +14,9 @@ export type Route =
   | { kind: "status"; pr: number }
   | { kind: "api"; pr?: number; action?: "sleep" }
   | { kind: "open"; pr: number }
+  | { kind: "admin" }
+  | { kind: "adminAction"; action: "setN" }
+  | { kind: "adminAction"; action: "sleep" | "remove"; pr: number }
   | { kind: "blocked" }
   | { kind: "app" };
 
@@ -32,8 +35,13 @@ export function route(pathname: string): Route {
   m = /^\/_staging\/api\/deployments\/([^/]+)\/sleep$/.exec(pathname);
   if (m && PR.test(m[1])) return { kind: "api", pr: Number(m[1]), action: "sleep" };
   if (pathname.startsWith("/_staging/") || pathname.startsWith("/auth/")) return { kind: "blocked" };
-  // The dashboard's place (#615), and gasho-hub's paths for the front desk only.
-  if (pathname === "/admin" || pathname.startsWith("/admin/")) return { kind: "blocked" };
+  // The dashboard (#615, #631): the page, and the forms it posts.
+  if (pathname === "/admin" || pathname === "/admin/") return { kind: "admin" };
+  if (pathname === "/admin/n") return { kind: "adminAction", action: "setN" };
+  m = /^\/admin\/deployments\/([^/]+)\/(sleep|remove)$/.exec(pathname);
+  if (m && PR.test(m[1])) return { kind: "adminAction", action: m[2] as "sleep" | "remove", pr: Number(m[1]) };
+  if (pathname.startsWith("/admin/")) return { kind: "blocked" };
+  // gasho-hub's paths for the front desk only.
   if (/^\/+staging(\/|$)/i.test(pathname) || /%2f/i.test(pathname)) return { kind: "blocked" };
   m = /^\/([^/]+)\/?$/.exec(pathname);
   if (m && PR.test(m[1])) return { kind: "open", pr: Number(m[1]) };

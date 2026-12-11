@@ -402,10 +402,12 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 1. **ホスト名**：Worker が origin の `/` 全体を使うので、ほかのサイトのパスの下には置けません。workers.dev のままにするか、Workers のカスタムドメイン（例：`gasho-staging.4rtofl.org` のような 1 段のサブドメイン）を選びます。カスタムドメインにするときは、`infra/staging/wrangler.jsonc` に `routes`（`custom_domain: true`）を足す PR を出します
 2. **R2 のバケット** `gasho-epic-staging`
 3. **Discord の OAuth アプリ**：Redirect に `https://<ホスト>/auth/callback` を足します。スコープは `identify` だけです
-4. **Worker の secret**（`npx wrangler secret put <名前>`。`infra/staging/` で）：`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`（長い乱数）、`NOTIFY_TOKEN`（長い乱数。下の `STAGING_NOTIFY_TOKEN` と同じ値）
+4. **Worker の secret**（`npx wrangler secret put <名前>`。`infra/staging/` で）：`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`（長い乱数）、`NOTIFY_TOKEN`（長い乱数。下の `STAGING_NOTIFY_TOKEN` と同じ値）、`CF_ANALYTICS_TOKEN`（管理ダッシュボードの費用の見込みに使う、分析 API の鍵。Account の **Account Analytics の読み取りだけ**に絞る。無いと、費用の欄に「鍵が無い」と出て、ほかの欄は動く）
 5. **GitHub の Environment `staging`**（Worker のデプロイだけが使う）
    - secret `CLOUDFLARE_API_TOKEN`（Workers Scripts・Containers・Workers R2 Storage の編集だけ）と `CLOUDFLARE_ACCOUNT_ID`
    - 変数 `STAGING_ALLOWED_DISCORD_IDS`（入れる人の Discord のユーザー ID。カンマで区切る。人が増えたら足して、Staging deploy を手で動かす）と `STAGING_DISCORD_CLIENT_ID`
+   - 変数 `STAGING_BILLING_DAY`：アカウントの請求の期間が始まる日（1〜28）。無いと 1 日として、費用の見込みの期間を決める
+   - （無くてよい）変数 `STAGING_DO_NAMESPACE_IDS`・`STAGING_CONTAINER_APP_ID`：費用の見込みを絞る ID を手で入れるとき。ふつうは Staging deploy が引いて入れる（[infra/staging/README.md の「費用の見込み」](infra/staging/README.md#費用の見込み)）
 6. **リポジトリの secret と変数**（Staging が R2 に上げ、受付に知らせるのに使う）
    - secret `STAGING_R2_ACCESS_KEY_ID`・`STAGING_R2_SECRET_ACCESS_KEY`：R2 の API トークン。バケット `gasho-epic-staging` の Object Read & Write だけに絞る
    - secret `STAGING_R2_ENDPOINT`：`https://<アカウントの ID>.r2.cloudflarestorage.com`
@@ -413,6 +415,12 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
    - 変数 `STAGING_URL`：`https://<ホスト>`
 
 鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
+
+### 管理ダッシュボード
+
+`https://<ステージのホスト>/admin` で、枠ごとの PR・待ち行列・デプロイの一覧と、今の請求の期間の費用の見込みを見て、n（同時に起きている枠の数）を変え、デプロイを手で休ませる・破棄できます（#615・#631）。入れるのは、検証ステージと同じ許可の一覧の人です。n はデプロイし直さずに変わり、`max_instances` を超える値は断られます。
+
+費用は、CF の分析 API から検証ステージの Worker・DO・コンテナ・R2 の使用量だけを読み、値段を掛けた**込みの量を引く前の額（上限の見込み）**です。込みの量はアカウントのほかの Worker と分け合っていて、ほかの使用量を読まないので引いていません。細かいところは [infra/staging/README.md の「管理ダッシュボード」](infra/staging/README.md#管理ダッシュボードadmin)にあります。
 
 ### インスタンスの大きさ
 

@@ -23,6 +23,23 @@ export interface Env {
   DEV_CONTAINER_URL?: string;
   /** With DEV_CONTAINER_URL: that slot's gasho-hub port, for GET /staging/idle. */
   DEV_HUB_URL?: string;
+  /** The account the stage runs in (staging-deploy.yml passes it): the analytics API is asked about it. */
+  CF_ACCOUNT_ID?: string;
+  /** Secret: an API token with Account Analytics Read only, for the dashboard's cost (#631). Unset, the cost is not shown. */
+  CF_ANALYTICS_TOKEN?: string;
+  /**
+   * The IDs the cost is narrowed to (README.md「費用の見込み」): the Durable Object namespaces of Reception and Slot, and
+   * Slot's Containers application. staging-deploy.yml looks them up and puts them in the *_AUTO ones; one put in by hand
+   * (the Environment's variables) wins.
+   */
+  DO_NAMESPACE_IDS?: string;
+  DO_NAMESPACE_IDS_AUTO?: string;
+  CONTAINER_APP_ID?: string;
+  CONTAINER_APP_ID_AUTO?: string;
+  /** The day of the month (1 to 28, UTC) the account's billing period starts on. Unset, 1. */
+  BILLING_DAY?: string;
+  /** Only to try it by hand (a stand-in for the analytics API): unset, it is Cloudflare's. */
+  CF_GRAPHQL_URL?: string;
   /** max_instances of the container, as wrangler.jsonc says it: n cannot go over it. */
   MAX_INSTANCES?: string;
 }

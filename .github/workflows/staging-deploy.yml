@@ -4,7 +4,14 @@
 # 鍵は GitHub の Environment `staging` に置く（README の「検証ステージ」）：
 #   secret CLOUDFLARE_API_TOKEN（Workers Scripts・Containers・Workers R2 Storage の編集だけ）・CLOUDFLARE_ACCOUNT_ID
 #   変数 STAGING_ALLOWED_DISCORD_IDS（入れる人の Discord のユーザー ID）・STAGING_DISCORD_CLIENT_ID
-# Worker の secret（DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN）は、利用者が wrangler secret put で一度だけ入れる。
+#   変数（無くてよい）STAGING_BILLING_DAY（請求の期間が始まる日）・STAGING_DO_NAMESPACE_IDS・STAGING_CONTAINER_APP_ID
+#   （管理ダッシュボードの費用を絞る ID を手で入れるとき。入れると、引いた値より優先する）
+# Worker の secret（DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN・CF_ANALYTICS_TOKEN）は、利用者が wrangler secret put で
+# 一度だけ入れる。
+#
+# 管理ダッシュボード（#631）の費用は、DO の名前空間とコンテナのアプリの ID で絞る。デプロイの鍵で、デプロイの前とあとに引き
+# （infra/staging/deploy/ids.ts）、Worker の変数 DO_NAMESPACE_IDS_AUTO・CONTAINER_APP_ID_AUTO に入れる。デプロイで変わったとき
+# （初めてのデプロイなど）だけ、引き直した値でもう一度デプロイする。引けなくても落とさず、notice を出す。
 # 鍵が無いあいだは、落ちずに飛ばし、notice を出す。
 name: Staging deploy
 
@@ -53,12 +60,40 @@ jobs:
       - if: steps.keys.outputs.ok == 'true'
         run: npm ci
         working-directory: infra/staging
+      - if: steps.keys.outputs.ok == 'true'
+        id: before
+        run: node deploy/ids.ts
+        working-directory: infra/staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # コンテナのイメージは、wrangler が手元（runner）の Docker でビルドして上げる
       - if: steps.keys.outputs.ok == 'true'
-        run: npx wrangler deploy --var "ALLOWED_DISCORD_IDS:$ALLOWED" --var "DISCORD_CLIENT_ID:$CLIENT"
+        run: |
+          deploy() {
+            args=(--var "ALLOWED_DISCORD_IDS:$ALLOWED" --var "DISCORD_CLIENT_ID:$CLIENT" --var "CF_ACCOUNT_ID:$CLOUDFLARE_ACCOUNT_ID"
+              --var "DO_NAMESPACE_IDS:$DO_IDS" --var "CONTAINER_APP_ID:$APP_ID" --var "DO_NAMESPACE_IDS_AUTO:$1" --var "CONTAINER_APP_ID_AUTO:$2")
+            if [ -n "$BILLING_DAY" ]; then args+=(--var "BILLING_DAY:$BILLING_DAY"); fi
+            npx wrangler deploy "${args[@]}"
+          }
+          deploy "$BEFORE_DO" "$BEFORE_APP"
+          GITHUB_OUTPUT= node deploy/ids.ts > after.txt
+          grep '^::' after.txt || true
+          after_do=$(sed -n 's/^do_ids=//p' after.txt)
+          after_app=$(sed -n 's/^app_id=//p' after.txt)
+          rm -f after.txt
+          if { [ -n "$after_do" ] || [ -n "$after_app" ]; } && { [ "$after_do" != "$BEFORE_DO" ] || [ "$after_app" != "$BEFORE_APP" ]; }; then
+            echo "::notice title=検証ステージ::DO の名前空間かコンテナのアプリの ID がデプロイで変わったので、その値でもう一度デプロイする"
+            deploy "$after_do" "$after_app"
+          fi
         working-directory: infra/staging
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ALLOWED: ${{ vars.STAGING_ALLOWED_DISCORD_IDS }}
           CLIENT: ${{ vars.STAGING_DISCORD_CLIENT_ID }}
+          BILLING_DAY: ${{ vars.STAGING_BILLING_DAY }}
+          DO_IDS: ${{ vars.STAGING_DO_NAMESPACE_IDS }}
+          APP_ID: ${{ vars.STAGING_CONTAINER_APP_ID }}
+          BEFORE_DO: ${{ steps.before.outputs.do_ids }}
+          BEFORE_APP: ${{ steps.before.outputs.app_id }}

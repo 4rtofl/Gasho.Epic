@@ -48,6 +48,16 @@ export interface Result {
   effects: Effect[];
 }
 
+/** What the front desk tells the dashboard (#615). */
+export interface Listing {
+  n: number;
+  /** max_instances: n cannot go over it. */
+  max: number;
+  deployments: (Deployment & { awakeTotalMs: number })[];
+  /** The pull requests in the queue, first come first. */
+  queue: number[];
+}
+
 export type View = { kind: "missing" } | { kind: "awake"; sha: string } | { kind: "queued"; position: number; of: number };
 
 export const emptyState = (n = DEFAULT_N): State => ({ n, deployments: [] });
@@ -159,14 +169,25 @@ export function sleep(state: State, pr: number, now: number): Result {
   return { state: s, effects };
 }
 
+/** Why n cannot be set to this value (an integer from 1 to max, max_instances), or undefined when it can. */
+export function badN(n: unknown, max: number): string | undefined {
+  if (typeof n !== "number" || !Number.isInteger(n)) return "n は整数で指定してください";
+  if (n < 1) return "n は 1 以上にしてください";
+  if (n > max) return `n は max_instances（${max}）を超えられません`;
+  return undefined;
+}
+
 /**
- * Changes n, up to max (max_instances). Fewer slots do not stop the ones awake: they sleep as they go idle, and no new
- * one wakes until fewer than n are awake.
+ * Changes n. A value over max (max_instances), under 1 or not an integer is refused: the state stays and `error` says
+ * why. Fewer slots do not stop the ones awake: they sleep as they go idle, and no new one wakes until fewer than n are
+ * awake.
  */
-export function setN(state: State, n: number, max: number, now: number): Result {
+export function setN(state: State, n: number, max: number, now: number): Result & { error?: string } {
+  const error = badN(n, max);
+  if (error) return { state: clone(state), effects: [], error };
   const s = clone(state);
   const effects: Effect[] = [];
-  s.n = Math.max(1, Math.min(Math.floor(n), max));
+  s.n = n;
   fill(s, now, effects);
   return { state: s, effects };
 }

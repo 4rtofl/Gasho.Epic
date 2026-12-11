@@ -39,7 +39,16 @@
 		// 入れる人の Discord のユーザー ID（カンマか空白で区切る）。人が増えたら足す
 		"ALLOWED_DISCORD_IDS": "",
 		// Discord の OAuth アプリの Client ID（秘密ではない）
-		"DISCORD_CLIENT_ID": ""
+		"DISCORD_CLIENT_ID": "",
+		// 管理ダッシュボード（/admin。#631）の費用の見込み。README.md「費用の見込み」。
+		// CF_ACCOUNT_ID と *_AUTO は Staging deploy が入れる。DO_NAMESPACE_IDS・CONTAINER_APP_ID は手で入れるとき（優先する）
+		"CF_ACCOUNT_ID": "",
+		"DO_NAMESPACE_IDS": "",
+		"CONTAINER_APP_ID": "",
+		"DO_NAMESPACE_IDS_AUTO": "",
+		"CONTAINER_APP_ID_AUTO": "",
+		// アカウントの請求の期間が始まる日（1〜28、UTC）
+		"BILLING_DAY": "1"
 	}
-	// secret（wrangler secret put）：DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN
+	// secret（wrangler secret put）：DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN・CF_ANALYTICS_TOKEN（Account Analytics の読み取りだけ）
 }

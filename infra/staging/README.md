@@ -1,19 +1,54 @@
 # 検証ステージ（infra/staging）
 
-Epic の PR の検証ステージの入口の Worker・受付の Durable Object・枠のコンテナです（#614・#623）。流れと、利用者が用意するものは、Gasho.Epic の [README の「検証ステージ」](../../README.md#検証ステージ)にあります。
+Epic の PR の検証ステージの入口の Worker・受付の Durable Object・枠のコンテナと、管理ダッシュボード（`/admin`）です（#614・#623・#615・#631）。流れと、利用者が用意するものは、Gasho.Epic の [README の「検証ステージ」](../../README.md#検証ステージ)にあります。
 
 ## 作り
 
 | ファイル | 役目 |
 |---|---|
 | `src/index.ts` | 入口の Worker。Discord の認証、`/<番号>/` での PR の切り替え、受付への問い合わせ、コンテナへの中継、workflow の口（`/_staging/api/`） |
-| `src/route.ts` | パスの振り分け。Worker 自身の口は `/auth/`・`/_staging/`・`/admin`（#615 のために空けてある）。hub の受付用の口（`/staging/`）は外から通さない |
+| `src/route.ts` | パスの振り分け。Worker 自身の口は `/auth/`・`/_staging/`・`/admin`。hub の受付用の口（`/staging/`）は外から通さない |
+| `src/admin.ts` | 管理ダッシュボード（`/admin`）の画面。枠・待ち行列・デプロイ・費用の見込みと、n を変える・休ませる・破棄するフォーム |
+| `src/costs.ts` | 費用の見込み（Cloudflare に依らない）。値段の定数 `PRICES`（出典と確かめた日はコメント）、請求の期間、分析 API への問い合わせと値段の掛け算 |
+| `deploy/ids.ts` | Staging deploy が、デプロイの前とあとに、DO の名前空間とコンテナのアプリの ID を引く（費用を絞るのに使う） |
+| `dev/fake-services.ts` | 手元で試すための Discord と分析 API の偽物。デプロイしない |
 | `src/auth.ts` | Discord OAuth（`identify` だけ）、許可の一覧、署名した cookie |
 | `src/reception.ts`・`src/schedule.ts` | 受付の DO（名前 `main` の 1 つ）。枠・待ち行列・PR ごとの状態・起きていた時間。決めることは `schedule.ts`（Cloudflare に依らない）にある。alarm で 1 分ごとに、起きている枠の gasho-hub に `GET /staging/idle` を聞き、15 分触られていなければ休ませる |
 | `src/slot.ts` | 枠のコンテナ（PR ごとの DO `pr-<番号>`）。受付が起こす・休ませる。コンテナは外に出られず、`builds.internal` だけを、自分の PR と sha のビルドで R2 から答える |
 | `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック）を起動し、Caddy で 1 つの口（8080）にまとめる |
 
-受付の DO の口（#615 の管理ダッシュボードが使う）：`list()`、`setN(n)`（`max_instances` まで。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
+受付の DO の口（管理ダッシュボードが使う）：`list()`、`setN(n)`（1 から `max_instances` までの整数。超える値は断る。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
+
+## 管理ダッシュボード（`/admin`）
+
+検証ステージと同じ Discord のログインと許可の一覧で入ります。一覧（`/_staging/`）からもリンクがあります。
+
+- 枠：起きている枠ごとに、PR と起きてからの時間。空いている枠の数
+- 待ち行列：待っている PR と、待ち始めてからの時間
+- デプロイ：PR ごとに、上げた sha・時刻・状態・起きていた時間の合計。「休ませる」「破棄する」（破棄は受付から消すだけで、R2 のビルドは消さない。PR が閉じるか 2 人の Approve がそろうと、workflow が消す）
+- n を変える：受付の DO が持つ数なので、デプロイし直さずに変わる。`max_instances`（`wrangler.jsonc`）を超える値は断る。減らしても起きている枠は止めず、休むのを待つ
+- 費用の見込み（下）
+
+フォームは、ほかのサイトから送れません（`Origin` を確かめる。cookie も `SameSite=Lax`）。操作は Worker のログに、誰がしたかと一緒に残ります。
+
+### 費用の見込み
+
+今の請求の期間（`BILLING_DAY` の日から翌月の同じ日まで、UTC）の、期間の初めから今までの額と、同じ調子で期間の終わりまで使ったときの額を出します。
+
+- CF の GraphQL の分析 API から、**検証ステージの分だけ**を読みます。Worker はスクリプトの名前（`gasho-epic-staging`）、R2 はバケットの名前、DO は名前空間の ID（Reception・Slot）、コンテナはアプリの ID で絞ります。アカウントのほかの Worker の使用量は読みません
+- 値段を掛けた、**込みの量を引く前の額（上限の見込み）**です。込みの量（Workers Paid の 1,000 万リクエストなど）はアカウントのほかの Worker と分け合っていて、ほかの使用量を読まないので引きません。請求の情報（支払い・請求書）も読みません
+- 値段は `src/costs.ts` の `PRICES` にまとめてあります。出典（CF の料金のページ）と確かめた日はそのコメントにあります。値段が変わったら、ここだけ直します
+- 出す項目：Workers（リクエスト・CPU 時間）、DO（リクエスト・WebSocket の受信・稼働時間・SQLite の行）、コンテナ（メモリー・CPU・ディスク・外への転送）、R2（Class A・B の操作・保存量）
+- DO のリクエストはスクリプトの名前で絞るので、名前空間の ID が無くても出ます。稼働時間（分析 API の `duration`。128 MB として数えた GB 秒）と SQLite の行は、名前空間の ID で絞ります。DO の保存量は、分析 API が名前空間で絞れない（`durableObjectsStorageGroups` に `namespaceId` のフィルターが無い）ので出しません
+- 残したこと：コンテナの値（`containersUsageAdaptiveGroups` の `allocatedMemory`・`allocatedDisk` がバイト秒、`cpuTimeSec` が秒、`txBytes` がバイト）は、CF のドキュメントのとおりに数えています。データがまだ無く、実際の値では確かめていないので、最初のデプロイのあとに、CF のダッシュボードのコンテナの使用量と比べて確かめます
+- 分析 API の鍵（`CF_ANALYTICS_TOKEN`）が無いときは「鍵が無い」と出し、ほかの欄は動きます。ID が無い欄や、分析 API が断った欄は「出せません」と理由を出し、ほかの欄は出します
+
+DO の名前空間とコンテナのアプリの ID は、Staging deploy が、デプロイの鍵（もとから Workers のスクリプトとコンテナを読める）で、デプロイの前とあとに引きます（`deploy/ids.ts`）。Worker の変数 `DO_NAMESPACE_IDS_AUTO`・`CONTAINER_APP_ID_AUTO` に入れ、デプロイで変わったとき（初めてのデプロイなど）だけ、引き直した値でもう一度デプロイします。引けなくても workflow は落ちず、notice を出します。
+
+手で入れるとき（引けないときや、上書きしたいとき）は、GitHub の Environment `staging` の変数 `STAGING_DO_NAMESPACE_IDS`（Reception と Slot の ID をカンマで区切る）と `STAGING_CONTAINER_APP_ID` に入れます。引いた値より優先します。ID は次で調べます：
+
+- DO の名前空間：CF のダッシュボードの Workers & Pages → Durable Objects で、スクリプト `gasho-epic-staging` の `Reception` と `Slot` の ID。または `curl -H "Authorization: Bearer <鍵>" https://api.cloudflare.com/client/v4/accounts/<アカウントの ID>/workers/durable_objects/namespaces`
+- コンテナのアプリ：`npx wrangler containers list`（`infra/staging/` で）の `gasho-epic-staging-slot` の ID
 
 workflow の口（`Authorization: Bearer <NOTIFY_TOKEN>`）：
 
@@ -57,6 +92,18 @@ CF には何もしません。`wrangler dev` と Docker だけで試します。
    ALLOWED_DISCORD_IDS=<自分の Discord のユーザー ID>
    ```
 
+   偽物は `node dev/fake-services.ts`（`127.0.0.1:8790`）で立ちます。Discord の代わりに `DISCORD_BASE=http://127.0.0.1:8790`（入る人の ID は `FAKE_DISCORD_ID`、既定 `100000000000000001`）、分析 API の代わりに次を書くと、`/admin` の費用に作り物の使用量が出ます。**手元の wrangler のログインで、本物の分析 API を呼ばないでください。**
+
+   ```
+   CF_GRAPHQL_URL=http://127.0.0.1:8790/graphql
+   CF_ANALYTICS_TOKEN=dev
+   CF_ACCOUNT_ID=00000000000000000000000000000000
+   DO_NAMESPACE_IDS_AUTO=11111111111111111111111111111111,22222222222222222222222222222222
+   CONTAINER_APP_ID_AUTO=a1b2c3d4-0000-4000-8000-000000000001
+   ```
+
+   `.dev.vars` は、`wrangler dev` を起動し直さないと読み直されません
+
 3. 手元の R2 に置き、`wrangler dev` を起動して、受付に登録する
 
    ```sh
@@ -66,7 +113,7 @@ CF には何もしません。`wrangler dev` と Docker だけで試します。
    curl -X POST -H 'authorization: Bearer dev-notify-token' localhost:8787/_staging/api/deployments -d '{"pr":999,"sha":"ffff…ffff"}'
    ```
 
-4. `http://localhost:8787/999/` を開く
+4. `http://localhost:8787/999/` を開く。管理ダッシュボードは `http://localhost:8787/admin`
 
 コンテナから手元の機械へのつながりをファイアウォールが止めている機械では、`wrangler dev` がコンテナを起動できません（`bridge.rs … overloaded: operation timed out`）。そのときは、コンテナを `docker run` で起動し、`.dev.vars` に `DEV_CONTAINER_URL` と `DEV_HUB_URL` を書くと、枠はそのコンテナにつなぎます。起こす・休ませるは印を付けるだけで、コンテナは止まりません。
 

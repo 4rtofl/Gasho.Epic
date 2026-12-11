@@ -4,19 +4,26 @@
 //   opens /. Every other path goes to that pull request's container while it is awake; a page load while it is asleep
 //   wakes it (or queues it) and waits.
 // - /_staging/api/deployments: the workflow puts a build up (POST {pr, sha}) and takes one down (DELETE …/<number>),
-//   with NOTIFY_TOKEN. GET lists them; POST …/<number>/sleep puts one to sleep (the dashboard, #615, will too).
+//   with NOTIFY_TOKEN. GET lists them; POST …/<number>/sleep puts one to sleep.
+// - /admin: the dashboard (#615, #631), for the same people. It shows the slots, the queue, the deployments and this
+//   billing period's cost, and changes n and puts deployments to sleep or takes them down.
 // - /staging/ (gasho-hub's paths for the front desk) never goes to a container from outside.
 
+import * as admin from "./admin.ts";
 import * as auth from "./auth.ts";
+import * as costs from "./costs.ts";
 import type { Env } from "./env.ts";
 import * as pages from "./pages.ts";
-import { isNavigation, PR_COOKIE, prOf, route } from "./route.ts";
+import { isNavigation, PR_COOKIE, prOf, type Route, route } from "./route.ts";
 
 export { ContainerProxy } from "@cloudflare/containers";
 export { Reception } from "./reception.ts";
 export { Slot } from "./slot.ts";
 
 const REPO = "4rtofl/Gasho.Epic";
+/** The Worker's and the bucket's names (wrangler.jsonc): the cost is narrowed to them. */
+const SCRIPT_NAME = "gasho-epic-staging";
+const BUCKET_NAME = "gasho-epic-staging";
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
@@ -44,6 +51,77 @@ async function api(request: Request, env: Env, pr: number | undefined, action?: 
   }
   if (pr !== undefined && !action && request.method === "DELETE") return json({ removed: await reception(env).remove(pr) });
   return json({ error: "method not allowed" }, 405);
+}
+
+/** This billing period's cost, or why it is not shown. Never throws: the rest of the dashboard works without it. */
+async function costView(env: Env, now: number): Promise<admin.CostView> {
+  if (!env.CF_ANALYTICS_TOKEN) return { kind: "missing", message: "分析 API の鍵（Worker の secret CF_ANALYTICS_TOKEN）が無いので、費用は出せません（README の「検証ステージ」）。" };
+  if (!/^[0-9a-f]{32}$/.test(env.CF_ACCOUNT_ID ?? "")) return { kind: "missing", message: "アカウントの ID（CF_ACCOUNT_ID）が無いので、費用は出せません。Staging deploy が入れます。" };
+  try {
+    const c = await costs.costs({
+      target: {
+        accountId: env.CF_ACCOUNT_ID ?? "",
+        scriptName: SCRIPT_NAME,
+        bucketName: BUCKET_NAME,
+        doNamespaceIds: costs.namespaceIds(env.DO_NAMESPACE_IDS?.trim() ? env.DO_NAMESPACE_IDS : env.DO_NAMESPACE_IDS_AUTO),
+        containerAppId: costs.appId(env.CONTAINER_APP_ID) ?? costs.appId(env.CONTAINER_APP_ID_AUTO),
+      },
+      token: env.CF_ANALYTICS_TOKEN,
+      now: new Date(now),
+      billingDay: costs.billingDay(env.BILLING_DAY),
+      url: env.CF_GRAPHQL_URL,
+    });
+    return { kind: "costs", costs: c };
+  } catch (err) {
+    return { kind: "missing", message: `費用を出せませんでした：${err instanceof Error ? err.message : err}` };
+  }
+}
+
+/** A form post from the dashboard's own page: the browser says where it comes from (no other site may post here). */
+function sameOrigin(request: Request, origin: string): boolean {
+  const o = request.headers.get("origin");
+  if (o) return o === origin;
+  return request.headers.get("sec-fetch-site") === "same-origin";
+}
+
+/** What /admin?done=… says after a form did its work (only these, with numbers: nothing else of the URL is shown). */
+function doneNotice(q: URLSearchParams): admin.Notice | undefined {
+  const v = Number(q.get("v"));
+  if (!Number.isInteger(v) || v <= 0) return undefined;
+  switch (q.get("done")) {
+    case "n":
+      return { ok: true, text: `n を ${v} にしました。` };
+    case "sleep":
+      return { ok: true, text: `PR #${v} を休ませました。` };
+    case "remove":
+      return { ok: true, text: `PR #${v} のデプロイを破棄しました。` };
+  }
+  return undefined;
+}
+
+async function adminAction(request: Request, env: Env, r: Extract<Route, { kind: "adminAction" }>, user: auth.User, url: URL, now: number): Promise<Response> {
+  if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: { allow: "POST" } });
+  if (!sameOrigin(request, url.origin)) return pages.errorPage("このサイトの画面からだけ操作できます。", 403);
+  const desk = reception(env);
+  const done = (what: string, v: number) => new Response(null, { status: 303, headers: { location: `/admin?done=${what}&v=${v}`, "cache-control": "no-store" } });
+  if (r.action === "setN") {
+    const form = await request.formData().catch(() => undefined);
+    const raw = String(form?.get("n") ?? "").trim();
+    const res = await desk.setN(/^-?\d+$/.test(raw) ? Number(raw) : Number.NaN);
+    if (!res.ok) {
+      return admin.adminPage({ user: user.name, listing: await desk.list(), costs: await costView(env, now), repo: REPO, now, notice: { ok: false, text: res.error }, status: 400 });
+    }
+    console.log(`${user.name} (${user.id}) set n to ${res.n}`);
+    return done("n", res.n);
+  }
+  if (r.action === "sleep") {
+    await desk.sleep(r.pr);
+    console.log(`${user.name} (${user.id}) put #${r.pr} to sleep`);
+    return done("sleep", r.pr);
+  }
+  await desk.remove(r.pr);
+  console.log(`${user.name} (${user.id}) took #${r.pr} down`);
+  return done("remove", r.pr);
 }
 
 export default {
@@ -95,9 +173,16 @@ export default {
     // Everything else is for the people of the allow list only.
     const user = await auth.sessionUser(secret, jar[auth.SESSION_COOKIE], allowed, now);
     if (!user) {
-      if (r.kind === "app" && !isNavigation(request.method, request.headers)) return json({ error: "login required" }, 401);
+      if ((r.kind === "app" || r.kind === "adminAction") && !isNavigation(request.method, request.headers)) return json({ error: "login required" }, 401);
       return redirect(`/auth/login?back=${encodeURIComponent(url.pathname)}`);
     }
+
+    if (r.kind === "admin") {
+      const [listing, cost] = await Promise.all([reception(env).list(), costView(env, now)]);
+      return admin.adminPage({ user: user.name, listing, costs: cost, repo: REPO, now, notice: doneNotice(url.searchParams) });
+    }
+
+    if (r.kind === "adminAction") return adminAction(request, env, r, user, url, now);
 
     if (r.kind === "list") {
       const l = await reception(env).list();
