@@ -191,7 +191,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
 | Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる） | このファイル。手元では `npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` |
-| Gasho.Daemon | `fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
+| Gasho.Daemon | `fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
 | Gasho.Hub | `go`・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
 | Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト` | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md) |
