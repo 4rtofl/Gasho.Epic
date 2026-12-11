@@ -238,6 +238,12 @@ describe("texts", () => {
   it("says how it merges: patch on its own, minor and major after an approval", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "patch"), /`bump:patch` なので、Draft が外れたあと/);
     assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、sub-issue がすべて main に入ると、bot が sub PR の差分から/);
+    // #619: a ui-ux parent waits for two people whatever the bump:*, and its section goes in once it has one
+    const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（2 人の Approve）\n\nY" });
+    assert.match(pair, /## レビュー（2 人の Approve）[\s\S]*## マージ/);
+    assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
+    assert.doesNotMatch(pair, /人が見ずに|自動で/);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（2 人/);
     const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });
     assert.match(lane("human", true), /## レビューの振り分け[\s\S]*## マージ[\s\S]*bot が CODEOWNERS にレビューを依頼します/);
     assert.match(lane("auto", true), /`review:auto` なので、bot が Claude で自動レビューをします/);

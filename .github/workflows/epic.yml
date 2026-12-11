@@ -23,6 +23,11 @@
 #   - `review:auto`：下の job `auto-review` が、Claude で軽くレビューし、答えを PR にレビューのコメントで書く。リポジトリの変数
 #     EPIC_AUTO_REVIEW が `on` なら、approve で epic-acceptance を通し、人に回すと答えたら `review:human` にする。`on` でない
 #     （無いときも）あいだは、試しに並べて走らせるだけで、`review:auto` でも CODEOWNERS の Approve を待ち、答えはコメントにだけ出る
+# - 親の Issue に `ui-ux`（UI/UX の変更がある。#610 のテンプレートで付く）があれば、`bump:*` によらず、振り分けをせず、
+#   `review:two-approvals` を付ける（#611・#619。中身は scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人に
+#   レビューを依頼し、`epic-acceptance` は、今のコミットにその人たちの 2 人の Approve が付くまで通らない。起票者が bot なら、
+#   Org の人の誰の Approve も数える。Org の人は、このリポジトリの collaborators から outside collaborators と bot を除いた人
+#   （App に Org の Members の権限が無いため）。2 人がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
 #
@@ -30,7 +35,7 @@
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
 #   epic-notify.yml が repository_dispatch で知らせる。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
-# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした。その Issue と、それがつながる親を作り直す
+# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* か ui-ux を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を、新しい main の上に作り直す
@@ -100,12 +105,12 @@ jobs:
             -f description="Epic の submodule の更新の PR ではない" -f target_url="$RUN" --jq '"\(.context): \(.state)"'
 
   epic:
-    # Issue のラベルは bump:* のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
+    # Issue のラベルは bump:* と ui-ux のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
     # PR のラベルは hold のときと、人が review:auto・review:human を付け外ししたとき（bot が付けたときは動かない）
     if: >-
       (github.event_name != 'issues' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-        startsWith(github.event.label.name, 'bump:')) &&
+        startsWith(github.event.label.name, 'bump:') || github.event.label.name == 'ui-ux') &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -128,6 +133,9 @@ jobs:
     outputs:
       # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
       reviews: ${{ steps.epic.outputs.reviews }}
+      # ui-ux の PR のうち、今のコミットに 2 人の Approve がそろったもの（[{pr, parent, head, by}] の JSON。#619）。
+      # 検証ステージの破棄（#614）が読む
+      approved: ${{ steps.epic.outputs.approved }}
     steps:
       - uses: actions/checkout@v7
         with:

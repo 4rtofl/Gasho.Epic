@@ -1,0 +1,174 @@
+// The review of an Epic pull request whose parent changes the UI/UX (#611, #619): the parent has the label `ui-ux`
+// (the issue templates put it on, #610), and `epic-acceptance` waits for two people of the organization, not the one
+// who opened the parent, to approve the head commit. Whatever the bump:* (bump:patch too). Such a pull request is not
+// routed (`review:auto`, `review:human`; lane.ts): it gets the label `review:two-approvals` instead. Pull requests
+// without `ui-ux` go on as before. No GitHub here: main.ts does the reading and writing.
+//
+// Who counts: the people of the organization (OrgPeople), but for the one who opened the parent. When a bot opened the
+// parent, everyone counts. A request for changes from any of the people stands until they review again, as with
+// review:human; an approval of an earlier commit does not count (the bot moves the head when it moves a submodule).
+//
+// Whether two approved is kept in the pull request's body (pairComment) and handed to the steps after the bot's
+// (GITHUB_OUTPUT `approved`), for the staging stage (#614) to read.
+
+import type { Acceptance } from "./plan.ts";
+
+/** The label of the parent issue that says its work changes the UI/UX (#610). */
+export const UI_UX_LABEL = "ui-ux";
+/** The approvals a `ui-ux` pull request waits for. */
+export const NEEDED = 2;
+/** The label the bot puts on a `ui-ux` pull request, next to review:auto and review:human. */
+export const PAIR_LABEL = { name: "review:two-approvals", color: "5319e7", description: "Epic の PR：起票者以外の Org の人 2 人の Approve で受け入れる（#619）" };
+
+export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LABEL);
+
+/** Who opened the parent issue. */
+export interface Author {
+  login: string;
+  /** "Bot" for a bot: then no one is left out. */
+  type: string;
+}
+
+const lower = (s: string) => s.toLowerCase();
+const same = (a: string, b: string) => lower(a) === lower(b);
+
+/**
+ * The people of the organization: Gasho.Epic's collaborators (affiliation=all) but for the outside collaborators
+ * (affiliation=outside) and bots. The Gasho Epic App cannot read the organization's members (it has no Members
+ * permission), and a private member's review may not show author_association MEMBER, so the bot asks and counts by this
+ * one list only. Bots are never people.
+ */
+export interface OrgPeople {
+  logins: string[];
+}
+
+/** OrgPeople from the collaborators of every affiliation and the outside ones: the rest, without bots, sorted. */
+export function orgPeopleOf(all: { login: string; type?: string }[], outside: { login: string }[]): OrgPeople {
+  const logins = all.filter((c) => !isBot(c.login, c.type) && !outside.some((o) => same(o.login, c.login))).map((c) => c.login);
+  return { logins: [...new Set(logins)].sort((a, b) => a.localeCompare(b)) };
+}
+
+export interface PairReview {
+  user: string;
+  userType: string;
+  /** APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED, PENDING */
+  state: string;
+  commit: string;
+}
+
+export const isBot = (login: string, type?: string) => type === "Bot" || /\[bot\]$/i.test(login);
+
+/** Whether the review is by one of the people of the organization (not author_association: see OrgPeople). */
+export function byPerson(r: PairReview, people: OrgPeople): boolean {
+  if (!r.user || isBot(r.user, r.userType)) return false;
+  return people.logins.some((p) => same(p, r.user));
+}
+
+/** Whether a person's approval counts: anyone but the one who opened the parent (anyone, when a bot opened it). */
+export const counts = (login: string, author: Author) => isBot(author.login, author.type) || !same(login, author.login);
+
+export type PairApproval =
+  | { kind: "approved"; by: string[] }
+  | { kind: "changes_requested"; by: string }
+  | { kind: "waiting"; by: string[] };
+
+/**
+ * The approvals of the head commit that count: the latest review (in order, as GitHub lists them) of each person that is
+ * not a comment. A request for changes from any person stands until they review again; an approval of an earlier commit,
+ * and the parent's author's, do not count.
+ */
+export function pairApprovalOf(reviews: PairReview[], people: OrgPeople, author: Author, head: string): PairApproval {
+  const latest = new Map<string, PairReview>();
+  for (const r of reviews) {
+    if (!byPerson(r, people) || r.state === "COMMENTED" || r.state === "PENDING") continue;
+    latest.set(lower(r.user), r);
+  }
+  const all = [...latest.values()];
+  const changes = all.find((r) => r.state === "CHANGES_REQUESTED");
+  if (changes) return { kind: "changes_requested", by: changes.user };
+  const by = all.filter((r) => r.state === "APPROVED" && r.commit === head && counts(r.user, author)).map((r) => r.user);
+  return by.length >= NEEDED ? { kind: "approved", by } : { kind: "waiting", by };
+}
+
+/** The people the bot asks for a review: those who count, not asked already, and with no review of the head commit. */
+export function pairReviewersToRequest(people: OrgPeople, author: Author, requested: string[], reviews: PairReview[], head: string): string[] {
+  return people.logins.filter(
+    (p) =>
+      !isBot(p) &&
+      counts(p, author) &&
+      !requested.some((r) => same(r, p)) &&
+      !reviews.some((r) => same(r.user, p) && r.commit === head && r.state !== "PENDING"),
+  );
+}
+
+function clip(text: string, max = 140): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+const at = (users: string[]) => users.map((u) => `@${u}`).join("・");
+
+/** `epic-acceptance` once every sub-issue is on main (sub is success): two approvals of the head commit that count. */
+export function pairGate(sub: Acceptance, a: PairApproval, author: Author): Acceptance {
+  if (sub.state !== "success") return sub;
+  const tag = PAIR_LABEL.name;
+  if (a.kind === "approved") return { state: "success", description: clip(`${tag}：${at(a.by)} が Approve した`) };
+  if (a.kind === "changes_requested") return { state: "pending", description: clip(`${tag}：@${a.by} が変更を求めた。その人が今のコミットに Approve し直すまで通らない`) };
+  const who = isBot(author.login, author.type) ? "Org の人" : `起票者（@${author.login}）以外の Org の人`;
+  return { state: "pending", description: clip(`${tag}：今のコミットへの${who} ${NEEDED} 人の Approve を待つ（${a.by.length}/${NEEDED}${a.by.length ? `：${at(a.by)}` : ""}）`) };
+}
+
+// ---- What other steps read (#614) ----
+
+/** What the bot keeps in the body: whether two approved the head commit, and who. */
+export interface PairState {
+  head: string;
+  approved: boolean;
+  by: string[];
+}
+
+const STATE = "gasho-epic-two-approvals";
+
+export function pairComment(s: PairState): string {
+  return `<!-- ${STATE} ${JSON.stringify({ head: s.head, approved: s.approved, by: s.by }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")} -->`;
+}
+
+/**
+ * Whether two people approved, as the bot last wrote it in the pull request's body. Compare `head` with the pull
+ * request's head: an older one says nothing about the head commit.
+ */
+export function parsePairState(body: string | null | undefined): PairState | undefined {
+  const m = new RegExp(`<!-- ${STATE} (\\{.*?\\}) -->`).exec(body ?? "");
+  if (!m) return undefined;
+  try {
+    const s = JSON.parse(m[1]);
+    if (typeof s?.head !== "string" || typeof s?.approved !== "boolean" || !Array.isArray(s?.by)) return undefined;
+    return { head: s.head, approved: s.approved, by: s.by.filter((u: unknown) => typeof u === "string") };
+  } catch {
+    return undefined;
+  }
+}
+
+// ---- The section of the pull request's body ----
+
+/** The section 「レビュー（2 人の Approve）」: who counts, who approved, and what it waits for. */
+export function pairSection(o: { author: Author; approval?: PairApproval; state?: PairState }): string {
+  const bot = isBot(o.author.login, o.author.type);
+  const who = bot ? "Org の人" : `親の Issue を立てた @${o.author.login} 以外の Org の人`;
+  const lines = [
+    "## レビュー（2 人の Approve）",
+    "",
+    `親の Issue に \`${UI_UX_LABEL}\`（UI/UX の変更がある）が付いているので、レビューの振り分け（\`review:auto\`・\`review:human\`）はせず、\`${PAIR_LABEL.name}\` にしました（#619）。\`bump:*\` によらず、${who} ${NEEDED} 人の、今のコミットへの Approve で \`epic-acceptance\` が通ります。`,
+    "",
+  ];
+  if (!bot) lines.push(`@${o.author.login} の Approve は数えません。`);
+  lines.push("head が変わったら（bot が submodule を進めたら）、Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。");
+  const a = o.approval;
+  if (a) {
+    lines.push("");
+    if (a.kind === "approved") lines.push(`今のコミットに ${at(a.by)} が Approve しました。`);
+    else if (a.kind === "changes_requested") lines.push(`@${a.by} が変更を求めています。`);
+    else lines.push(`今のコミットへの Approve：${a.by.length}/${NEEDED}${a.by.length ? `（${at(a.by)}）` : ""}。`);
+  }
+  if (o.state) lines.push("", pairComment(o.state));
+  return lines.join("\n");
+}
