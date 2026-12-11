@@ -1,4 +1,4 @@
-# scripts/ の型と試験と、stable.json（#265）を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
+# scripts/ の型と試験と、stable.json（#265）と、検証ステージの入口の Worker（infra/staging/。#623）の型と試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
 name: CI
 
 on:
@@ -21,9 +21,19 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            infra/staging/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # 検証ステージの入口の Worker・受付の DO（#623）。必須のチェック scripts の中で確かめる（ルールセットは変えない）
+      - run: npm ci
+        working-directory: infra/staging
+      - run: npm run typecheck
+        working-directory: infra/staging
+      - run: npm test
+        working-directory: infra/staging
       # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
       # 別の job にせず、stable.json を変えない PR でも毎回確かめる。
       - run: node scripts/stable/main.ts

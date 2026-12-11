@@ -1,0 +1,45 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	// Epic の PR の検証ステージ（#614・#623）。入口の Worker（src/index.ts）、受付の DO（src/reception.ts）、
+	// 枠のコンテナ（src/slot.ts・container/）。README.md を参照
+	"name": "gasho-epic-staging",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-01",
+	// ホスト名は決め打ちにしない。画面が origin の / 全体を使うので、ほかのサイトのパスの下には置けない。
+	// 利用者が workers.dev か、Workers のカスタムドメイン（1 段のサブドメイン）を選ぶ。カスタムドメインにするときは、
+	// "routes": [{ "pattern": "<ホスト名>", "custom_domain": true }] を足し、workers_dev を false にする
+	"workers_dev": true,
+	"observability": {
+		"enabled": true
+	},
+	"containers": [
+		{
+			"class_name": "Slot",
+			"image": "./container/Dockerfile",
+			// 同時に動くコンテナの上限。受付の n（同時に起きている枠の数。既定 2）は、これを超えられない。
+			// 変えるときは、下の vars の MAX_INSTANCES も同じ値にする
+			"max_instances": 4,
+			// モックを入れた構成（daemon・hub・web・Caddy）を Docker で測って決めた（README.md「インスタンスの大きさ」）
+			"instance_type": "lite"
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "RECEPTION", "class_name": "Reception" },
+			{ "name": "SLOT", "class_name": "Slot" }
+		]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reception", "Slot"] }],
+	"r2_buckets": [
+		// 利用者が作る。workflow（staging.yml）が S3 の API で pr/<番号>/<sha>/ に書く
+		{ "binding": "BUILDS", "bucket_name": "gasho-epic-staging" }
+	],
+	"vars": {
+		"MAX_INSTANCES": "4",
+		// 入れる人の Discord のユーザー ID（カンマか空白で区切る）。人が増えたら足す
+		"ALLOWED_DISCORD_IDS": "",
+		// Discord の OAuth アプリの Client ID（秘密ではない）
+		"DISCORD_CLIENT_ID": ""
+	}
+	// secret（wrangler secret put）：DISCORD_CLIENT_SECRET・SESSION_SECRET・NOTIFY_TOKEN
+}

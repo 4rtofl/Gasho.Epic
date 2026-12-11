@@ -1,0 +1,86 @@
+# 検証ステージ（#614・#623）のビルド。Epic の PR（このリポジトリの epic/<n>）の submodule が指すコミットから、daemon・hub・web
+# をビルドし、artifact `staging-build` に置く。R2 に上げて受付に知らせるのは、この実行のあとに workflow_run で動く staging.yml。
+#
+# - この job は PR のコードを動かすので、鍵を渡さない。トークンは読み取りだけ
+# - 上げるかどうか（scripts/staging/plan.ts）は、main の scripts で決める。上げない PR（Draft・対象でない・閉じた）は、ビルドしない。
+#   staging.yml が同じ判定をし直し、閉じた PR などの破棄をする
+# - 同じ PR の前の実行は取り消す。取り消された実行のあとの staging.yml は、何も上げない
+name: Staging build
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, labeled, unlabeled, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    # ラベルは staging・staging:skip のときだけ
+    if: >-
+      startsWith(github.head_ref, 'epic/') &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || startsWith(github.event.label.name, 'staging'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: plan
+        run: node scripts/staging/main.ts plan "$PR"
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.action == 'deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # 画面と、それが話す相手だけ。Gasho.Plugins・GPUI・Mobile は、まだ検証ステージに入れない
+      - run: git submodule update --init --depth 1 Gasho.Daemon Gasho.Hub Gasho.Web
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: Gasho.Hub/go/go.mod
+          cache: false
+      # Rust は Gasho.Daemon の rust-toolchain.toml の版を rustup が入れる。musl で静的にリンクする（リリースと同じ）
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Gasho.Daemon/target
+          key: staging-cargo-${{ hashFiles('Gasho.Daemon/Cargo.lock', 'Gasho.Daemon/rust-toolchain.toml') }}
+          restore-keys: staging-cargo-
+      - run: scripts/staging/build.sh out "$PR" "$SHA"
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: staging-build
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
