@@ -14,6 +14,52 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
 7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
+図にすると、次のようになります。橙は人（エージェントも含む）がすること、青は bot がすることです。Gasho.Epic 自身の PR（`epic/` のブランチ以外）や `hold` などの例外は、図には入れず、下の各節に書いています。
+
+```mermaid
+flowchart TD
+  parentIssue["Gasho.Epic に親の Issue を立てる<br>テンプレートで「変更の大きさ」と「UI/UX の変更」を選ぶ"]:::person
+  addLabels["選んだ答えからラベルを付ける<br>Feature は bump:minor と beta、patch・nitpick は bump:patch<br>UI/UX の変更が「あり」なら ui-ux も付ける"]:::bot
+  subIssue["変更が要るリポジトリに sub-issue を立てる<br>親の Issue につなぎ、自分を Assign、Status を In progress にする"]:::person
+  subPr["ブランチを作り、sub PR を出す"]:::person
+  autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進める"]:::bot
+  undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき"]:::bot
+  askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon の sub-issue があれば、検証ステージにも上げる"]:::bot
+  approveTwo["触って確かめ、起票者以外の 2 人が Approve する"]:::person
+  checkOnly["必須のチェックだけを見る"]:::bot
+  routeReview["決まった規則で振り分ける"]:::bot
+  autoReview["Claude の自動レビューが approve する"]:::bot
+  humanReview["CODEOWNERS の人が Approve する"]:::person
+  epicMerge["Epic の PR をマージする"]:::bot
+  releaseBeta["リリースを出し、Beta に届ける<br>15 分ごとの起動で、各リポジトリから出る"]:::bot
+  judgeIssue["「Beta の判定」の Issue を立てる"]:::bot
+  decideBeta["使ってから、正規版・プラグイン・改善・廃止を決める"]:::person
+  promoteStable["stable.json を書き換える PR を出し、マージする"]:::person
+
+  parentIssue --> addLabels
+  addLabels --> subIssue
+  subIssue --> subPr
+  subPr --> autoMerge
+  autoMerge --> undraft
+  undraft -->|"ui-ux あり"| askReview
+  undraft -->|"ui-ux なし、bump:patch"| checkOnly
+  undraft -->|"ui-ux なし、bump:minor・bump:major"| routeReview
+  askReview --> approveTwo
+  routeReview -->|"review:auto"| autoReview
+  routeReview -->|"review:human"| humanReview
+  approveTwo --> epicMerge
+  checkOnly --> epicMerge
+  autoReview --> epicMerge
+  humanReview --> epicMerge
+  epicMerge --> releaseBeta
+  releaseBeta -->|"Feature のとき"| judgeIssue
+  judgeIssue --> decideBeta
+  releaseBeta -->|"Stable に上げるとき"| promoteStable
+
+  classDef person fill:#FDF3E7,stroke:#C9762B,color:#1B232E
+  classDef bot fill:#EBF2FA,stroke:#4A7FB8,color:#1B232E
+```
+
 ## Issue
 
 ### 立てる
