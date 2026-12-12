@@ -208,13 +208,13 @@ Closes 4rtofl/Gasho.Hub#115
 
 ### 検証ステージ
 
-親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。レビューする人は、PR のステータス `staging` の詳細（Details）のリンクを開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
+親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
 
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - 15 分触らないと休みます。「休止中」が出たら「再開する」で起こします。枠が埋まっているときは、順番を待ちます
 - 入れるのは、許可の一覧に Discord のユーザー ID が載っている人だけです。載っていなければ、メンテナーに ID を伝えます
-- 今のコミットに 2 人の Approve がそろうか、PR が閉じると、検証ステージから消えます
+- 今のコミットに 2 人の Approve がそろうか、PR が閉じると、検証ステージから消えます。bot のコメントは「破棄しました」と理由に書き換わり、URL が消えます
 
 仕組みと、動かすのに要る鍵は、README の「[検証ステージ](README.md#検証ステージ)」にあります。
 

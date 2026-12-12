@@ -2,9 +2,12 @@
 #
 # - Staging build（staging-build.yml）が終わったら（workflow_run）：その PR を判定し直し（scripts/staging/plan.ts）、
 #   - deploy：ビルドを R2 の pr/<番号>/<sha>/ に上げ、前の sha のビルドを消し、受付（入口の Worker）に知らせる。PR の head に
-#     ステータス `staging` を付け、詳細の URL をステージのリンク（<STAGING_URL>/<番号>/）にする
+#     ステータス `staging` を付け、詳細の URL をステージのリンク（<STAGING_URL>/<番号>/）にする。そのあと、
+#     リンクとコミットを PR にコメントする（#664。bot のコメントは PR に 1 つで、上げ直したら書き換える）
 #   - teardown（PR が閉じた・`staging:skip`・対象でなくなった・今のコミットに 2 人の Approve がそろった）：受付から消し、R2 の
-#     pr/<番号>/ を消す。上がっていたときだけ、`staging` を「破棄した」にする
+#     pr/<番号>/ を消す。上がっていたときだけ、`staging` を「破棄した」にする。bot のコメントに
+#     リンクが出ていれば、「破棄した」と理由に書き換える
+#   コメントに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
 # - Epic（epic.yml）が終わったら：2 人の Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する
 # - 手で動かす（PR の番号を入れる）：その PR を判定し直し、破棄だけをする（上げるのは Staging build のあと）
@@ -54,7 +57,7 @@ jobs:
     permissions:
       contents: read
       actions: read # Staging build の artifact を取る
-      pull-requests: write # ラベル staging
+      pull-requests: write # ラベル staging と、PR のコメント
       issues: write # ラベル staging（無ければ作る）
       statuses: write # ステータス staging
     steps:
@@ -132,6 +135,7 @@ jobs:
             -d "{\"pr\":$PR,\"sha\":\"$SHA\"}" "${URL%/}/_staging/api/deployments"
           echo
           node scripts/staging/main.ts status "$SHA" success "検証ステージに上げた（${SHA:0:7}）。開くと起き、15 分触らないと休む" "${URL%/}/$PR/"
+          node scripts/staging/main.ts comment "$PR" up "$SHA" "$URL"
 
       # ---- 破棄する ----
       - if: steps.plan.outputs.action == 'teardown' && steps.keys.outputs.ok == 'true'
@@ -157,7 +161,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write # PR のコメントを「破棄した」に書き換える
       statuses: write
     steps:
       - uses: actions/checkout@v7

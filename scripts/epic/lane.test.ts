@@ -204,6 +204,8 @@ describe("historyOf", () => {
       talk: {
         nodes: [
           { __typename: "IssueComment", author: { login: "gasho-epic", __typename: "Bot" } },
+          // the link of the staging stage (#664), written with GITHUB_TOKEN
+          { __typename: "IssueComment", author: { login: "github-actions", __typename: "Bot" } },
           { __typename: "IssueComment", author: { login: "reader", __typename: "User" } },
           { __typename: "PullRequestReview", state: "APPROVED", author: { login: "owner", __typename: "User" } },
           { __typename: "PullRequestReview", state: "CHANGES_REQUESTED", author: { login: "owner2", __typename: "User" } },
