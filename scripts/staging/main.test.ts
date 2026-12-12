@@ -1,0 +1,143 @@
+// Runs `main.ts comment` and teardown.sh against a fake GitHub API (#664); curl, aws and jq are stand-ins on the PATH.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { commentBody, type Comment } from "./plan.ts";
+
+const REPO = "/repos/4rtofl/Gasho.Epic";
+const SHA = "a".repeat(40);
+const NEXT = "b".repeat(40);
+const URL = "https://stage.example/7/";
+const BOT = { login: "github-actions[bot]", type: "Bot" };
+const person = (id: number, body = "見ました"): Comment => ({ id, body, user: { login: "4rna-y", type: "User" } });
+const shown = (id: number, sha = SHA): Comment => ({ id, body: commentBody({ state: "up", sha, url: URL }), user: BOT });
+
+/** A pull request #7 with these comments. `fail` is the method whose comment requests answer 403. */
+async function withGitHub(comments: Comment[], fail: string | undefined, command: string, args: string[], extra: Record<string, string> = {}) {
+  const writes: string[] = [];
+  const statuses: { state: string; description: string }[] = [];
+  const server = createServer((req, res) => {
+    let text = "";
+    req.on("data", (c) => (text += c));
+    req.on("end", () => {
+      const url = new globalThis.URL(req.url ?? "", "http://x");
+      const body = text ? JSON.parse(text) : undefined;
+      const reply = (status: number, value: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (url.pathname.startsWith(`${REPO}/statuses/`)) {
+        statuses.push(body);
+        writes.push("status");
+        return reply(201, {});
+      }
+      if (req.method === fail) return reply(403, { message: "Resource not\naccessible 100%" });
+      if (req.method === "GET" && url.pathname === `${REPO}/issues/7/comments`) {
+        const size = Number(url.searchParams.get("per_page"));
+        const page = Number(url.searchParams.get("page"));
+        return reply(200, comments.slice((page - 1) * size, page * size));
+      }
+      if (req.method === "POST" && url.pathname === `${REPO}/issues/7/comments`) {
+        comments.push({ id: 9000, body: body.body, user: BOT });
+        writes.push("POST");
+        return reply(201, {});
+      }
+      const id = new RegExp(`^${REPO}/issues/comments/(\\d+)$`).exec(url.pathname)?.[1];
+      const target = comments.find((c) => c.id === Number(id));
+      if (req.method === "PATCH" && target) {
+        target.body = body.body;
+        writes.push(`PATCH ${id}`);
+        return reply(200, {});
+      }
+      reply(500, { message: `the test has no answer for ${req.method} ${req.url}` });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const env = {
+    PATH: process.env.PATH,
+    GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    GITHUB_REPOSITORY: "4rtofl/Gasho.Epic",
+    GH_TOKEN: "t",
+    ...extra,
+  };
+  const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+    execFile(command, args, { env }, (error, stdout, stderr) => resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, stdout, stderr }));
+  });
+  server.close();
+  return { ...result, writes, statuses };
+}
+
+const comment = (comments: Comment[], args: string[], fail?: string) =>
+  withGitHub(comments, fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...args]);
+const up = (sha = SHA) => ["up", sha, "https://stage.example/"];
+
+/** teardown.sh, with a front desk that had the pull request or not, and no builds in R2. */
+function teardown(comments: Comment[], removed: boolean, fail?: string) {
+  const bin = mkdtempSync(join(tmpdir(), "staging-teardown-test-"));
+  for (const [name, script] of Object.entries({ curl: `echo '{"removed":${removed}}'`, aws: "exit 0", jq: "sed 's/.*:\\([a-z]*\\).*/\\1/'" })) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  return withGitHub(comments, fail, join(import.meta.dirname, "teardown.sh"), ["7", SHA, "PR が閉じた"], {
+    PATH: `${bin}:${process.env.PATH}`,
+    NOTIFY: "n",
+    URL: "https://stage.example",
+    BUCKET: "b",
+    R2_ENDPOINT: "https://r2.example",
+  });
+}
+
+describe("main.ts comment", () => {
+  it("writes the link once, then rewrites it, past the first page too", async () => {
+    const comments = Array.from({ length: 100 }, (_, i) => person(i + 1));
+    assert.deepEqual((await comment(comments, up())).writes, ["POST"]);
+    assert.equal(comments[100].body, commentBody({ state: "up", sha: SHA, url: URL }));
+    assert.deepEqual((await comment(comments, up(NEXT))).writes, ["PATCH 9000"]);
+    assert.equal(comments.length, 101);
+    assert.match(comments[100].body ?? "", /b{7}/);
+  });
+  it("leaves a person's copy of the comment alone", async () => {
+    const copy = person(1, shown(2).body ?? "");
+    const comments = [copy, shown(2)];
+    assert.deepEqual((await comment(comments, ["down", "PR が閉じた"])).writes, ["PATCH 2"]);
+    assert.equal(copy.body, shown(2).body);
+    assert.deepEqual((await comment([copy], ["down", "PR が閉じた"])).writes, []);
+  });
+  it("only warns when GitHub refuses, reading or writing", async () => {
+    for (const [comments, fail] of [[[], "GET"], [[], "POST"], [[shown(2, NEXT)], "PATCH"]] as [Comment[], string][]) {
+      const r = await comment(comments, up(), fail);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /^::warning title=検証ステージ::#7 .*403.*100%25.*$/m);
+    }
+  });
+});
+
+describe("teardown.sh", () => {
+  it("changes the status, then the comment; a second run changes nothing", async () => {
+    const comments = [shown(2)];
+    const r = await teardown(comments, true);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(r.writes, ["status", "PATCH 2"]);
+    assert.equal(comments[0].body, commentBody({ state: "down", reason: "PR が閉じた" }));
+    assert.deepEqual((await teardown(comments, false)).writes, []);
+    assert.deepEqual((await comment(comments, up())).writes, ["PATCH 2"]);
+    assert.match(comments[0].body ?? "", /https:\/\/stage\.example\/7\//);
+  });
+  it("puts no comment on a pull request without one", async () => {
+    assert.deepEqual((await teardown([person(1)], true)).writes, ["status"]);
+    assert.deepEqual((await teardown([person(1)], false)).writes, []);
+  });
+  it("succeeds when the comment fails, and the next run puts it right", async () => {
+    const comments = [shown(2)];
+    const r = await teardown(comments, true, "PATCH");
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(r.statuses[0].state, "success");
+    assert.match(r.stdout, /^::warning /m);
+    assert.deepEqual((await teardown(comments, false)).writes, ["PATCH 2"]);
+  });
+});

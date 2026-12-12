@@ -7,12 +7,17 @@
 //                                                      two people approved (#611), as a JSON array of numbers
 //   node scripts/staging/main.ts status <sha> <state> <description> [<url>]
 //                                                      the commit status `staging` on <sha>
+//   node scripts/staging/main.ts comment <pr> up <sha> <stage origin>
+//   node scripts/staging/main.ts comment <pr> down <reason>
+//                                                      the bot's one comment on the pull request (#664): the link, or
+//                                                      why the stage is gone (only over a comment with the link). A
+//                                                      failure is a ::warning, and the exit code stays 0
 //
 // Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
 
 import { appendFileSync } from "node:fs";
 import { env, github, isStatus } from "../lib/github.ts";
-import { approvedHead, LABEL, parentOf, plan, STATUS, type Parent, type PullRequest } from "./plan.ts";
+import { approvedHead, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const gh = github(env("GH_TOKEN"));
 const repo = env("GITHUB_REPOSITORY");
@@ -98,12 +103,30 @@ async function cmdStatus(sha: string, state: string, description: string, url?: 
   console.log(`${STATUS}: ${state} on ${sha.slice(0, 12)}: ${description}`);
 }
 
+async function cmdComment(number: number, next: CommentState) {
+  try {
+    const write = commentWrite(await gh.all<Comment>(`/repos/${repo}/issues/${number}/comments`), next);
+    if (!write) return console.log(`comment on #${number}: nothing to write`);
+    if (write.id === undefined) await gh.rest("POST", `/repos/${repo}/issues/${number}/comments`, { body: write.body });
+    else await gh.rest("PATCH", `/repos/${repo}/issues/comments/${write.id}`, { body: write.body });
+    console.log(`comment on #${number}: ${next.state} (${write.id === undefined ? "new" : `rewrote ${write.id}`})`);
+  } catch (e) {
+    // The stage is already up or down, and the status says so: the comment must not fail the run.
+    const why = (e instanceof Error ? e.message : String(e)).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+    console.log(`::warning title=検証ステージ::#${number} のコメントを書けなかった：${why}`);
+  }
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === "plan" && /^\d+$/.test(args[0] ?? "")) await cmdPlan(Number(args[0]), args.includes("--label"));
 else if (cmd === "approved") await cmdApproved();
 else if (cmd === "status" && args.length >= 3) await cmdStatus(args[0], args[1], args[2], args[3]);
-else {
-  console.error("usage: main.ts plan <pr> [--label] | approved | status <sha> <state> <description> [<url>]");
+else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "up" && args.length === 4) {
+  await cmdComment(Number(args[0]), { state: "up", sha: args[2], url: stageUrl(args[3], Number(args[0])) });
+} else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "down" && args.length === 3) {
+  await cmdComment(Number(args[0]), { state: "down", reason: args[2] });
+} else {
+  console.error("usage: main.ts plan <pr> [--label] | approved | status <sha> <state> <description> [<url>] | comment <pr> up <sha> <stage origin> | comment <pr> down <reason>");
   process.exit(2);
 }
 console.log(`GitHub API: ${gh.usage().calls} requests`);

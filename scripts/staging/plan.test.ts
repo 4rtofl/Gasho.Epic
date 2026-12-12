@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { approvedHead, autoTarget, buildPrefix, parentOf, parsePairState, plan, stageUrl, type Parent, type PullRequest } from "./plan.ts";
+import { approvedHead, autoTarget, buildPrefix, commentBody, commentWrite, parentOf, parsePairState, plan, stageUrl, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
@@ -89,5 +89,43 @@ describe("stageUrl and buildPrefix", () => {
     assert.equal(stageUrl("https://stage.example/", 7), "https://stage.example/7/");
     assert.equal(buildPrefix(7, HEAD), `pr/7/${HEAD}/`);
     assert.equal(buildPrefix(7), "pr/7/");
+  });
+});
+
+describe("the comment with the link", () => {
+  const up: CommentState = { state: "up", sha: HEAD, url: "https://stage.example/700/" };
+  const down: CommentState = { state: "down", reason: "PR が閉じた" };
+  const bot = { login: "github-actions[bot]", type: "Bot" };
+  const by = (user: Comment["user"], body: string, id = 1): Comment => ({ id, body, user });
+
+  it("shows the link and the short commit while up, and only the reason when down", () => {
+    const body = commentBody(up);
+    assert.match(body, / https:\/\/stage\.example\/700\//);
+    assert.match(body, /`a{7}`\n/);
+    assert.match(commentBody(down), /破棄しました：PR が閉じた$/);
+    assert.doesNotMatch(commentBody(down), /https?:/);
+  });
+  it("writes one comment, and rewrites it from then on", () => {
+    assert.deepEqual(commentWrite([], up), { body: commentBody(up) });
+    const next: CommentState = { ...up, sha: "b".repeat(40) };
+    assert.deepEqual(commentWrite([by(bot, commentBody(up), 5)], next), { id: 5, body: commentBody(next) });
+    assert.equal(commentWrite([by(bot, commentBody(up))], up), undefined);
+    assert.deepEqual(commentWrite([by(bot, commentBody(down), 5)], up), { id: 5, body: commentBody(up) });
+  });
+  it("goes down only over a comment that shows the link", () => {
+    assert.deepEqual(commentWrite([by(bot, commentBody(up), 5)], down), { id: 5, body: commentBody(down) });
+    assert.equal(commentWrite([by(bot, commentBody(down))], { state: "down", reason: "ほかの理由" }), undefined);
+    assert.equal(commentWrite([], down), undefined);
+  });
+  it("never takes another's comment for its own", () => {
+    const others = [
+      by({ login: "4rna-y", type: "User" }, commentBody(up)),
+      by({ login: "gasho-epic[bot]", type: "Bot" }, commentBody(up)),
+      by(null, commentBody(up)),
+      by(bot, `> ${commentBody(up)}`),
+      by(bot, "ほかのコメント"),
+    ];
+    assert.equal(commentWrite(others, down), undefined);
+    assert.deepEqual(commentWrite(others, up), { body: commentBody(up) });
   });
 });

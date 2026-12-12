@@ -90,3 +90,50 @@ export function stageUrl(base: string, pr: number): string {
 
 /** The R2 keys: pr/<number>/<sha>/<file>. */
 export const buildPrefix = (pr: number, sha?: string) => (sha ? `pr/${pr}/${sha}/` : `pr/${pr}/`);
+
+// ---- The comment with the link (#664) ----
+
+/**
+ * The bot's one comment on the pull request starts with this line. `state` says what it shows: the link (`up`), or that
+ * the stage is gone (`down`).
+ */
+const COMMENT = "gasho-staging";
+/** Who writes it: staging.yml uses GITHUB_TOKEN. */
+export const COMMENT_AUTHOR = "github-actions[bot]";
+
+export type CommentState = { state: "up"; sha: string; url: string } | { state: "down"; reason: string };
+
+export interface Comment {
+  id: number;
+  body?: string | null;
+  user: { login: string; type: string } | null;
+}
+
+export function commentBody(s: CommentState): string {
+  const marker = `<!-- ${COMMENT} ${s.state} -->`;
+  if (s.state === "down") return `${marker}\n検証ステージを破棄しました：${s.reason}`;
+  return `${marker}
+検証ステージに上げました。
+
+- URL: ${s.url}
+- 上がっているコミット: \`${s.sha.slice(0, 7)}\`
+
+Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。`;
+}
+
+const commentState = (c: Comment): CommentState["state"] | undefined =>
+  new RegExp(`^<!-- ${COMMENT} (up|down) -->`).exec(c.body ?? "")?.[1] as CommentState["state"] | undefined;
+
+/**
+ * What to write so that the pull request's comments say `next`: a new comment, the bot's one rewritten, or nothing.
+ * Only the bot's own comment counts: a person may have quoted or copied it, marker and all.
+ * Going down writes only over a comment that shows the link. So it can be asked any number of times, and it puts right a
+ * comment an earlier teardown failed to rewrite.
+ */
+export function commentWrite(comments: Comment[], next: CommentState): { id?: number; body: string } | undefined {
+  const mine = comments.find((c) => c.user?.type === "Bot" && c.user.login === COMMENT_AUTHOR && commentState(c) !== undefined);
+  const body = commentBody(next);
+  if (next.state === "down") return mine && commentState(mine) === "up" ? { id: mine.id, body } : undefined;
+  if (!mine) return { body };
+  return mine.body === body ? undefined : { id: mine.id, body };
+}
