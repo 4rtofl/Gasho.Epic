@@ -15,9 +15,21 @@ Epic の PR の検証ステージの入口の Worker・受付の Durable Object�
 | `src/auth.ts` | Discord OAuth（`identify` だけ）、許可の一覧、署名した cookie |
 | `src/reception.ts`・`src/schedule.ts` | 受付の DO（名前 `main` の 1 つ）。枠・待ち行列・PR ごとの状態・起きていた時間。決めることは `schedule.ts`（Cloudflare に依らない）にある。alarm で 1 分ごとに、起きている枠の gasho-hub に `GET /staging/idle` を聞き、15 分触られていなければ休ませる |
 | `src/slot.ts` | 枠のコンテナ（PR ごとの DO `pr-<番号>`）。受付が起こす・休ませる。コンテナは外に出られず、`builds.internal` だけを、自分の PR と sha のビルドで R2 から答える |
-| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック）を起動し、Caddy で 1 つの口（8080）にまとめる |
+| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」） |
 
 受付の DO の口（管理ダッシュボードが使う）：`list()`、`setN(n)`（1 から `max_instances` までの整数。超える値は断る。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
+
+## 版
+
+gasho-hub は、gasho-web と gasho-daemon の版を見て Beta 機能を有効にします。各リポジトリの main のソースの番号は古いままなので（リリースのときに、コミットせずに書き込む）、`scripts/staging/build.sh` は、ビルドの前に、その PR がリリースされるときの版を submodule のソースに書き込みます（`scripts/staging/version.ts`。#688）。
+
+- 系列は、ビルドする PR の `versions.json` の `series`。最後のリリースは、各リポジトリのタグ（`daemon-v*`・`hub-v*`・`web-v*`）を `git ls-remote` で読む。公開のリポジトリなので、鍵は要らない
+- 系列が最後のリリースより新しければ `<series>.0`、同じなら z + 1。各リポジトリの `scripts/release.ts` の `nextVersion`（変更があるとき）と同じ決め方。変更の無いリポジトリも z + 1 にする
+- 書き込みは、各リポジトリのリリースと同じ `node scripts/release.ts apply` に任せる。版の書き場所が変わっても、ここは直さずに済む
+- 系列が最後のリリースより古い、タグが読めない、書き込めない、ビルドしたものの `version` が書き込んだ版と違う、のどれかなら、ビルドを落とす
+- 入れた版は `manifest.json` の `versions` に残る。コンテナのログの `staging: build:` の行でも見られる
+
+設定の画面の「Web」の行は、`GET /web/update` を読みます。gasho-web は、ブラウザーの登録を `GASHO_HUB_URL`（ステージの外向きの URL）に聞きますが、コンテナは外に出られません。そのため、この読み取りだけは Caddy が、gasho-web の版と「検証ステージなので、ここからは更新できません。」を答えます（`container/entrypoint.sh`）。形は、Gasho.Web の `WebUpdateInfo` です。
 
 ## 管理ダッシュボード（`/admin`）
 
@@ -81,6 +93,8 @@ CF には何もしません。`wrangler dev` と Docker だけで試します。
    docker build -t gasho-staging-builder -f scripts/staging/builder.Dockerfile scripts/staging
    docker run --rm -v "$PWD:/src" -w /src gasho-staging-builder scripts/staging/build.sh out/staging 999 "$(printf 'f%.0s' {1..40})"
    ```
+
+   版の書き換えが submodule に残ります。戻すときは `git submodule foreach 'git checkout -- .'`（submodule のほかの変更も消えます）。手元の `versions.json` の系列が最後のリリースより古いと、ビルドは落ちます（main を取り込む）
 
 2. `infra/staging/.dev.vars` を書く（git には入らない）。Discord の代わりに、手元で答える偽物を立ててもよい（`DISCORD_BASE`）
 

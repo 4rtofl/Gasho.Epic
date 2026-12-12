@@ -11,6 +11,10 @@
 #   start, with a code of `gasho-hub pair`, and Caddy puts its cookie on every request to gasho-hub, so nobody types a
 #   code. gasho-hub also listens on :7742 for the Durable Object, which reads GET /staging/idle there; a person's
 #   request never reaches :7742 (the Worker sends them to :8080 and answers /staging/* with 404 itself).
+# - GET /web/update, which the settings read for the row of gasho-web, is answered by Caddy (#688). gasho-web would ask
+#   gasho-hub at GASHO_HUB_URL whether the browser is registered: the stage's origin, which is out of the container's
+#   reach. The answer is what the screen needs (Gasho.Web's WebUpdateInfo): its version, and that it is not updated from
+#   here. Nothing else of gasho-web is answered for it: POST /web/update still reaches it, and is refused.
 # - Every start is new: the disk does not outlive a sleep. The daemon puts its sample conversations again.
 #
 # Environment (the Durable Object passes them): GASHO_STAGING_PR, GASHO_STAGING_SHA, GASHO_STAGING_ORIGIN (the
@@ -69,6 +73,7 @@ cookie=$(curl -fsS -D - -o /dev/null -H 'content-type: application/json' -H 'ori
 [ -n "$cookie" ] || { log "could not register the browser"; exit 1; }
 
 # ---- One port ----
+web_update="{\"version\":\"$(/opt/gasho/web/gasho-web version)\",\"canUpdate\":false,\"reason\":\"検証ステージなので、ここからは更新できません。\"}"
 cat >/tmp/Caddyfile <<EOF
 {
 	admin off
@@ -81,6 +86,15 @@ cat >/tmp/Caddyfile <<EOF
 		reverse_proxy 127.0.0.1:7742 {
 			header_up Cookie "$cookie"
 		}
+	}
+	@webUpdate {
+		method GET
+		path /web/update
+	}
+	handle @webUpdate {
+		header Content-Type application/json
+		header Cache-Control no-store
+		respond \`$web_update\` 200
 	}
 	handle {
 		reverse_proxy 127.0.0.1:7740

@@ -4,6 +4,8 @@
 # - この job は PR のコードを動かすので、鍵を渡さない。トークンは読み取りだけ
 # - 上げるかどうか（scripts/staging/plan.ts）は、main の scripts で決める。上げない PR（Draft・対象でない・閉じた）は、ビルドしない。
 #   staging.yml が同じ判定をし直し、閉じた PR などの破棄をする
+# - ビルドの前に、その PR がリリースされるときの版を submodule のソースに書き込む（scripts/staging/version.ts。#688）。決められない・書き込めない・
+#   ビルドしたものの版が違うときは落ちる。タグは公開のリポジトリから読むので、鍵は要らない
 # - 同じ PR の前の実行は取り消す。取り消された実行のあとの staging.yml は、何も上げない
 name: Staging build
 

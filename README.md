@@ -395,6 +395,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 - 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます（`staging:skip` は bot が付けません）
 - Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミットから daemon・hub・web をビルドします。そのあと main の Staging（`workflow_run`）が、R2 の `pr/<番号>/<sha>/` に置き、受付に知らせ、head にステータス `staging` を付けます。詳細（Details）のリンクがステージです。続けて、bot（`github-actions[bot]`）がステージの URL と上がっているコミットを PR にコメントします（#664）。bot のコメントは PR に 1 つで、上げ直すと、足さずに書き換えます
 - 今のコミットに 2 人の Approve がそろったとき（#611 が PR の本文に書く隠しコメント）・PR が閉じたとき・`staging:skip` が付いたとき：受付から消し、R2 のビルドを消します。`staging` は「破棄した」になり、bot のコメントも「破棄しました」と理由に書き換わって URL が消えます（bot のコメントが無ければ付けません。管理ダッシュボードから手で破棄したときは、ステータスもコメントも変わりません）。また上がると、同じコメントに URL が戻ります
+- ステージの gasho-daemon・gasho-hub・gasho-web は、その PR がリリースされるときの版を名乗ります（#688）。各リポジトリの main のソースの番号は古いままなので、ビルドの前に書き込みます（コミットはしません）。版が低いと、gasho-hub が Beta 機能を無効にするためです。版は、PR の `versions.json` の系列と、各リポジトリの最後のリリースのタグから決めます。系列を上げる PR では `<系列>.0`、上げない PR では、最後のリリースの z + 1 です。決められない・書き込めない・ビルドしたものの版が違うときは、Staging build が落ちます。系列が最後のリリースより古い PR も落ちますが、bot が main の上に作り直すと直ります
 - コメントに失敗しても、ログに warning を出すだけで、上げる・破棄する実行とステータス `staging` は成功のままです。書き換えるのは bot が書いたコメントだけで、人のコメントには触りません
 - 入口の Worker は、main への push で `infra/staging/` が変わったときに、Staging deploy がデプロイします
 - 鍵がまだ無いあいだは、どの workflow も落ちずに飛ばし、notice を出します
