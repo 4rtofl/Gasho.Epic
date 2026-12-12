@@ -26,7 +26,8 @@
 // A parent with the label `ui-ux` (#610) is not routed (pair.ts; #611, #619): whatever its bump:*, its pull request gets
 // `review:two-approvals`, the bot asks the people of the organization but the parent's author for a review, and
 // `epic-acceptance` waits for two of them to approve the head commit. The pull requests with two approvals go to the
-// steps after this one through the step's output `approved` (for the staging stage, #614).
+// steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
+// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -63,10 +64,12 @@ import {
 import {
   MEMBERS_FALLBACK_NOTICE,
   PAIR_LABEL,
+  isPairExempt,
   isUiUx,
   orgPeopleOf,
   orgPeopleOfMembers,
   pairApprovalOf,
+  pairExemptNote,
   pairGate,
   pairReviewersToRequest,
   pairSection,
@@ -399,14 +402,28 @@ async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: 
   if (dryRun) return console.log(`would label #${pr.number} ${want}`);
   await makeLabelsOnce();
   if (!labels.includes(want)) await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [want] });
-  for (const other of others) {
-    try {
-      await app.rest("DELETE", `${REPO}/issues/${pr.number}/labels/${encodeURIComponent(other)}`);
-    } catch (e) {
-      if (!isStatus(e, 404)) throw e;
-    }
-  }
+  for (const other of others) await takeOff(pr, other);
   console.log(`labeled #${pr.number} ${want}`);
+}
+
+/** Takes a label off the pull request; one taken off already is fine. */
+async function takeOff(pr: Pull, label: string) {
+  try {
+    await app.rest("DELETE", `${REPO}/issues/${pr.number}/labels/${encodeURIComponent(label)}`);
+  } catch (e) {
+    if (!isStatus(e, 404)) throw e;
+  }
+}
+
+/**
+ * Takes review:two-approvals off a pull request that does not wait for two people and got no lane (setLane takes it off
+ * otherwise): its parent is left out of them (#677) or has no `ui-ux` any more, and is bump:patch or not all on main.
+ */
+async function dropPairLabel(pr: Pull, dryRun: boolean) {
+  if (!(pr.labels ?? []).some((l) => l.name === PAIR_LABEL.name)) return;
+  if (dryRun) return console.log(`would take ${PAIR_LABEL.name} off #${pr.number}`);
+  await takeOff(pr, PAIR_LABEL.name);
+  console.log(`took ${PAIR_LABEL.name} off #${pr.number}`);
 }
 
 // ---- Two approvals for a `ui-ux` parent (#619; pair.ts) ----
@@ -633,15 +650,19 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
-  // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: two people approve it (#619).
-  const uiux = isUiUx(labels);
+  // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: two people approve it (#619), unless its
+  // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
+  const subRepos = subs.map((s) => s.repo);
+  const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
+  const needsPair = isUiUx(labels) && !exempt;
   const ripe = !!open && !!headSha && subsDone.state === "success";
-  const pair = ripe && uiux ? await pairOf(parent, open!, headSha!, dryRun) : undefined;
-  const lane = ripe && !uiux && needsApproval(bump) ? await reviewLane(parent, subs, bump, open!, headSha!, dryRun) : undefined;
+  const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, dryRun) : undefined;
+  const lane = ripe && !needsPair && needsApproval(bump) ? await reviewLane(parent, subs, bump, open!, headSha!, dryRun) : undefined;
+  if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
   const title = prTitle(parent);
-  const pairText = uiux ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
-  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, pairText);
+  const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
+  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, pairText, exempt ? pairExemptNote(subRepos) : undefined);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);

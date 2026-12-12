@@ -288,6 +288,8 @@ export function prBody(
   lane?: LaneText,
   /** A `ui-ux` parent's pull request (pair.ts, #619): two people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
   pair?: { section?: string },
+  /** Why a `ui-ux` parent's pull request does not wait for two people (pairExemptNote in pair.ts, #677). */
+  pairExempt?: string,
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -318,6 +320,7 @@ export function prBody(
   if (pair?.section) lines.push("", pair.section);
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
+  if (pairExempt) lines.push(pairExempt);
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(

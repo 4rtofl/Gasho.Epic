@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   counts,
+  isPairExempt,
   isUiUx,
   orgPeopleOf,
   orgPeopleOfMembers,
   pairApprovalOf,
   pairComment,
+  pairExemptNote,
   pairGate,
   pairReviewersToRequest,
   pairSection,
@@ -23,6 +25,27 @@ const author: Author = { login: "4rna-y", type: "User" };
 const bot: Author = { login: "gasho-triage[bot]", type: "Bot" };
 const r = (user: string, state = "APPROVED", commit = HEAD, userType = "User"): PairReview => ({ user, userType, state, commit });
 const done: Acceptance = { state: "success", description: "すべての sub-issue が main に入った（1/1）" };
+
+describe("the repositories left out of the two approvals for now (#677)", () => {
+  const GPUI = ["Gasho.GPUI"];
+  it("leaves out a parent whose sub-issues are all there", () => {
+    assert.equal(isPairExempt(["Gasho.GPUI"], 1, GPUI), true);
+    assert.equal(isPairExempt(["Gasho.GPUI", "Gasho.GPUI"], 2, GPUI), true);
+  });
+  it("keeps two approvals with another repository, no sub-issue, or sub-issues that were not read", () => {
+    assert.equal(isPairExempt(["Gasho.GPUI", "Gasho.Web"], 2, GPUI), false);
+    assert.equal(isPairExempt(["Gasho.Web"], 1, GPUI), false);
+    assert.equal(isPairExempt([], 0, GPUI), false);
+    assert.equal(isPairExempt([], 1, GPUI), false);
+    assert.equal(isPairExempt(["Gasho.GPUI"], 2, GPUI), false);
+  });
+  it("leaves out no one once the list is empty", () => {
+    assert.equal(isPairExempt(["Gasho.GPUI"], 1, []), false);
+  });
+  it("says why in the body", () => {
+    assert.match(pairExemptNote(["Gasho.GPUI", "Gasho.GPUI"]), /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので、2 人の Approve は待たず.*一時的.*#677/);
+  });
+});
 
 describe("who the people are", () => {
   it("reads ui-ux from the parent's labels", () => {

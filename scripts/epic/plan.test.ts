@@ -244,6 +244,9 @@ describe("texts", () => {
     assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
     assert.doesNotMatch(pair, /人が見ずに|自動で/);
     assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（2 人/);
+    // #677: one left out of the two approvals says why, and goes on by its bump:*
+    const exempt = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, "WHY");
+    assert.match(exempt, /## マージ[\s\S]*\nWHY\n`bump:patch` なので、Draft が外れたあと/);
     const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });
     assert.match(lane("human", true), /## レビューの振り分け[\s\S]*## マージ[\s\S]*bot が CODEOWNERS にレビューを依頼します/);
     assert.match(lane("auto", true), /`review:auto` なので、bot が Claude で自動レビューをします/);

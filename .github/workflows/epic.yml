@@ -27,7 +27,9 @@
 #   `review:two-approvals` を付ける（#611・#619。中身は scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人に
 #   レビューを依頼し、`epic-acceptance` は、今のコミットにその人たちの 2 人の Approve が付くまで通らない。起票者が bot なら、
 #   Org の人の誰の Approve も数える。Org の人は、このリポジトリの collaborators から outside collaborators と bot を除いた人
-#   （App に Org の Members の権限が無いため）。2 人がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）
+#   （App に Org の Members の権限が無いため）。2 人がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
+#   一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `bump:*` の流れに進める（#677。外すリポジトリは
+#   scripts/epic/pair.ts の PAIR_EXEMPT_REPOS）
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
 #

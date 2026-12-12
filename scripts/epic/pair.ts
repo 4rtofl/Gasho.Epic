@@ -4,6 +4,9 @@
 // routed (`review:auto`, `review:human`; lane.ts): it gets the label `review:two-approvals` instead. Pull requests
 // without `ui-ux` go on as before. No GitHub here: main.ts does the reading and writing.
 //
+// For now (#677), a `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS does not wait for two people: its pull
+// request goes on by its bump:*, as one without `ui-ux` does.
+//
 // Who counts: the people of the organization (OrgPeople), but for the one who opened the parent. When a bot opened the
 // parent, everyone counts. A request for changes from any of the people stands until they review again, as with
 // review:human; an approval of an earlier commit does not count (the bot moves the head when it moves a submodule).
@@ -21,6 +24,27 @@ export const NEEDED = 2;
 export const PAIR_LABEL = { name: "review:two-approvals", color: "5319e7", description: "Epic の PR：起票者以外の Org の人 2 人の Approve で受け入れる（#619）" };
 
 export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LABEL);
+
+/**
+ * The repositories left out of the two approvals for now (#677). To go back to two approvals for a repository, delete
+ * its line: nothing else in the code changes with it.
+ */
+export const PAIR_EXEMPT_REPOS: readonly string[] = [
+  "Gasho.GPUI", // the staging stage (#614) does not show it, so two people have nowhere to try it out
+];
+
+/**
+ * Whether a `ui-ux` parent is left out of the two approvals: every sub-issue is in an exempt repository. Every one counts,
+ * open or closed, as not planned too. Not when it has none, or when fewer were read than the parent has (total).
+ */
+export function isPairExempt(subRepos: string[], total: number, exempt: readonly string[] = PAIR_EXEMPT_REPOS): boolean {
+  return subRepos.length > 0 && subRepos.length === total && subRepos.every((r) => exempt.includes(r));
+}
+
+/** Why a `ui-ux` pull request does not wait for two approvals, for its body. */
+export function pairExemptNote(subRepos: string[]): string {
+  return `親の Issue に \`${UI_UX_LABEL}\` がありますが、sub-issue がすべて ${[...new Set(subRepos)].sort().join("・")} にあるので、${NEEDED} 人の Approve は待たず、\`bump:*\` の流れで進めます（一時的な扱いです。#677）。`;
+}
 
 /** Who opened the parent issue. */
 export interface Author {

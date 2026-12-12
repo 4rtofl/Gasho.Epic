@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { PAIR_EXEMPT_REPOS } from "./pair.ts";
 import { MARKER } from "./plan.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
@@ -151,6 +152,8 @@ function fake(o: {
     if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
     if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/pulls/6/files")) return { body: o.files ?? [] };
+    if (path.startsWith("/repos/4rtofl/Gasho.GPUI/pulls/6/files")) return { body: o.files ?? [] };
+    if (path.startsWith("/repos/4rtofl/Gasho.GPUI/releases?")) return { body: [{ draft: false }] };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/releases?")) return { body: [{ draft: false }] };
     if (path.startsWith(`${EPIC}/labels/`)) return { status: 404, body: { message: "Not Found" } };
     if (path === `${EPIC}/labels` || path.startsWith(`${EPIC}/issues/9/labels`)) return { body: [] };
@@ -537,6 +540,74 @@ describe("main.ts", () => {
     const r = await run("pull_request_review", reviewed, gh.route);
     assert.equal(r.code, 0, r.stderr);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+  });
+
+  // #677: for now, a `ui-ux` parent whose sub-issues are all in Gasho.GPUI goes on by its bump:*. Skipped once Gasho.GPUI
+  // is off the list: the tests of the two approvals above and below then cover it.
+  const left = { skip: !PAIR_EXEMPT_REPOS.includes("Gasho.GPUI") };
+  const gpuiSub = (state: "OPEN" | "CLOSED" = "CLOSED") => ({ ...hubSub(state), repository: { name: "Gasho.GPUI", defaultBranchRef: { name: "main" } } });
+  const PAIR = { name: "review:two-approvals" };
+  const OLD_BODY = `<!-- gasho-epic-two-approvals {"head":"${NEW}","approved":false,"by":[]} -->`;
+  const gpuiParent = (bump: string, subs = 1, uiux = true) => [{ ...issue(73, uiux ? [bump, "ui-ux"] : [bump], subs), user: { login: "4rna-y", type: "User" } }];
+
+  it("a ui-ux pull request of Gasho.GPUI only moves from two approvals to bump:patch: the label and the old state go", left, async () => {
+    const gh = uiux({ parents: gpuiParent("bump:patch"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR], body: OLD_BODY, requested_reviewers: [{ login: "totosuki" }] } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.asked().filter((w) => w.method === "DELETE").map((w) => w.path), [`${EPIC}/issues/9/labels/review%3Atwo-approvals`]);
+    assert.deepEqual(gh.posted("/issues/9/labels"), []);
+    assert.deepEqual(gh.posted("/requested_reviewers"), []);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので/);
+    assert.match(body, /`bump:patch` なので/);
+    assert.doesNotMatch(body, /gasho-epic-two-approvals|## レビュー（2 人/);
+    assert.equal(r.output, "reviews=[]\napproved=[]\n");
+  });
+
+  it("a ui-ux pull request of Gasho.GPUI only is routed on bump:minor, and loses review:two-approvals", left, async () => {
+    const gh = uiux({ parents: gpuiParent("bump:minor"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR], body: OLD_BODY } });
+    const r = await run("workflow_run", ciDone, gh.route, { EPIC_AUTO_REVIEW: "on" });
+    assert.equal(r.code, 0, r.stderr);
+    const [{ labels }] = gh.posted("/issues/9/labels") as { labels: string[] }[];
+    assert.match(labels[0], /^review:(auto|human)$/);
+    assert.equal(gh.asked().filter((w) => w.method === "DELETE" && w.path.endsWith("/review%3Atwo-approvals")).length, 1);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /## レビューの振り分け/);
+    assert.match(body, /`ui-ux` がありますが/);
+    assert.doesNotMatch(body, /gasho-epic-two-approvals/);
+    assert.match((gh.posted("/statuses/") as { description: string }[])[0].description, /^review:(auto|human)：/);
+  });
+
+  it("a ui-ux pull request keeps two approvals with a sub-issue elsewhere (not planned too), or one that was not read", async () => {
+    const dropped = { ...hubSub("CLOSED"), number: 7, stateReason: "NOT_PLANNED" };
+    for (const [subs, total] of [[[gpuiSub(), hubSub("CLOSED")], 2], [[gpuiSub(), dropped], 2], [[gpuiSub()], 2]] as const) {
+      const gh = uiux({ parents: gpuiParent("bump:patch", total), subs: [...subs], pull: { draft: false, labels: [PAIR] } });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(gh.deleted("/issues/9/labels/").length, 0);
+      const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+      assert.equal(status.state, "pending");
+      assert.match(status.description, /^review:two-approvals：/);
+      assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /一時的/);
+    }
+  });
+
+  it("a ui-ux parent with no sub-issue yet says two approvals", async () => {
+    const gh = uiux({ parents: [{ ...gpuiParent("bump:patch", 0)[0], body: "### 変更の大きさ\n\npatch（直す・整える。版の z を上げる）\n" }], subs: [], pull: { draft: true } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /`ui-ux` があるので、`bump:\*` によらず/);
+  });
+
+  it("a bump:patch pull request loses review:two-approvals when ui-ux is taken off its parent", async () => {
+    const gh = uiux({ parents: gpuiParent("bump:patch", 1, false), pull: { draft: false, labels: [PAIR], body: OLD_BODY } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(gh.deleted("/issues/9/labels/").length, 1);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /gasho-epic-two-approvals|一時的/);
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {

@@ -2,7 +2,7 @@
 # `*` の行の人にレビューを依頼し、その人の Approve が今のコミットに付くまで epic-acceptance を通さない。
 # bot が読むのは、`*`・`/*`・`**` の行だけ（scripts/epic/plan.ts の parseCodeowners）。
 # 親の Issue に `ui-ux` がある Epic の PR は、この行を使わない。起票者以外の Org の人 2 人の Approve を待つ（#619。
-# scripts/epic/pair.ts）。
+# scripts/epic/pair.ts）。一時的に 2 人の Approve から外した親（#677）の PR は、`ui-ux` の無い PR と同じくこの行を使う。
 * @4rna-y
 
 # Epic の PR が変えるファイル（submodule の gitlink と versions.json）には、owner を置かない（#301）。
