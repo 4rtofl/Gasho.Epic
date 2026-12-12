@@ -405,6 +405,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 - 画面は origin の `/` の直下で動きます（hub の口も画面も `/` から始まるため）。`/<番号>/` を開くと、Worker が PR を cookie に覚えて `/` を開きます。**同じブラウザーで同時に開ける PR は 1 つだけです。** 別の PR の `/<番号>/` を開くと切り替わり、前の PR の画面の保存（localStorage など）は消えます。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - 中では、その PR の gasho-daemon・gasho-hub・gasho-web が動きます。エージェントは Gasho.Daemon のモック（`GASHO_MOCK_AGENTS=1`）で、AI は呼びません。ログインや鍵もありません。起動のたびに見本の会話が入ります
 - 同時に起きている枠は n（既定 2）までです。埋まっているときは待ち行列に入り、ページに順番が出ます（ページを閉じると順番を失います）
+- gasho-daemon・gasho-hub・gasho-web は、その PR の `versions.json` の系列の最初の版を名乗ります（`"series": "1.80"` なら 1.80.0。系列を上げない PR でも同じ。#685）。ソースに残っている古い版のままでは、gasho-hub が Beta 機能をどれも有効にしないためです。`requires` がその版以下で、gasho-daemon と gasho-web が対応していると申告する Beta 機能は、既定が On なら、はじめから有効です。サイドバーの「Beta 機能」で On・Off を切り替えられます（休むと、選んだものは消えて既定に戻ります）。版は、各リポジトリの `scripts/next-release.ts` がソースの写しに書いてビルドするので、submodule の作業ツリーは変わりません。ビルドの `manifest.json` の `version` に入ります
 - プラグインは、まだ載せていません（`GASHO_PLUGINS=none`）。Gasho.Plugins だけに sub-issue がある PR は対象にしません。載せるかは、あとで別に決めます
 - 15 分、人が触らない（動いているセッションも無い）と休みます。休むとコンテナが止まり、ディスクの中身（会話）も消えます。画面に「休止中」が出るので、「再開する」で起こします
 
@@ -443,6 +444,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 |---|---|
 | 起動のあと、何もしていない | RSS で Caddy 45〜50 MB・gasho-hub 33〜36 MB・gasho-daemon 9〜11 MB・gasho-web 7〜11 MB |
 | 画面を開き、Claude Code・Codex・Antigravity のモックで 4 セッションを動かして会話した最大 | cgroup の memory.peak で 119〜120 MiB（うちファイルのキャッシュ約 73 MiB、anon 約 33 MiB） |
+| Beta 機能を有効にし（#685）、3 種のモックと見本の会話 3 つの計 6 セッションを動かした最大 | cgroup の memory.peak で 123 MiB（測り終えたときのファイルのキャッシュ約 74 MiB、anon 約 36 MiB） |
 
 lite と同じ制限（`--cpus 0.0625 --memory 256m`）でも、起動から画面が返るまで約 17 秒で、会話もできました。ビルド（`bundle.tar.gz`）は 33 MiB、展開すると 70 MiB です。
 
