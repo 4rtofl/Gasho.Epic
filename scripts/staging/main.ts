@@ -11,13 +11,16 @@
 //   node scripts/staging/main.ts comment <pr> down <reason>
 //                                                      the bot's one comment on the pull request (#664): the link, or
 //                                                      why the stage is gone (only over a comment with the link). A
-//                                                      failure is a ::warning, and the exit code stays 0
+//                                                      failure is a ::warning, and the exit code stays 0. Going up, a
+//                                                      `review:two-approvals` pull request also tells Discord (#706,
+//                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS
 //
 // Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
 
 import { appendFileSync } from "node:fs";
 import { env, github, isStatus } from "../lib/github.ts";
-import { approvedHead, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
+import { digitRuns, discordMessage, discordPlan, parseMentions, reviewersToTell, type DiscordMessage } from "./discord.ts";
+import { approvedHead, botComment, commentBody, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const gh = github(env("GH_TOKEN"));
 const repo = env("GITHUB_REPOSITORY");
@@ -103,17 +106,88 @@ async function cmdStatus(sha: string, state: string, description: string, url?: 
   console.log(`${STATUS}: ${state} on ${sha.slice(0, 12)}: ${description}`);
 }
 
+/** A message for a ::warning or ::notice: one line, with %, CR and LF escaped. */
+const escape = (s: string) => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+const warn = (s: string) => console.log(`::warning title=検証ステージ::${escape(s)}`);
+
+/** Writes the comment as `next` says, and returns its id (undefined when there is no comment and nothing to write). */
+async function writeComment(number: number, comments: Comment[], next: CommentState): Promise<number | undefined> {
+  const write = commentWrite(comments, next);
+  if (!write) {
+    console.log(`comment on #${number}: nothing to write`);
+    return botComment(comments)?.id;
+  }
+  let id = write.id;
+  if (id === undefined) id = (await gh.rest<{ id: number }>("POST", `/repos/${repo}/issues/${number}/comments`, { body: write.body }))?.id;
+  else await gh.rest("PATCH", `/repos/${repo}/issues/comments/${id}`, { body: write.body });
+  console.log(`comment on #${number}: ${next.state}${next.state === "up" && next.discord ? " (Discord told)" : ""} (${write.id === undefined ? "new" : `rewrote ${write.id}`})`);
+  return id;
+}
+
+/**
+ * Posts to the webhook. What goes in the log is the HTTP status only: an error from fetch may carry the URL, and the
+ * message the IDs.
+ */
+async function postDiscord(hook: string, message: DiscordMessage): Promise<string | undefined> {
+  try {
+    const res = await fetch(hook, {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "gasho-epic-bots" },
+      body: JSON.stringify(message),
+      signal: AbortSignal.timeout(15_000),
+    });
+    await res.body?.cancel();
+    return res.ok ? undefined : `HTTP ${res.status}`;
+  } catch (e) {
+    return e instanceof Error && e.name === "TimeoutError" ? "時間切れ" : "つながらなかった";
+  }
+}
+
+interface ApiPullFull extends ApiPull {
+  title: string;
+  html_url: string;
+  requested_reviewers?: { login: string }[];
+}
+
+/**
+ * Going down, or up with no Discord in it. Going up, a pull request Discord should hear of (discordPlan) gets the
+ * message made first, then the comment with the mark, and only then the post: a comment the bot cannot write tells no
+ * one (or every new commit would tell again). A post that fails takes the mark off again, so the next time up tries once
+ * more.
+ */
 async function cmdComment(number: number, next: CommentState) {
   try {
-    const write = commentWrite(await gh.all<Comment>(`/repos/${repo}/issues/${number}/comments`), next);
-    if (!write) return console.log(`comment on #${number}: nothing to write`);
-    if (write.id === undefined) await gh.rest("POST", `/repos/${repo}/issues/${number}/comments`, { body: write.body });
-    else await gh.rest("PATCH", `/repos/${repo}/issues/comments/${write.id}`, { body: write.body });
-    console.log(`comment on #${number}: ${next.state} (${write.id === undefined ? "new" : `rewrote ${write.id}`})`);
+    const comments = await gh.all<Comment>(`/repos/${repo}/issues/${number}/comments`);
+    if (next.state === "down") return void (await writeComment(number, comments, next));
+    const pull = await gh.rest<ApiPullFull>("GET", `/repos/${repo}/pulls/${number}`);
+    const { due, told } = discordPlan(comments, pull.labels.map((l) => l.name));
+    const hook = process.env.DISCORD_WEBHOOK_URL;
+    if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（README の「検証ステージ」）`);
+    if (!due || !hook) return void (await writeComment(number, comments, { ...next, discord: told }));
+
+    const reviews = await gh.all<{ user: { login: string } | null; state: string; commit_id: string }>(`/repos/${repo}/pulls/${number}/reviews`);
+    const reviewers = reviewersToTell(
+      (pull.requested_reviewers ?? []).map((u) => u.login),
+      reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id })),
+      pull.head.sha,
+    );
+    for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
+    const { ids, invalid } = parseMentions(process.env.DISCORD_MENTIONS);
+    if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
+    const message = discordMessage({ number, title: pull.title, prUrl: pull.html_url, stageUrl: next.url, reviewers, ids });
+
+    const id = await writeComment(number, comments, { ...next, discord: true });
+    const failed = await postDiscord(hook, message);
+    const named = reviewers.map((r) => (ids.has(r.toLowerCase()) ? `@${r}` : r));
+    if (!failed) return console.log(`Discord: told of #${number}${named.length ? `: ${named.join(", ")} (@ is a mention)` : ", with no one to mention"}`);
+    warn(`#${number} を Discord に知らせられなかった（${failed}）。次に上がったときに、もう一度送る`);
+    if (id !== undefined) {
+      await gh.rest("PATCH", `/repos/${repo}/issues/comments/${id}`, { body: commentBody({ ...next, discord: false }) });
+      console.log(`comment on #${number}: took the Discord mark off`);
+    }
   } catch (e) {
     // The stage is already up or down, and the status says so: the comment must not fail the run.
-    const why = (e instanceof Error ? e.message : String(e)).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
-    console.log(`::warning title=検証ステージ::#${number} のコメントを書けなかった：${why}`);
+    warn(`#${number} のコメントを書けなかった：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

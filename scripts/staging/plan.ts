@@ -101,7 +101,8 @@ const COMMENT = "gasho-staging";
 /** Who writes it: staging.yml uses GITHUB_TOKEN. */
 export const COMMENT_AUTHOR = "github-actions[bot]";
 
-export type CommentState = { state: "up"; sha: string; url: string } | { state: "down"; reason: string };
+/** `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). Going down drops it. */
+export type CommentState = { state: "up"; sha: string; url: string; discord?: boolean } | { state: "down"; reason: string };
 
 export interface Comment {
   id: number;
@@ -118,20 +119,26 @@ export function commentBody(s: CommentState): string {
 - URL: ${s.url}
 - 上がっているコミット: \`${s.sha.slice(0, 7)}\`
 
-Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。`;
+Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。${s.discord ? `\n${DISCORD_MARK}` : ""}`;
 }
 
-const commentState = (c: Comment): CommentState["state"] | undefined =>
+/** The hidden last line of the comment with the link once Discord was told (#706). */
+export const DISCORD_MARK = `<!-- ${COMMENT} discord -->`;
+
+export const commentState = (c: Comment): CommentState["state"] | undefined =>
   new RegExp(`^<!-- ${COMMENT} (up|down) -->`).exec(c.body ?? "")?.[1] as CommentState["state"] | undefined;
+
+/** The bot's one comment: only the bot's own counts, as a person may have quoted or copied it, marker and all. */
+export const botComment = (comments: Comment[]) =>
+  comments.find((c) => c.user?.type === "Bot" && c.user.login === COMMENT_AUTHOR && commentState(c) !== undefined);
 
 /**
  * What to write so that the pull request's comments say `next`: a new comment, the bot's one rewritten, or nothing.
- * Only the bot's own comment counts: a person may have quoted or copied it, marker and all.
  * Going down writes only over a comment that shows the link. So it can be asked any number of times, and it puts right a
  * comment an earlier teardown failed to rewrite.
  */
 export function commentWrite(comments: Comment[], next: CommentState): { id?: number; body: string } | undefined {
-  const mine = comments.find((c) => c.user?.type === "Bot" && c.user.login === COMMENT_AUTHOR && commentState(c) !== undefined);
+  const mine = botComment(comments);
   const body = commentBody(next);
   if (next.state === "down") return mine && commentState(mine) === "up" ? { id: mine.id, body } : undefined;
   if (!mine) return { body };

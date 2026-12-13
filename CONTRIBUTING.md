@@ -211,6 +211,7 @@ Closes 4rtofl/Gasho.Hub#115
 
 親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
 
+- `review:two-approvals` の PR がはじめて上がると（破棄のあとにまた上がったときも）、bot が Discord のチャンネルに、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送ります（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)）。上げ直しでは送りません。メンションされるには、メンテナーに GitHub の名前と Discord のユーザー ID を伝えます
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - その PR がリリースされるときの版で動くので、その PR の Beta 機能も、既定が On ならはじめから有効です（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）。サイドバーの「Beta 機能」で On・Off を切り替えて、両方を確かめられます
