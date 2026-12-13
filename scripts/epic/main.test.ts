@@ -121,6 +121,10 @@ function fake(o: {
   members?: Reply;
   /** The collaborators of every affiliation, for the fallback: COLLABORATORS by default. */
   collaborators?: unknown[];
+  /** The labels Gasho.Epic has (GET labels/<name> is 404 for the others): none by default. */
+  repoLabels?: string[];
+  /** How PATCH labels/<name> (the rename, #711) answers: 200 by default. */
+  rename?: Reply;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -155,7 +159,11 @@ function fake(o: {
     if (path.startsWith("/repos/4rtofl/Gasho.GPUI/pulls/6/files")) return { body: o.files ?? [] };
     if (path.startsWith("/repos/4rtofl/Gasho.GPUI/releases?")) return { body: [{ draft: false }] };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/releases?")) return { body: [{ draft: false }] };
-    if (path.startsWith(`${EPIC}/labels/`)) return { status: 404, body: { message: "Not Found" } };
+    if (path.startsWith(`${EPIC}/labels/`)) {
+      const name = decodeURIComponent(path.slice(`${EPIC}/labels/`.length));
+      if (req.method === "PATCH") return o.rename ?? { body: { name: json.new_name } };
+      return (o.repoLabels ?? []).includes(name) ? { body: { name } } : { status: 404, body: { message: "Not Found" } };
+    }
     if (path === `${EPIC}/labels` || path.startsWith(`${EPIC}/issues/9/labels`)) return { body: [] };
     if (path.startsWith(`${EPIC}/git/ref/heads/epic/`)) return pull ? { body: { object: { sha: NEW } } } : { status: 404, body: { message: "Not Found" } };
     if (path === `${EPIC}/git/commits/${NEW}`) return { body: { sha: NEW, tree: { sha: "0".repeat(40) }, parents: [{ sha: MAIN }], message: "old" } };
@@ -426,49 +434,62 @@ describe("main.ts", () => {
     assert.deepEqual(human.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
   });
 
-  // #619: a `ui-ux` parent waits for two people of the organization, not its author, whatever the bump:*
+  // #619, #711: a `ui-ux` parent waits for one person of the organization, not its author, whatever the bump:*
   const uiux = (o: Partial<Parameters<typeof fake>[0]> = {}, bump = "bump:patch") =>
     fake({ parents: [{ ...issue(73, [bump, "ui-ux"], 1), user: { login: "4rna-y", type: "User" } }], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, files: SMALL, ...o });
   const review = (login: string, state = "APPROVED", commit = NEW, association = "MEMBER") => ({ id: 1, user: { login, type: "User" }, author_association: association, state, commit_id: commit, body: "", submitted_at: "2026-12-11T00:00:00Z" });
   const reviewed = { action: "submitted", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } };
 
-  it("a ui-ux pull request is not routed: review:two-approvals, the people but the author are asked, and bump:patch waits too", async () => {
+  it("a ui-ux pull request is not routed: review:ui-ux, the people but the author are asked, and bump:patch waits too", async () => {
     const gh = uiux();
     const r = await run("workflow_run", ciDone, gh.route, { EPIC_AUTO_REVIEW: "on" });
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:two-approvals"] }]);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:ui-ux"] }]);
+    assert.deepEqual(gh.posted(`${EPIC}/labels`).find((l: any) => l?.name === "review:ui-ux"), {
+      name: "review:ui-ux",
+      color: "5319e7",
+      description: "Epic の PR：起票者以外の Org の人 1 人の Approve で受け入れる（#619・#711）",
+    });
+    assert.deepEqual(gh.patched("/labels/"), [], "nothing to rename");
     assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki", "yu1sh"] }]);
     const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
     assert.equal(status.state, "pending");
-    assert.match(status.description, /^review:two-approvals：今のコミットへの起票者（@4rna-y）以外の Org の人 2 人の Approve を待つ（0\/2）/);
+    assert.equal(status.description, "review:ui-ux：起票者（@4rna-y）以外の Org の人のうち 1 人の、今のコミットへの Approve を待つ（0/1）");
     assert.ok(!r.asked.some((x) => x.includes("/pulls/6/files")), "not routed");
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body, /## レビュー（2 人の Approve）/);
+    assert.match(body, /## レビュー（UI\/UX の変更）/);
+    assert.match(body, /今のコミットにその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.doesNotMatch(body, /2 人|two-approvals`/);
     assert.doesNotMatch(body, /## レビューの振り分け/);
     assert.match(body, /<!-- gasho-epic-two-approvals \{"head":"f{40}","approved":false,"by":\[\]\} -->/);
     assert.equal(r.output, "reviews=[]\napproved=[]\n");
     assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge is on while it waits");
   });
 
-  it("a ui-ux pull request passes on two approvals of the head that count, and hands it on", async () => {
+  it("a ui-ux pull request passes on one approval of the head by either person but the author, and hands it on", async () => {
     // yu1sh is a private member: GitHub may not say MEMBER, but the members say so
-    const gh = uiux({ reviews: [review("totosuki"), review("yu1sh", "APPROVED", NEW, "CONTRIBUTOR")] }, "bump:minor");
-    const r = await run("pull_request_review", reviewed, gh.route);
-    assert.equal(r.code, 0, r.stderr);
-    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
-    assert.deepEqual([status.state, status.description], ["success", "review:two-approvals：@totosuki・@yu1sh が Approve した"]);
-    assert.deepEqual(gh.posted("/requested_reviewers"), []);
-    assert.equal(r.output, 'reviews=[]\napproved=[{"pr":9,"parent":73,"head":"' + NEW + '","by":["totosuki","yu1sh"]}]\n');
-    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body, /"approved":true,"by":\["totosuki","yu1sh"\]/);
+    for (const [who, association] of [["totosuki", "MEMBER"], ["yu1sh", "CONTRIBUTOR"]]) {
+      const gh = uiux({ reviews: [review(who, "APPROVED", NEW, association)] }, "bump:minor");
+      const r = await run("pull_request_review", reviewed, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+      assert.deepEqual([status.state, status.description], ["success", `review:ui-ux：@${who} が Approve した`]);
+      assert.deepEqual(gh.posted("/requested_reviewers"), []);
+      assert.equal(r.output, 'reviews=[]\napproved=[{"pr":9,"parent":73,"head":"' + NEW + `","by":["${who}"]}]\n`);
+      const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+      assert.match(body, new RegExp(`<!-- gasho-epic-two-approvals \\{"head":"f{40}","approved":true,"by":\\["${who}"\\]\\} -->`));
+      assert.match(body, new RegExp(`今のコミットに @${who} が Approve しました。`));
+    }
   });
 
-  it("a ui-ux pull request does not pass on one approval, the author's, an outside collaborator's, or an older commit's", async () => {
+  it("a ui-ux pull request does not pass on none, the author's alone, an outside collaborator's, an older commit's, or with changes requested", async () => {
     for (const reviews of [
-      [review("totosuki")],
-      [review("totosuki"), review("4rna-y")],
-      [review("totosuki"), review("guest", "APPROVED", NEW, "COLLABORATOR")],
-      [review("totosuki"), review("yu1sh", "APPROVED", "c".repeat(40))],
+      [],
+      [review("4rna-y")],
+      [review("guest", "APPROVED", NEW, "COLLABORATOR")],
+      [review("yu1sh", "APPROVED", "c".repeat(40))],
+      [review("totosuki"), review("yu1sh", "CHANGES_REQUESTED")],
+      [review("totosuki"), review("4rna-y", "CHANGES_REQUESTED")],
     ]) {
       const gh = uiux({ reviews });
       const r = await run("pull_request_review", reviewed, gh.route);
@@ -484,9 +505,9 @@ describe("main.ts", () => {
     const gh = uiux({ members, reviews: [review("hidden", "APPROVED", NEW, "CONTRIBUTOR")] });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki", "yu1sh"] }]);
-    const [status] = gh.posted("/statuses/") as { description: string }[];
-    assert.match(status.description, /（1\/2：@hidden）/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [], "approved: no one more is asked");
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.deepEqual([status.state, status.description], ["success", "review:ui-ux：@hidden が Approve した"]);
     assert.ok(r.asked.some((x) => x.startsWith("GET /orgs/4rtofl/members?")), "read the members");
     assert.ok(!r.asked.some((x) => x.includes("/collaborators")), "did not read the collaborators");
     assert.doesNotMatch(r.stdout, /::notice::/);
@@ -536,42 +557,124 @@ describe("main.ts", () => {
   });
 
   it("a ui-ux parent opened by a bot counts anyone of the organization", async () => {
-    const gh = uiux({ parents: [{ ...issue(73, ["bump:patch", "ui-ux"], 1), user: { login: "gasho-triage[bot]", type: "Bot" } }], reviews: [review("4rna-y"), review("totosuki")] });
-    const r = await run("pull_request_review", reviewed, gh.route);
+    for (const who of ["4rna-y", "totosuki"]) {
+      const gh = uiux({ parents: [{ ...issue(73, ["bump:patch", "ui-ux"], 1), user: { login: "gasho-triage[bot]", type: "Bot" } }], reviews: [review(who)] });
+      const r = await run("pull_request_review", reviewed, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+      assert.deepEqual([status.state, status.description], ["success", `review:ui-ux：@${who} が Approve した`]);
+    }
+  });
+
+  // #711: review:two-approvals becomes review:ui-ux. The bot renames the label when Gasho.Epic has no review:ui-ux yet, so
+  // every pull request with it changes at once, and takes the old name off a pull request it reads with it.
+  const OLD_PAIR = { name: "review:two-approvals" };
+  const NEW_PAIR = { name: "review:ui-ux" };
+  const LANE_LABELS = ["review:auto", "review:human"];
+  const pairLabels = (gh: ReturnType<typeof fake>) => ({
+    renamed: gh.asked().filter((w) => w.method === "PATCH" && w.path.startsWith(`${EPIC}/labels/`)),
+    made: (gh.posted(`${EPIC}/labels`) as { name: string }[]).map((l) => l.name),
+    put: gh.posted("/issues/9/labels"),
+    off: gh.asked().filter((w) => w.method === "DELETE").map((w) => w.path),
+  });
+
+  it("renames review:two-approvals to review:ui-ux when only the old one is there, and moves the pull request onto it", async () => {
+    const gh = uiux({ repoLabels: [...LANE_LABELS, OLD_PAIR.name], pull: { draft: false, labels: [OLD_PAIR], requested_reviewers: [] } });
+    const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
-    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const l = pairLabels(gh);
+    assert.deepEqual(l.renamed, [
+      {
+        method: "PATCH",
+        path: `${EPIC}/labels/review%3Atwo-approvals`,
+        body: { new_name: "review:ui-ux", color: "5319e7", description: "Epic の PR：起票者以外の Org の人 1 人の Approve で受け入れる（#619・#711）" },
+      },
+    ]);
+    assert.deepEqual(l.made, [], "renamed, not made");
+    assert.deepEqual(l.put, [{ labels: ["review:ui-ux"] }]);
+    assert.deepEqual(l.off, [`${EPIC}/issues/9/labels/review%3Atwo-approvals`], "the old name does not stay");
+    assert.match(r.stdout, /renamed the label review:two-approvals to review:ui-ux/);
+    assert.match((gh.posted("/statuses/")[0] as { description: string }).description, /^review:ui-ux：/);
+  });
+
+  it("renames nothing when review:ui-ux is there, with the old one or not, and takes the old one off the pull request", async () => {
+    for (const repoLabels of [[...LANE_LABELS, NEW_PAIR.name], [...LANE_LABELS, NEW_PAIR.name, OLD_PAIR.name]]) {
+      const gh = uiux({ repoLabels, pull: { draft: false, labels: [NEW_PAIR, OLD_PAIR], requested_reviewers: [] } });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      const l = pairLabels(gh);
+      assert.deepEqual([l.renamed, l.made, l.put], [[], [], []], JSON.stringify(repoLabels));
+      assert.deepEqual(l.off, [`${EPIC}/issues/9/labels/review%3Atwo-approvals`]);
+    }
+    const settled = uiux({ repoLabels: [...LANE_LABELS, NEW_PAIR.name, OLD_PAIR.name], pull: { draft: false, labels: [NEW_PAIR], requested_reviewers: [] } });
+    assert.equal((await run("workflow_run", ciDone, settled.route)).code, 0);
+    assert.deepEqual(Object.values(pairLabels(settled)), [[], [], [], []], "a pull request with review:ui-ux only is left as it is");
+  });
+
+  it("makes review:ui-ux when neither is there, or when the old one went before the rename", async () => {
+    for (const o of [{ repoLabels: LANE_LABELS }, { repoLabels: [...LANE_LABELS, OLD_PAIR.name], rename: { status: 404, body: { message: "Not Found" } } }]) {
+      const gh = uiux({ ...o, pull: { draft: false, labels: [], requested_reviewers: [] } });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      const l = pairLabels(gh);
+      assert.deepEqual(l.made, ["review:ui-ux"], JSON.stringify(o));
+      assert.deepEqual(l.put, [{ labels: ["review:ui-ux"] }]);
+    }
+  });
+
+  it("goes on when another run made review:ui-ux before the rename, and fails when the App may not rename", async () => {
+    let made = false;
+    const raced = uiux({ repoLabels: [...LANE_LABELS, OLD_PAIR.name], pull: { draft: false, labels: [OLD_PAIR], requested_reviewers: [] } });
+    const route: Route = (req, path, body) => {
+      if (path === `${EPIC}/labels/review%3Atwo-approvals` && req.method === "PATCH") {
+        made = true;
+        return { status: 422, body: { message: "Validation Failed" } };
+      }
+      if (path === `${EPIC}/labels/review%3Aui-ux` && made) return { body: { name: "review:ui-ux" } };
+      return raced.route(req, path, body);
+    };
+    const r = await run("workflow_run", ciDone, route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(pairLabels(raced).made, []);
+    assert.deepEqual(pairLabels(raced).put, [{ labels: ["review:ui-ux"] }]);
+
+    const refused = uiux({ repoLabels: [...LANE_LABELS, OLD_PAIR.name], rename: { status: 403, body: { message: "Resource not accessible by integration" } }, pull: { draft: false, labels: [OLD_PAIR], requested_reviewers: [] } });
+    const f = await run("workflow_run", ciDone, refused.route);
+    assert.notEqual(f.code, 0, "fails as a failure to make the label does");
+    assert.deepEqual(pairLabels(refused).made, [], "does not make a second label next to the old one");
   });
 
   // #677: for now, a `ui-ux` parent whose sub-issues are all in Gasho.GPUI goes on by its bump:*. Skipped once Gasho.GPUI
-  // is off the list: the tests of the two approvals above and below then cover it.
+  // is off the list: the tests of the approvals above and below then cover it.
   const left = { skip: !PAIR_EXEMPT_REPOS.includes("Gasho.GPUI") };
   const gpuiSub = (state: "OPEN" | "CLOSED" = "CLOSED") => ({ ...hubSub(state), repository: { name: "Gasho.GPUI", defaultBranchRef: { name: "main" } } });
-  const PAIR = { name: "review:two-approvals" };
+  const PAIR = NEW_PAIR;
   const OLD_BODY = `<!-- gasho-epic-two-approvals {"head":"${NEW}","approved":false,"by":[]} -->`;
   const gpuiParent = (bump: string, subs = 1, uiux = true) => [{ ...issue(73, uiux ? [bump, "ui-ux"] : [bump], subs), user: { login: "4rna-y", type: "User" } }];
 
-  it("a ui-ux pull request of Gasho.GPUI only moves from two approvals to bump:patch: the label and the old state go", left, async () => {
-    const gh = uiux({ parents: gpuiParent("bump:patch"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR], body: OLD_BODY, requested_reviewers: [{ login: "totosuki" }] } });
+  it("a ui-ux pull request of Gasho.GPUI only moves from the approvals to bump:patch: the label (old names too) and the old state go", left, async () => {
+    const gh = uiux({ parents: gpuiParent("bump:patch"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR, OLD_PAIR], body: OLD_BODY, requested_reviewers: [{ login: "totosuki" }] } });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(gh.asked().filter((w) => w.method === "DELETE").map((w) => w.path), [`${EPIC}/issues/9/labels/review%3Atwo-approvals`]);
+    assert.deepEqual(gh.asked().filter((w) => w.method === "DELETE").map((w) => w.path), [`${EPIC}/issues/9/labels/review%3Aui-ux`, `${EPIC}/issues/9/labels/review%3Atwo-approvals`]);
     assert.deepEqual(gh.posted("/issues/9/labels"), []);
     assert.deepEqual(gh.posted("/requested_reviewers"), []);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので/);
     assert.match(body, /`bump:patch` なので/);
-    assert.doesNotMatch(body, /gasho-epic-two-approvals|## レビュー（2 人/);
+    assert.doesNotMatch(body, /gasho-epic-two-approvals|## レビュー（UI/);
     assert.equal(r.output, "reviews=[]\napproved=[]\n");
   });
 
-  it("a ui-ux pull request of Gasho.GPUI only is routed on bump:minor, and loses review:two-approvals", left, async () => {
-    const gh = uiux({ parents: gpuiParent("bump:minor"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR], body: OLD_BODY } });
+  it("a ui-ux pull request of Gasho.GPUI only is routed on bump:minor, and loses review:ui-ux and its old name", left, async () => {
+    const gh = uiux({ parents: gpuiParent("bump:minor"), subs: [gpuiSub()], pull: { draft: false, labels: [PAIR, OLD_PAIR], body: OLD_BODY } });
     const r = await run("workflow_run", ciDone, gh.route, { EPIC_AUTO_REVIEW: "on" });
     assert.equal(r.code, 0, r.stderr);
     const [{ labels }] = gh.posted("/issues/9/labels") as { labels: string[] }[];
     assert.match(labels[0], /^review:(auto|human)$/);
     assert.equal(gh.asked().filter((w) => w.method === "DELETE" && w.path.endsWith("/review%3Atwo-approvals")).length, 1);
+    assert.equal(gh.asked().filter((w) => w.method === "DELETE" && w.path.endsWith("/review%3Aui-ux")).length, 1);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /## レビューの振り分け/);
     assert.match(body, /`ui-ux` がありますが/);
@@ -579,7 +682,7 @@ describe("main.ts", () => {
     assert.match((gh.posted("/statuses/") as { description: string }[])[0].description, /^review:(auto|human)：/);
   });
 
-  it("a ui-ux pull request keeps two approvals with a sub-issue elsewhere (not planned too), or one that was not read", async () => {
+  it("a ui-ux pull request keeps the approvals with a sub-issue elsewhere (not planned too), or one that was not read", async () => {
     const dropped = { ...hubSub("CLOSED"), number: 7, stateReason: "NOT_PLANNED" };
     for (const [subs, total] of [[[gpuiSub(), hubSub("CLOSED")], 2], [[gpuiSub(), dropped], 2], [[gpuiSub()], 2]] as const) {
       const gh = uiux({ parents: gpuiParent("bump:patch", total), subs: [...subs], pull: { draft: false, labels: [PAIR] } });
@@ -588,12 +691,12 @@ describe("main.ts", () => {
       assert.equal(gh.deleted("/issues/9/labels/").length, 0);
       const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
       assert.equal(status.state, "pending");
-      assert.match(status.description, /^review:two-approvals：/);
+      assert.match(status.description, /^review:ui-ux：/);
       assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /一時的/);
     }
   });
 
-  it("a ui-ux parent with no sub-issue yet says two approvals", async () => {
+  it("a ui-ux parent with no sub-issue yet says it waits for the approvals", async () => {
     const gh = uiux({ parents: [{ ...gpuiParent("bump:patch", 0)[0], body: "### 変更の大きさ\n\npatch（直す・整える。版の z を上げる）\n" }], subs: [], pull: { draft: true } });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
@@ -601,7 +704,13 @@ describe("main.ts", () => {
     assert.match(body, /`ui-ux` があるので、`bump:\*` によらず/);
   });
 
-  it("a bump:patch pull request loses review:two-approvals when ui-ux is taken off its parent", async () => {
+  it("a bump:patch pull request loses review:ui-ux (or its old name) when ui-ux is taken off its parent", async () => {
+    for (const label of [PAIR, OLD_PAIR]) {
+      const gh = uiux({ parents: gpuiParent("bump:patch", 1, false), pull: { draft: false, labels: [label], body: OLD_BODY } });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(gh.asked().filter((w) => w.method === "DELETE").map((w) => w.path), [`${EPIC}/issues/9/labels/${encodeURIComponent(label.name)}`]);
+    }
     const gh = uiux({ parents: gpuiParent("bump:patch", 1, false), pull: { draft: false, labels: [PAIR], body: OLD_BODY } });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);

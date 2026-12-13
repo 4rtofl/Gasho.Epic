@@ -24,8 +24,9 @@
 // handed to the next job (`auto-review`, review.ts) through the step's output `reviews`. With EPIC_AUTO_REVIEW on,
 // review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
 // A parent with the label `ui-ux` (#610) is not routed (pair.ts; #611, #619): whatever its bump:*, its pull request gets
-// `review:two-approvals`, the bot asks the people of the organization but the parent's author for a review, and
-// `epic-acceptance` waits for two of them to approve the head commit. The pull requests with two approvals go to the
+// `review:ui-ux` (`review:two-approvals` until #711), the bot asks the people of the organization but the parent's
+// author for a review, and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of them to approve the head
+// commit. The pull requests with enough approvals go to the
 // steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
 // sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
@@ -62,8 +63,10 @@ import {
   type PullReview,
 } from "./lane.ts";
 import {
+  FORMER_PAIR_LABELS,
   MEMBERS_FALLBACK_NOTICE,
   PAIR_LABEL,
+  hasPairLabel,
   isPairExempt,
   isUiUx,
   orgPeopleOf,
@@ -379,23 +382,55 @@ async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof 
 }
 
 let labelsMade: Promise<void> | undefined;
-/** Makes the labels review:auto, review:human and review:two-approvals when the repository has none yet. */
+/**
+ * Makes the labels review:auto, review:human and review:ui-ux when the repository has none yet. review:ui-ux is made by
+ * renaming a label it had been before (FORMER_PAIR_LABELS, #711), when there is one: GitHub renames it on every pull
+ * request at once, so the staging stage sees no pull request with neither name. A failure to rename fails as one to
+ * make does; a former label gone meanwhile is made anew, and review:ui-ux made meanwhile by another run is fine.
+ */
 const makeLabelsOnce = () =>
   (labelsMade ??= (async () => {
     for (const l of [...Object.values(LANES), PAIR_LABEL]) {
-      try {
-        await app.rest("GET", `${REPO}/labels/${encodeURIComponent(l.name)}`);
-      } catch (e) {
-        if (!isStatus(e, 404)) throw e;
-        await app.rest("POST", `${REPO}/labels`, { name: l.name, color: l.color, description: l.description });
-        console.log(`made the label ${l.name}`);
-      }
+      if (await labelExists(l.name)) continue;
+      if (l === PAIR_LABEL && (await renameFormerPairLabel())) continue;
+      await app.rest("POST", `${REPO}/labels`, { name: l.name, color: l.color, description: l.description });
+      console.log(`made the label ${l.name}`);
     }
   })());
 
-/** Puts the lane's label on the pull request (review:auto, review:human or review:two-approvals) and takes the others off. */
+async function labelExists(name: string): Promise<boolean> {
+  try {
+    await app.rest("GET", `${REPO}/labels/${encodeURIComponent(name)}`);
+    return true;
+  } catch (e) {
+    if (!isStatus(e, 404)) throw e;
+    return false;
+  }
+}
+
+/** Renames the first former name of PAIR_LABEL the repository has to PAIR_LABEL (#711). Whether PAIR_LABEL is there now. */
+async function renameFormerPairLabel(): Promise<boolean> {
+  for (const old of FORMER_PAIR_LABELS) {
+    if (!(await labelExists(old))) continue;
+    try {
+      await app.rest("PATCH", `${REPO}/labels/${encodeURIComponent(old)}`, { new_name: PAIR_LABEL.name, color: PAIR_LABEL.color, description: PAIR_LABEL.description });
+    } catch (e) {
+      if (isStatus(e, 404)) continue; // gone meanwhile
+      if (isStatus(e, 422) && (await labelExists(PAIR_LABEL.name))) return true; // made meanwhile
+      throw e;
+    }
+    console.log(`renamed the label ${old} to ${PAIR_LABEL.name}`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Puts the lane's label on the pull request (review:auto, review:human or review:ui-ux) and takes the others off, and
+ * the former names of review:ui-ux (#711).
+ */
 async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: boolean) {
-  const all = [LANES.auto.name, LANES.human.name, PAIR_LABEL.name];
+  const all = [LANES.auto.name, LANES.human.name, PAIR_LABEL.name, ...FORMER_PAIR_LABELS];
   const want = lane === "pair" ? PAIR_LABEL.name : LANES[lane].name;
   const others = all.filter((l) => l !== want && labels.includes(l));
   if (labels.includes(want) && others.length === 0) return;
@@ -416,17 +451,23 @@ async function takeOff(pr: Pull, label: string) {
 }
 
 /**
- * Takes review:two-approvals off a pull request that does not wait for two people and got no lane (setLane takes it off
- * otherwise): its parent is left out of them (#677) or has no `ui-ux` any more, and is bump:patch or not all on main.
+ * Takes review:ui-ux (and its former names, #711) off a pull request that does not wait for its approvals and got no
+ * lane (setLane takes it off otherwise): its parent is left out of them (#677) or has no `ui-ux` any more, and is
+ * bump:patch or not all on main.
  */
 async function dropPairLabel(pr: Pull, dryRun: boolean) {
-  if (!(pr.labels ?? []).some((l) => l.name === PAIR_LABEL.name)) return;
-  if (dryRun) return console.log(`would take ${PAIR_LABEL.name} off #${pr.number}`);
-  await takeOff(pr, PAIR_LABEL.name);
-  console.log(`took ${PAIR_LABEL.name} off #${pr.number}`);
+  const names = (pr.labels ?? []).map((l) => l.name).filter((l) => hasPairLabel([l]));
+  for (const name of names) {
+    if (dryRun) {
+      console.log(`would take ${name} off #${pr.number}`);
+      continue;
+    }
+    await takeOff(pr, name);
+    console.log(`took ${name} off #${pr.number}`);
+  }
 }
 
-// ---- Two approvals for a `ui-ux` parent (#619; pair.ts) ----
+// ---- The approvals for a `ui-ux` parent (#619, #711; pair.ts) ----
 
 let orgPeople: Promise<OrgPeople> | undefined;
 /**
@@ -452,7 +493,7 @@ const orgPeopleOnce = () =>
     return orgPeopleOf(all, outside);
   })());
 
-/** The Epic pull requests that two people approved, for the steps after this one (#614). */
+/** The Epic pull requests that NEEDED people approved, for the steps after this one (#614). */
 const approvedQueue: { pr: number; parent: number; head: string; by: string[] }[] = [];
 
 interface PairOutcome {
@@ -463,7 +504,7 @@ interface PairOutcome {
   state: PairState;
 }
 
-/** Reads the approvals of the head commit that count, and puts review:two-approvals on. */
+/** Reads the approvals of the head commit that count, and puts review:ui-ux on. */
 async function pairOf(parent: Issue, pr: Pull, head: string, dryRun: boolean): Promise<PairOutcome> {
   const author: Author = { login: parent.user?.login ?? "", type: parent.user?.type ?? "" };
   const people = await orgPeopleOnce();
@@ -650,7 +691,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
-  // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: two people approve it (#619), unless its
+  // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: people approve it (#619), unless its
   // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
   const subRepos = subs.map((s) => s.repo);
   const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
@@ -765,7 +806,7 @@ function summary(lines: string[]) {
 }
 
 /**
- * Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), and those two people
+ * Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), and those NEEDED people
  * approved (`approved`, for #614), as JSON lists.
  */
 function writeReviewQueue() {

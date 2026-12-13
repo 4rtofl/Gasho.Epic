@@ -122,7 +122,7 @@ const comment = (comments: Comment[], args: string[], fail?: string) =>
 const upTold = (comments: Comment[], o: { pull?: Partial<Pull>; status?: number; mentions?: string; fail?: string; sha?: string } = {}) => {
   const discord: Discord | undefined = o.status === undefined ? undefined : { status: o.status, posts: [] };
   const mentions: Record<string, string> = o.mentions === undefined ? {} : { DISCORD_MENTIONS: o.mentions };
-  return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...up(o.sha)], mentions, { ...PULL, labels: ["staging", "review:two-approvals"], ...o.pull }, discord).then((r) => ({ ...r, posts: discord?.posts ?? [] }));
+  return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...up(o.sha)], mentions, { ...PULL, labels: ["staging", "review:ui-ux"], ...o.pull }, discord).then((r) => ({ ...r, posts: discord?.posts ?? [] }));
 };
 /** The log, with the ::add-mask:: lines (which the runner does not show) taken out. */
 const shownLog = (stdout: string) => stdout.split("\n").filter((l) => !l.startsWith("::add-mask::")).join("\n");
@@ -224,7 +224,11 @@ describe("main.ts comment up: Discord (#706)", () => {
     assert.deepEqual((await upTold(comments, { status: 204 })).writes, ["PATCH 2", "discord 204"]);
     assert.deepEqual((await upTold(comments, { status: 204 })).writes, []);
   });
-  it("does not tell of a pull request without review:two-approvals", async () => {
+  it("tells of a pull request with the old name review:two-approvals too (#711)", async () => {
+    const r = await upTold([], { pull: { labels: ["staging", "review:two-approvals"] }, status: 204 });
+    assert.deepEqual(r.writes, ["POST", "discord 204"]);
+  });
+  it("does not tell of a pull request without review:ui-ux", async () => {
     const comments: Comment[] = [];
     const r = await upTold(comments, { pull: { labels: ["staging"] }, status: 204 });
     assert.deepEqual(r.writes, ["POST"]);

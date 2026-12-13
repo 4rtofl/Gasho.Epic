@@ -2,6 +2,8 @@
 // where each submodule should point, whether `epic-acceptance` passes, and what the bot writes. main.ts does the rest.
 // Tested in plan.test.ts.
 
+import { NEEDED } from "./pair.ts";
+
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
 /** The commit status that says a parent's work is all on main; the ruleset on main requires it. */
@@ -286,9 +288,9 @@ export function prBody(
   series?: SeriesChange,
   bump?: string,
   lane?: LaneText,
-  /** A `ui-ux` parent's pull request (pair.ts, #619): two people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
+  /** A `ui-ux` parent's pull request (pair.ts, #619): NEEDED people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
   pair?: { section?: string },
-  /** Why a `ui-ux` parent's pull request does not wait for two people (pairExemptNote in pair.ts, #677). */
+  /** Why a `ui-ux` parent's pull request does not wait for the approvals (pairExemptNote in pair.ts, #677). */
   pairExempt?: string,
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
@@ -324,7 +326,7 @@ export function prBody(
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(
-      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今のコミットにその 2 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今のコミットにその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
     );
   } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {

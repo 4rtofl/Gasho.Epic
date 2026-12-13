@@ -14,7 +14,7 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
 7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
-図にすると、次のようになります。橙は人（エージェントも含む）がすること、青は bot がすることです。Gasho.Epic 自身の PR（`epic/` のブランチ以外）や `hold` などの例外は、図には入れず、下の各節に書いています。図の「Gasho.GPUI だけ」は、sub-issue がすべて Gasho.GPUI にある親のことで、2 人の Approve から一時的に外しています（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)。下の「[Epic の PR](#epic-の-pr)」）。
+図にすると、次のようになります。橙は人（エージェントも含む）がすること、青は bot がすることです。Gasho.Epic 自身の PR（`epic/` のブランチ以外）や `hold` などの例外は、図には入れず、下の各節に書いています。図の「Gasho.GPUI だけ」は、sub-issue がすべて Gasho.GPUI にある親のことで、`review:ui-ux` の Approve から一時的に外しています（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)。下の「[Epic の PR](#epic-の-pr)」）。
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,7 @@ flowchart TD
   autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進める"]:::bot
   undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき"]:::bot
   askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon の sub-issue があれば、検証ステージにも上げる"]:::bot
-  approveTwo["触って確かめ、起票者以外の 2 人が Approve する"]:::person
+  approveTwo["触って確かめ、起票者以外の 1 人が Approve する"]:::person
   checkOnly["必須のチェックだけを見る"]:::bot
   routeReview["決まった規則で振り分ける"]:::bot
   autoReview["Claude の自動レビューが approve する"]:::bot
@@ -83,7 +83,7 @@ Issue が立つと、bot（AI は呼ばない）が、答えから次のラベ�
 | patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
 | nitpick | `bump:patch` | Task | 付けない |
 
-- UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめ（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）、起票者以外の Org の人 2 人の Approve でマージします（下の「[Epic の PR](#epic-の-pr)」）。一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても 2 人の Approve を待ちません（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）
+- UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめ（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）、起票者以外の Org の人 1 人の Approve でマージします（[#711](https://github.com/4rtofl/Gasho.Epic/issues/711)。下の「[Epic の PR](#epic-の-pr)」）。一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があってもその Approve を待ちません（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）
 - `bump:major` は選択肢に置きません。要るときは、人がラベルを付け替えます
 - Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます（#263）。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
 
@@ -193,8 +193,8 @@ Closes 4rtofl/Gasho.Hub#115
 親の Issue が立つと、bot が Gasho.Epic にブランチ `epic/<親の番号>` の PR（Epic の PR）を開きます。sub PR がマージされるたびに、bot が submodule をそのマージのコミットに進めます。`epic/<親の番号>` は bot が作り直すので、手で push しません。
 
 - ステータス `epic-acceptance` は、sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります
-- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:two-approvals` を付けます。`epic-acceptance` は、親の Issue を立てた人以外の Org の人 2 人の Approve が、今のコミットに付くと通ります。bot は、起票者以外の Org の人にレビューを依頼します。起票者の Approve は数えません（起票者が bot なら、誰の Approve も数えます）。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。head が変わったら Approve し直し、Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
-- 一時的な扱いとして、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても 2 人の Approve を待たず、下の `ui-ux` の無い PR と同じに進みます（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。`bump:patch` なら、人が見ずにマージされます。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、2 人の Approve のままです。元に戻すには、`scripts/epic/pair.ts` の `PAIR_EXEMPT_REPOS` から `"Gasho.GPUI"` の行を消し、この扱いを書いた文と図を直します
+- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:ui-ux` を付けます（#711 までの名前は `review:two-approvals` で、bot が名前を変えます）。`epic-acceptance` は、親の Issue を立てた人以外の Org の人のうち 1 人の Approve が、今のコミットに付くと通ります。bot は、起票者以外の Org の人にレビューを依頼します。起票者の Approve は数えません（起票者が bot なら、誰の Approve も数えます）。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。head が変わったら Approve し直し、Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
+- 一時的な扱いとして、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `review:ui-ux` の Approve を待たず、下の `ui-ux` の無い PR と同じに進みます（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。`bump:patch` なら、人が見ずにマージされます。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、`review:ui-ux` の Approve を待ちます。元に戻すには、`scripts/epic/pair.ts` の `PAIR_EXEMPT_REPOS` から `"Gasho.GPUI"` の行を消し、この扱いを書いた文と図を直します
 - `ui-ux` が無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェックが通ると、人が見ずにマージされます
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で、自動レビュー（`review:auto`）か人のレビュー（`review:human`）に振り分けます。`review:human` では、[`.github/CODEOWNERS`](.github/CODEOWNERS) の人の、今のコミットへの Approve が要ります。`review:auto` では、Claude の自動レビューが approve すると通ります（自動の側を有効にするまでは、`review:human` と同じく Approve を待ちます）
@@ -211,13 +211,13 @@ Closes 4rtofl/Gasho.Hub#115
 
 親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
 
-- `review:two-approvals` の PR がはじめて上がると（破棄のあとにまた上がったときも）、bot が Discord のチャンネルに、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送ります（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)）。上げ直しでは送りません。メンションされるには、メンテナーに GitHub の名前と Discord のユーザー ID を伝えます
+- `review:ui-ux` の PR がはじめて上がると（破棄のあとにまた上がったときも）、bot が Discord のチャンネルに、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送ります（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)）。上げ直しでは送りません。メンションされるには、メンテナーに GitHub の名前と Discord のユーザー ID を伝えます
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - その PR がリリースされるときの版で動くので、その PR の Beta 機能も、既定が On ならはじめから有効です（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）。サイドバーの「Beta 機能」で On・Off を切り替えて、両方を確かめられます
 - 15 分触らないと休みます。「休止中」が出たら「再開する」で起こします。枠が埋まっているときは、順番を待ちます
 - 入れるのは、許可の一覧に Discord のユーザー ID が載っている人だけです。載っていなければ、メンテナーに ID を伝えます
-- 今のコミットに 2 人の Approve がそろうか、PR が閉じると、検証ステージから消えます。bot のコメントは「破棄しました」と理由に書き換わり、URL が消えます
+- 今のコミットに Approve がそろうか、PR が閉じると、検証ステージから消えます。bot のコメントは「破棄しました」と理由に書き換わり、URL が消えます
 
 仕組みと、動かすのに要る鍵は、README の「[検証ステージ](README.md#検証ステージ)」にあります。
 

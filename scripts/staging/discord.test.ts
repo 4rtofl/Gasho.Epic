@@ -4,7 +4,7 @@ import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, r
 import { commentBody, type Comment, type CommentState } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
-const PAIR = "review:two-approvals";
+const PAIR = "review:ui-ux";
 const bot = { login: "github-actions[bot]", type: "Bot" };
 const up: CommentState = { state: "up", sha: HEAD, url: "https://stage.example/7/" };
 const by = (body: string, user: Comment["user"] = bot, id = 1): Comment => ({ id, body, user });
@@ -20,7 +20,12 @@ describe("discordPlan", () => {
   it("tells once over a comment from before #706, with no mark", () => {
     assert.deepEqual(discordPlan([by(commentBody(up))], [PAIR]), { due: true, told: false });
   });
-  it("never tells of a pull request without review:two-approvals, but keeps a mark it has", () => {
+  it("reads review:ui-ux, and the old name review:two-approvals too (#711)", () => {
+    assert.equal(discordPlan([], ["staging", "review:ui-ux"]).due, true);
+    assert.equal(discordPlan([], ["staging", "review:two-approvals"]).due, true);
+    assert.equal(discordPlan([], ["staging", "ui-ux", "review:human"]).due, false);
+  });
+  it("never tells of a pull request without review:ui-ux, but keeps a mark it has", () => {
     assert.deepEqual(discordPlan([], ["staging"]), { due: false, told: false });
     assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], ["staging"]), { due: false, told: true });
   });

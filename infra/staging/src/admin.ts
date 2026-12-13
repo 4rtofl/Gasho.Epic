@@ -93,7 +93,7 @@ function deploymentsPart(l: Listing, repo: string): string {
     });
   return `<h2>デプロイ</h2>
 ${table(`<th>PR</th><th>sha</th><th>上げた時刻（日本時間）</th><th>状態</th><th class="num">起きていた時間の合計</th><th>操作</th>`, rows)}
-<p class="muted">破棄すると受付から消え、枠が空きます。R2 のビルドは消しません（PR が閉じるか 2 人の Approve がそろうと、workflow が消します）。head が変わると、また上がります。</p>`;
+<p class="muted">破棄すると受付から消え、枠が空きます。R2 のビルドは消しません（PR が閉じるか Approve がそろうと、workflow が消します）。head が変わると、また上がります。</p>`;
 }
 
 function costsPart(v: CostView): string {

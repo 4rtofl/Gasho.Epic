@@ -1,7 +1,7 @@
-// The message to Discord when a `review:two-approvals` Epic pull request goes up on the stage (#706), with no GitHub or
+// The message to Discord when a `review:ui-ux` Epic pull request goes up on the stage (#706), with no GitHub or
 // Discord in it: main.ts reads, writes the comment and posts.
 //
-// - When: the pull request has `review:two-approvals`, and the bot's comment with the link (#664) does not carry the
+// - When: the pull request has `review:ui-ux` (or its former name `review:two-approvals`, #711), and the bot's comment with the link (#664) does not carry the
 //   mark that it was told (DISCORD_MARK). Going up again keeps the mark, so a new commit tells no one. Going down
 //   rewrites the comment without it, so the next time up tells again. A comment with the link from before #706 has no
 //   mark: the next time up tells once.
@@ -9,7 +9,7 @@
 //   STAGING_DISCORD_MENTIONS are mentioned; the rest are written by their GitHub name.
 // - Only those mentioned are notified (allowed_mentions), whatever the title says.
 
-import { PAIR_LABEL } from "../epic/pair.ts";
+import { PAIR_LABEL, hasPairLabel } from "../epic/pair.ts";
 import { botComment, commentState, DISCORD_MARK, type Comment } from "./plan.ts";
 
 export { DISCORD_MARK, PAIR_LABEL };
@@ -25,10 +25,10 @@ export interface DiscordPlan {
   told: boolean;
 }
 
-/** Whether going up now tells Discord: a `review:two-approvals` pull request, not told while it has been up. */
+/** Whether going up now tells Discord: a `review:ui-ux` pull request, not told while it has been up. */
 export function discordPlan(comments: Comment[], labels: string[]): DiscordPlan {
   const told = discordTold(botComment(comments));
-  return { due: labels.includes(PAIR_LABEL.name) && !told, told };
+  return { due: hasPairLabel(labels) && !told, told };
 }
 
 /**

@@ -5,7 +5,7 @@
 //   puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it a target, and
 //   `staging:skip` to take it off (the bot never puts `staging:skip` on).
 // - deploy: a target that is not a draft (the bot took the draft off, or the head moved). The build of the head goes up.
-// - teardown: two people approved the head commit (#611: the hidden comment of the pull request's body), the pull
+// - teardown: the head commit got its approvals (#611, #711: the hidden comment of the pull request's body), the pull
 //   request closed, or it is no longer a target (`staging:skip`, or a person took `staging` off). The deployment and its
 //   builds in R2 go.
 // - none: a draft, or not a target and never put up.
@@ -61,7 +61,7 @@ export const autoTarget = (parent: Parent) =>
 
 // ---- What #611 writes in the body (scripts/epic/pair.ts) ----
 
-/** Two people approved this very head commit. */
+/** The people pair.ts waits for (NEEDED) approved this very head commit. */
 export function approvedHead(pr: Pick<PullRequest, "body" | "headSha">): boolean {
   const s = parsePairState(pr.body);
   return !!s && s.approved && s.head === pr.headSha;
@@ -78,7 +78,7 @@ export function plan(pr: PullRequest, parent: Parent | undefined): Plan {
   if (pr.state === "closed") return { action: "teardown", reason: "PR が閉じた", addLabel: false };
   if (skip) return { action: "teardown", reason: `\`${SKIP_LABEL}\` が付いている`, addLabel: false };
   if (!target) return { action: "teardown", reason: "対象でない（`ui-ux` で画面のリポジトリに sub-issue がある親でも、`staging` が付いてもいない）", addLabel: false };
-  if (approvedHead(pr)) return { action: "teardown", reason: "今のコミットに 2 人の Approve がそろった", addLabel };
+  if (approvedHead(pr)) return { action: "teardown", reason: "今のコミットに Approve がそろった", addLabel };
   if (pr.draft) return { action: "none", reason: "Draft のあいだは上げない", addLabel };
   return { action: "deploy", reason: auto ? "`ui-ux` の親で、画面のリポジトリに sub-issue がある" : "`staging` が付いている", addLabel };
 }

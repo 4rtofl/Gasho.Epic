@@ -69,8 +69,8 @@ describe("plan", () => {
     assert.deepEqual(plan(pr({ labels: ["staging", "staging:skip"] }), parent()), { action: "teardown", reason: "`staging:skip` が付いている", addLabel: false });
     assert.equal(plan(pr({ labels: ["staging:skip"] }), parent()).addLabel, false);
   });
-  it("tears down when two approved the head, or the pull request closed", () => {
-    assert.equal(plan(pr({ labels: ["staging"], body: pair({}) }), parent()).action, "teardown");
+  it("tears down when the head got its approvals (one person since #711), or the pull request closed", () => {
+    assert.deepEqual(plan(pr({ labels: ["staging"], body: pair({ by: ["yu1sh"] }) }), parent()), { action: "teardown", reason: "今のコミットに Approve がそろった", addLabel: false });
     assert.equal(plan(pr({ labels: ["staging"], body: pair({ head: "c".repeat(40) }) }), parent()).action, "deploy");
     assert.equal(plan(pr({ state: "closed", labels: ["staging"] }), parent()).action, "teardown");
     assert.equal(plan(pr({ state: "closed", draft: true }), parent()).action, "teardown");
