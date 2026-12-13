@@ -1,4 +1,5 @@
-// Runs `main.ts comment` and teardown.sh against a fake GitHub API (#664); curl, aws and jq are stand-ins on the PATH.
+// Runs `main.ts comment` and teardown.sh against a fake GitHub API (#664) and a fake Discord webhook (#706); curl, aws and
+// jq are stand-ins on the PATH.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -17,8 +18,26 @@ const BOT = { login: "github-actions[bot]", type: "Bot" };
 const person = (id: number, body = "見ました"): Comment => ({ id, body, user: { login: "4rna-y", type: "User" } });
 const shown = (id: number, sha = SHA): Comment => ({ id, body: commentBody({ state: "up", sha, url: URL }), user: BOT });
 
-/** A pull request #7 with these comments. `fail` is the method whose comment requests answer 403. */
-async function withGitHub(comments: Comment[], fail: string | undefined, command: string, args: string[], extra: Record<string, string> = {}) {
+/** Pull request #7 as GitHub tells it. */
+interface Pull {
+  labels: string[];
+  title: string;
+  requested: string[];
+  reviews: { user: string; state: string; commit: string }[];
+}
+const PULL: Pull = { labels: ["staging"], title: "画面を直す", requested: [], reviews: [] };
+
+/** What Discord answers the webhook, and what it was sent. */
+interface Discord {
+  status: number;
+  posts: { content: string; allowed_mentions: { parse: string[]; users: string[] } }[];
+}
+
+/**
+ * A pull request #7 with these comments. `fail` is the method whose comment requests answer 403. With `discord`, the
+ * webhook is DISCORD_WEBHOOK_URL (on the same server, under /discord/).
+ */
+async function withGitHub(comments: Comment[], fail: string | undefined, command: string, args: string[], extra: Record<string, string> = {}, pull: Pull = PULL, discord?: Discord) {
   const writes: string[] = [];
   const statuses: { state: string; description: string }[] = [];
   const server = createServer((req, res) => {
@@ -31,6 +50,28 @@ async function withGitHub(comments: Comment[], fail: string | undefined, command
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(value));
       };
+      if (url.pathname.startsWith("/discord/") && discord && req.method === "POST") {
+        discord.posts.push(body);
+        writes.push(`discord ${discord.status}`);
+        res.writeHead(discord.status, { "content-type": "application/json" });
+        return res.end(discord.status < 300 ? "" : JSON.stringify({ message: "You are being rate limited.", retry_after: 1 }));
+      }
+      if (req.method === "GET" && url.pathname === `${REPO}/pulls/7`) {
+        return reply(200, {
+          number: 7,
+          state: "open",
+          draft: false,
+          body: "",
+          title: pull.title,
+          html_url: "https://github.com/4rtofl/Gasho.Epic/pull/7",
+          labels: pull.labels.map((name) => ({ name })),
+          requested_reviewers: pull.requested.map((login) => ({ login })),
+          head: { ref: "epic/1", sha: SHA, repo: { full_name: "4rtofl/Gasho.Epic" } },
+        });
+      }
+      if (req.method === "GET" && url.pathname === `${REPO}/pulls/7/reviews`) {
+        return reply(200, url.searchParams.get("page") === "1" ? pull.reviews.map((r) => ({ user: { login: r.user }, state: r.state, commit_id: r.commit })) : []);
+      }
       if (url.pathname.startsWith(`${REPO}/statuses/`)) {
         statuses.push(body);
         writes.push("status");
@@ -45,7 +86,7 @@ async function withGitHub(comments: Comment[], fail: string | undefined, command
       if (req.method === "POST" && url.pathname === `${REPO}/issues/7/comments`) {
         comments.push({ id: 9000, body: body.body, user: BOT });
         writes.push("POST");
-        return reply(201, {});
+        return reply(201, { id: 9000 });
       }
       const id = new RegExp(`^${REPO}/issues/comments/(\\d+)$`).exec(url.pathname)?.[1];
       const target = comments.find((c) => c.id === Number(id));
@@ -58,9 +99,11 @@ async function withGitHub(comments: Comment[], fail: string | undefined, command
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const env = {
     PATH: process.env.PATH,
-    GITHUB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    GITHUB_API_URL: origin,
+    ...(discord ? { DISCORD_WEBHOOK_URL: `${origin}/discord/${HOOK_SECRET}` } : {}),
     GITHUB_REPOSITORY: "4rtofl/Gasho.Epic",
     GH_TOKEN: "t",
     ...extra,
@@ -72,8 +115,17 @@ async function withGitHub(comments: Comment[], fail: string | undefined, command
   return { ...result, writes, statuses };
 }
 
+const HOOK_SECRET = "1234/hook-token-xyz";
 const comment = (comments: Comment[], args: string[], fail?: string) =>
   withGitHub(comments, fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...args]);
+/** `comment 7 up` with Discord (a webhook that answers `status`, or none) and STAGING_DISCORD_MENTIONS. */
+const upTold = (comments: Comment[], o: { pull?: Partial<Pull>; status?: number; mentions?: string; fail?: string; sha?: string } = {}) => {
+  const discord: Discord | undefined = o.status === undefined ? undefined : { status: o.status, posts: [] };
+  const mentions: Record<string, string> = o.mentions === undefined ? {} : { DISCORD_MENTIONS: o.mentions };
+  return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...up(o.sha)], mentions, { ...PULL, labels: ["staging", "review:two-approvals"], ...o.pull }, discord).then((r) => ({ ...r, posts: discord?.posts ?? [] }));
+};
+/** The log, with the ::add-mask:: lines (which the runner does not show) taken out. */
+const shownLog = (stdout: string) => stdout.split("\n").filter((l) => !l.startsWith("::add-mask::")).join("\n");
 const up = (sha = SHA) => ["up", sha, "https://stage.example/"];
 
 /** teardown.sh, with a front desk that had the pull request or not, and no builds in R2. */
@@ -139,5 +191,91 @@ describe("teardown.sh", () => {
     assert.equal(r.statuses[0].state, "success");
     assert.match(r.stdout, /^::warning /m);
     assert.deepEqual((await teardown(comments, false)).writes, ["PATCH 2"]);
+  });
+});
+
+describe("main.ts comment up: Discord (#706)", () => {
+  const MENTIONS = "Totosuki=111111111111111111, yu1sh=222222222222222222";
+  const pair = { requested: ["totosuki", "yu1sh", "carol"] };
+
+  it("tells once the first time up, mentioning only who is asked and has not approved; not again going up", async () => {
+    const comments: Comment[] = [];
+    const reviews = [{ user: "yu1sh", state: "APPROVED", commit: SHA }];
+    const r = await upTold(comments, { pull: { ...pair, reviews }, status: 204, mentions: MENTIONS });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(r.writes, ["POST", "discord 204"]);
+    assert.equal(r.posts.length, 1);
+    assert.match(r.posts[0].content, /^レビューをお願いします：<@111111111111111111> carol\n#7 画面を直す\nステージ：<https:\/\/stage\.example\/7\/>\nPR：<https:\/\/github\.com\/4rtofl\/Gasho\.Epic\/pull\/7>$/);
+    assert.deepEqual(r.posts[0].allowed_mentions, { parse: [], users: ["111111111111111111"] });
+    assert.match(comments[0].body ?? "", /\n<!-- gasho-staging discord -->$/);
+    const again = await upTold(comments, { pull: pair, status: 204, mentions: MENTIONS, sha: NEXT });
+    assert.deepEqual(again.writes, ["PATCH 9000"]);
+    assert.match(comments[0].body ?? "", /b{7}[\s\S]*\n<!-- gasho-staging discord -->$/);
+  });
+  it("tells again when it goes up after a teardown", async () => {
+    const comments: Comment[] = [{ id: 2, body: commentBody({ state: "up", sha: SHA, url: URL, discord: true }), user: BOT }];
+    assert.deepEqual((await comment(comments, ["down", "PR が閉じた"])).writes, ["PATCH 2"]);
+    assert.doesNotMatch(comments[0].body ?? "", /discord/);
+    const r = await upTold(comments, { status: 204 });
+    assert.deepEqual(r.writes, ["PATCH 2", "discord 204"]);
+  });
+  it("tells once over a comment with the link from before #706", async () => {
+    const comments = [shown(2)];
+    assert.deepEqual((await upTold(comments, { status: 204 })).writes, ["PATCH 2", "discord 204"]);
+    assert.deepEqual((await upTold(comments, { status: 204 })).writes, []);
+  });
+  it("does not tell of a pull request without review:two-approvals", async () => {
+    const comments: Comment[] = [];
+    const r = await upTold(comments, { pull: { labels: ["staging"] }, status: 204 });
+    assert.deepEqual(r.writes, ["POST"]);
+    assert.doesNotMatch(comments[0].body ?? "", /discord/);
+  });
+  it("mentions no one when no one is asked, and writes by name who is not in the mentions", async () => {
+    const none = await upTold([], { status: 204, mentions: MENTIONS });
+    assert.match(none.posts[0].content, /^レビューをお願いします\n/);
+    assert.deepEqual(none.posts[0].allowed_mentions, { parse: [], users: [] });
+    const named = await upTold([], { pull: pair, status: 204 });
+    assert.match(named.posts[0].content, /^レビューをお願いします：totosuki yu1sh carol\n/);
+    assert.deepEqual(named.posts[0].allowed_mentions.users, []);
+  });
+  it("notifies no one of @everyone in the title", async () => {
+    const r = await upTold([], { pull: { ...pair, title: "@everyone @here <@333> <@&444>" }, status: 204, mentions: MENTIONS });
+    assert.doesNotMatch(r.posts[0].content, /@everyone|@here|<@3|<@&/);
+    assert.deepEqual(r.posts[0].allowed_mentions, { parse: [], users: ["111111111111111111", "222222222222222222"] });
+  });
+  it("only warns when Discord refuses, and tries again the next time up", async () => {
+    for (const status of [429, 500]) {
+      const comments: Comment[] = [];
+      const r = await upTold(comments, { pull: pair, status, mentions: MENTIONS });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(r.writes, ["POST", `discord ${status}`, "PATCH 9000"]);
+      assert.match(r.stdout, new RegExp(`^::warning title=検証ステージ::#7 を Discord に知らせられなかった（HTTP ${status}）`, "m"));
+      assert.doesNotMatch(comments[0].body ?? "", /discord/);
+      assert.match(comments[0].body ?? "", /https:\/\/stage\.example\/7\//);
+      assert.deepEqual((await upTold(comments, { pull: pair, status: 204, mentions: MENTIONS })).writes, ["PATCH 9000", "discord 204"]);
+    }
+  });
+  it("tells no one when the comment cannot be written, so a new commit does not tell again and again", async () => {
+    const r = await upTold([], { status: 204, fail: "POST" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(r.writes, []);
+    assert.match(r.stdout, /^::warning title=検証ステージ::#7 のコメントを書けなかった/m);
+  });
+  it("skips with a notice and writes no mark while there is no webhook", async () => {
+    const comments: Comment[] = [];
+    const r = await upTold(comments, { mentions: MENTIONS });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(r.writes, ["POST"]);
+    assert.match(r.stdout, /^::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無い/m);
+    assert.doesNotMatch(comments[0].body ?? "", /discord/);
+  });
+  it("shows neither the webhook nor a Discord ID in the log", async () => {
+    for (const status of [204, 429]) {
+      const r = await upTold([], { pull: pair, status, mentions: `${MENTIONS} bad=12x` });
+      const log = shownLog(r.stdout) + r.stderr;
+      for (const secret of [HOOK_SECRET, "hook-token", "/discord/", "111111111111111111", "222222222222222222", "12x"]) assert.ok(!log.includes(secret), `${secret} in the log:\n${log}`);
+      assert.match(r.stdout, /^::add-mask::111111111111111111$/m);
+      assert.match(log, /bad の ID が数字だけでない/);
+    }
   });
 });

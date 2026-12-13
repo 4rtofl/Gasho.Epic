@@ -7,7 +7,10 @@
 #   - teardown（PR が閉じた・`staging:skip`・対象でなくなった・今のコミットに 2 人の Approve がそろった）：受付から消し、R2 の
 #     pr/<番号>/ を消す。上がっていたときだけ、`staging` を「破棄した」にする。bot のコメントに
 #     リンクが出ていれば、「破棄した」と理由に書き換える
-#   コメントに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
+#     `review:two-approvals`（#619）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルに
+#     Webhook で、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送る（#706。
+#     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない
+#   コメントや Discord への知らせに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
 # - Epic（epic.yml）が終わったら：2 人の Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する
 # - 手で動かす（PR の番号を入れる）：その PR を判定し直し、破棄だけをする（上げるのは Staging build のあと）
@@ -21,7 +24,10 @@
 #   STAGING_R2_ENDPOINT：https://<アカウントの ID>.r2.cloudflarestorage.com
 #   STAGING_NOTIFY_TOKEN：入口の Worker の secret NOTIFY_TOKEN と同じ値
 # と、リポジトリの変数 STAGING_URL（入口の Worker の origin。例：https://<ホスト名>）。どれかが無いあいだは、落ちずに飛ばし、
-# notice を出す。
+# notice を出す。Discord への知らせ（#706）は、別の secret 2 つで、無くても上げるのは止めない：
+#   STAGING_DISCORD_WEBHOOK_URL：Discord のチャンネルの Webhook の URL。無いあいだは知らせず、notice を出す
+#   STAGING_DISCORD_MENTIONS：GitHub のユーザー名と Discord のユーザー ID の対応（totosuki=123…,yu1sh=456…）。無い人は名前で書く
+# Webhook の URL と Discord のユーザー ID は、ログに出さない（ID は ::add-mask:: で伏せ、失敗は HTTP のステータスだけを出す）。
 name: Staging
 
 on:
@@ -135,7 +141,16 @@ jobs:
             -d "{\"pr\":$PR,\"sha\":\"$SHA\"}" "${URL%/}/_staging/api/deployments"
           echo
           node scripts/staging/main.ts status "$SHA" success "検証ステージに上げた（${SHA:0:7}）。開くと起き、15 分触らないと休む" "${URL%/}/$PR/"
-          node scripts/staging/main.ts comment "$PR" up "$SHA" "$URL"
+      # URL のコメントと Discord への知らせ（#664・#706）。失敗しても warning だけで、終わりのコードは 0
+      - if: steps.check.outputs.go == 'true'
+        env:
+          PR: ${{ steps.plan.outputs.pr }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          URL: ${{ vars.STAGING_URL }}
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
+        run: node scripts/staging/main.ts comment "$PR" up "$SHA" "$URL"
 
       # ---- 破棄する ----
       - if: steps.plan.outputs.action == 'teardown' && steps.keys.outputs.ok == 'true'
