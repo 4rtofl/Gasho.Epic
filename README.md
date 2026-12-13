@@ -434,7 +434,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
    - secret `STAGING_DISCORD_WEBHOOK_URL`（#706）：知らせる Discord のチャンネルの Webhook の URL。チャンネルの「チャンネルの編集」→「連携サービス」→「ウェブフック」で作り、「ウェブフック URL をコピー」した値を入れます。無いあいだは知らせず、notice を出します（上げるのは止めません）
    - secret `STAGING_DISCORD_MENTIONS`（#706）：GitHub のユーザー名と Discord のユーザー ID の対応。`totosuki=123…,yu1sh=456…` のように `名前=ID` を並べます（区切りはカンマ・空白・改行。名前は大文字と小文字を区別しません。ID は数字だけ。Discord の開発者モードで、ユーザーを右クリック→「ユーザー ID をコピー」）。無い人や、無いときは、メンションせずに名前を書きます。人が増えたら足します
 
-Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません。ID は `::add-mask::` で伏せ、送るのに失敗したときは HTTP のステータスだけを出します。
+Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
 
 鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
 

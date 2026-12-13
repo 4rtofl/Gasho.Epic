@@ -19,7 +19,7 @@
 
 import { appendFileSync } from "node:fs";
 import { env, github, isStatus } from "../lib/github.ts";
-import { discordMessage, discordPlan, parseMentions, reviewersToTell, type DiscordMessage } from "./discord.ts";
+import { digitRuns, discordMessage, discordPlan, parseMentions, reviewersToTell, type DiscordMessage } from "./discord.ts";
 import { approvedHead, botComment, commentBody, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const gh = github(env("GH_TOKEN"));
@@ -171,12 +171,9 @@ async function cmdComment(number: number, next: CommentState) {
       reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id })),
       pull.head.sha,
     );
+    for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
     const { ids, invalid } = parseMentions(process.env.DISCORD_MENTIONS);
-    if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.join("・")} の ID が数字だけでないので、名前で書く`);
-    for (const r of reviewers) {
-      const id = ids.get(r.toLowerCase());
-      if (id) console.log(`::add-mask::${id}`);
-    }
+    if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
     const message = discordMessage({ number, title: pull.title, prUrl: pull.html_url, stageUrl: next.url, reviewers, ids });
 
     const id = await writeComment(number, comments, { ...next, discord: true });

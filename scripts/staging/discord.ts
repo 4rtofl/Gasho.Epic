@@ -32,21 +32,25 @@ export function discordPlan(comments: Comment[], labels: string[]): DiscordPlan 
 }
 
 /**
- * GitHub login (any case) → Discord user ID, from `name=id` pairs split by commas, spaces or new lines. A pair with an ID
- * that is not all digits, or with no name, is left out and its name (never the ID) goes in `invalid`.
+ * GitHub login (any case) → Discord user ID, from `name=id` pairs split by commas, spaces or new lines. A pair with no
+ * name or an ID that is not all digits is left out, and only its place (1, 2, …) goes in `invalid`: a pair written wrong
+ * may hold an ID anywhere in it, and the log is public.
  */
-export function parseMentions(text: string | undefined): { ids: Map<string, string>; invalid: string[] } {
+export function parseMentions(text: string | undefined): { ids: Map<string, string>; invalid: number[] } {
   const ids = new Map<string, string>();
-  const invalid: string[] = [];
-  for (const pair of (text ?? "").split(/[\s,]+/).filter(Boolean)) {
+  const invalid: number[] = [];
+  (text ?? "").split(/[\s,]+/).filter(Boolean).forEach((pair, i) => {
     const at = pair.indexOf("=");
     const name = (at < 0 ? pair : pair.slice(0, at)).replace(/^@/, "").toLowerCase();
     const id = at < 0 ? "" : pair.slice(at + 1);
     if (name && /^\d+$/.test(id)) ids.set(name, id);
-    else invalid.push(name || "（名前なし）");
-  }
+    else invalid.push(i + 1);
+  });
   return { ids, invalid };
 }
+
+/** Every run of 5 digits or more in the mentions, to mask in the log before anything else: written wrong or not. */
+export const digitRuns = (text: string | undefined) => [...new Set((text ?? "").match(/\d{5,}/g) ?? [])];
 
 export interface Review {
   user: string;

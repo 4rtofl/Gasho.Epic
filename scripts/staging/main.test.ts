@@ -269,13 +269,16 @@ describe("main.ts comment up: Discord (#706)", () => {
     assert.match(r.stdout, /^::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無い/m);
     assert.doesNotMatch(comments[0].body ?? "", /discord/);
   });
-  it("shows neither the webhook nor a Discord ID in the log", async () => {
+  it("shows neither the webhook nor a Discord ID in the log, even from pairs written wrong", async () => {
+    const wrong = "carol 333333333333333333, dave:444444444444444444\neve = 555555555555555555";
     for (const status of [204, 429]) {
-      const r = await upTold([], { pull: pair, status, mentions: `${MENTIONS} bad=12x` });
+      const r = await upTold([], { pull: { requested: ["totosuki", "yu1sh", "carol", "dave", "eve"] }, status, mentions: `${MENTIONS} ${wrong}` });
       const log = shownLog(r.stdout) + r.stderr;
-      for (const secret of [HOOK_SECRET, "hook-token", "/discord/", "111111111111111111", "222222222222222222", "12x"]) assert.ok(!log.includes(secret), `${secret} in the log:\n${log}`);
-      assert.match(r.stdout, /^::add-mask::111111111111111111$/m);
-      assert.match(log, /bad の ID が数字だけでない/);
+      const ids = ["111111111111111111", "222222222222222222", "333333333333333333", "444444444444444444", "555555555555555555"];
+      for (const secret of [HOOK_SECRET, "hook-token", "/discord/", "dave:", ...ids]) assert.ok(!log.includes(secret), `${secret} in the log:\n${log}`);
+      for (const id of ids) assert.match(r.stdout, new RegExp(`^::add-mask::${id}$`, "m"));
+      assert.match(log, /STAGING_DISCORD_MENTIONS の 6 つの組を読めなかった（3・4・5・6・7・8 番目。/);
+      assert.deepEqual(r.posts[0].allowed_mentions.users, ["111111111111111111", "222222222222222222"]);
     }
   });
 });

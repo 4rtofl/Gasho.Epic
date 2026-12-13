@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, reviewersToTell } from "./discord.ts";
+import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, reviewersToTell } from "./discord.ts";
 import { commentBody, type Comment, type CommentState } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
@@ -44,12 +44,19 @@ describe("parseMentions", () => {
     assert.deepEqual([...ids], [["totosuki", "123"], ["yu1sh", "456"], ["4rna-y", "789"]]);
     assert.deepEqual(invalid, []);
   });
-  it("leaves out an ID that is not all digits, and names it without the ID", () => {
-    const { ids, invalid } = parseMentions("a=12x b= c =9 d=<@1>");
-    assert.deepEqual([...ids], []);
-    assert.deepEqual(invalid, ["a", "b", "c", "（名前なし）", "d"]);
+  it("leaves out a pair written wrong, and tells only its place", () => {
+    const { ids, invalid } = parseMentions("a=12x b= c =9 d=<@1> totosuki:111111111111111111 yu1sh=2");
+    assert.deepEqual([...ids], [["yu1sh", "2"]]);
+    assert.deepEqual(invalid, [1, 2, 3, 4, 5, 6]);
     assert.deepEqual([...parseMentions(undefined).ids], []);
     assert.deepEqual([...parseMentions("").ids], []);
+  });
+});
+
+describe("digitRuns", () => {
+  it("finds every run of 5 digits or more, written wrong or not", () => {
+    assert.deepEqual(digitRuns("a=111111 totosuki 222222222222222222\nyu1sh = 333333 b=1234 c:44444"), ["111111", "222222222222222222", "333333", "44444"]);
+    assert.deepEqual(digitRuns(undefined), []);
   });
 });
 

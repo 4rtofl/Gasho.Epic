@@ -27,7 +27,7 @@
 # notice を出す。Discord への知らせ（#706）は、別の secret 2 つで、無くても上げるのは止めない：
 #   STAGING_DISCORD_WEBHOOK_URL：Discord のチャンネルの Webhook の URL。無いあいだは知らせず、notice を出す
 #   STAGING_DISCORD_MENTIONS：GitHub のユーザー名と Discord のユーザー ID の対応（totosuki=123…,yu1sh=456…）。無い人は名前で書く
-# Webhook の URL と Discord のユーザー ID は、ログに出さない（ID は ::add-mask:: で伏せ、失敗は HTTP のステータスだけを出す）。
+# Webhook の URL と Discord のユーザー ID は、ログに出さない（対応の中の 5 桁以上の数字はすべて ::add-mask:: で伏せ、読めない組は位置だけ、失敗は HTTP のステータスだけを出す）。
 name: Staging
 
 on:
