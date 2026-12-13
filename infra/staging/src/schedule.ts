@@ -124,7 +124,7 @@ export function deploy(state: State, pr: number, sha: string, now: number): Resu
   return { state: s, effects };
 }
 
-/** The deployment is gone (two approved, or the pull request closed). Its slot goes to the head of the queue. */
+/** The deployment is gone (its approvals came, or the pull request closed). Its slot goes to the head of the queue. */
 export function remove(state: State, pr: number, now: number): Result {
   const s = clone(state);
   const effects: Effect[] = [];

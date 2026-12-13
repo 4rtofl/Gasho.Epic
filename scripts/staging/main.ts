@@ -4,7 +4,7 @@
 //   node scripts/staging/main.ts plan <pr> [--label]   GITHUB_OUTPUT: action, pr, sha, reason. --label puts `staging` on
 //                                                      when the bot makes it a target (staging.yml only: write access)
 //   node scripts/staging/main.ts approved              GITHUB_OUTPUT: prs, the open `staging` pull requests whose head
-//                                                      two people approved (#611), as a JSON array of numbers
+//                                                      got their approvals (#611, #711), as a JSON array of numbers
 //   node scripts/staging/main.ts status <sha> <state> <description> [<url>]
 //                                                      the commit status `staging` on <sha>
 //   node scripts/staging/main.ts comment <pr> up <sha> <stage origin>
@@ -12,7 +12,7 @@
 //                                                      the bot's one comment on the pull request (#664): the link, or
 //                                                      why the stage is gone (only over a comment with the link). A
 //                                                      failure is a ::warning, and the exit code stays 0. Going up, a
-//                                                      `review:two-approvals` pull request also tells Discord (#706,
+//                                                      `review:ui-ux` pull request also tells Discord (#706,
 //                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS
 //
 // Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).

@@ -24,10 +24,11 @@
 #     EPIC_AUTO_REVIEW が `on` なら、approve で epic-acceptance を通し、人に回すと答えたら `review:human` にする。`on` でない
 #     （無いときも）あいだは、試しに並べて走らせるだけで、`review:auto` でも CODEOWNERS の Approve を待ち、答えはコメントにだけ出る
 # - 親の Issue に `ui-ux`（UI/UX の変更がある。#610 のテンプレートで付く）があれば、`bump:*` によらず、振り分けをせず、
-#   `review:two-approvals` を付ける（#611・#619。中身は scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人に
-#   レビューを依頼し、`epic-acceptance` は、今のコミットにその人たちの 2 人の Approve が付くまで通らない。起票者が bot なら、
+#   `review:ui-ux` を付ける（#611・#619。#711 までの名前は `review:two-approvals` で、bot が名前を変える。中身は
+#   scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人にレビューを依頼し、`epic-acceptance` は、今の
+#   コミットにその人たちのうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。起票者が bot なら、
 #   Org の人の誰の Approve も数える。Org の人は、このリポジトリの collaborators から outside collaborators と bot を除いた人
-#   （App に Org の Members の権限が無いため）。2 人がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
+#   （App に Org の Members の権限が無いため）。Approve がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
 #   一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `bump:*` の流れに進める（#677。外すリポジトリは
 #   scripts/epic/pair.ts の PAIR_EXEMPT_REPOS）
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
@@ -135,7 +136,7 @@ jobs:
     outputs:
       # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
       reviews: ${{ steps.epic.outputs.reviews }}
-      # ui-ux の PR のうち、今のコミットに 2 人の Approve がそろったもの（[{pr, parent, head, by}] の JSON。#619）。
+      # ui-ux の PR のうち、今のコミットに Approve がそろったもの（[{pr, parent, head, by}] の JSON。#619）。
       # 検証ステージの破棄（#614）が読む
       approved: ${{ steps.epic.outputs.approved }}
     steps:

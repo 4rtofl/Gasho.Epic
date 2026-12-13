@@ -238,13 +238,14 @@ describe("texts", () => {
   it("says how it merges: patch on its own, minor and major after an approval", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "patch"), /`bump:patch` なので、Draft が外れたあと/);
     assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、sub-issue がすべて main に入ると、bot が sub PR の差分から/);
-    // #619: a ui-ux parent waits for two people whatever the bump:*, and its section goes in once it has one
-    const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（2 人の Approve）\n\nY" });
-    assert.match(pair, /## レビュー（2 人の Approve）[\s\S]*## マージ/);
+    // #619, #711: a ui-ux parent waits for one person whatever the bump:*, and its section goes in once it has one
+    const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（UI/UX の変更）\n\nY" });
+    assert.match(pair, /## レビュー（UI\/UX の変更）[\s\S]*## マージ/);
     assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
-    assert.doesNotMatch(pair, /人が見ずに|自動で/);
-    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（2 人/);
-    // #677: one left out of the two approvals says why, and goes on by its bump:*
+    assert.match(pair, /今のコミットにその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.doesNotMatch(pair, /人が見ずに|自動で|2 人/);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（UI/);
+    // #677: one left out of the approvals says why, and goes on by its bump:*
     const exempt = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, "WHY");
     assert.match(exempt, /## マージ[\s\S]*\nWHY\n`bump:patch` なので、Draft が外れたあと/);
     const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });

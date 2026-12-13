@@ -1,49 +1,64 @@
 // The review of an Epic pull request whose parent changes the UI/UX (#611, #619): the parent has the label `ui-ux`
-// (the issue templates put it on, #610), and `epic-acceptance` waits for two people of the organization, not the one
-// who opened the parent, to approve the head commit. Whatever the bump:* (bump:patch too). Such a pull request is not
-// routed (`review:auto`, `review:human`; lane.ts): it gets the label `review:two-approvals` instead. Pull requests
-// without `ui-ux` go on as before. No GitHub here: main.ts does the reading and writing.
+// (the issue templates put it on, #610), and `epic-acceptance` waits for NEEDED people of the organization (one since
+// #711), not the one who opened the parent, to approve the head commit. Whatever the bump:* (bump:patch too). Such a
+// pull request is not routed (`review:auto`, `review:human`; lane.ts): it gets the label `review:ui-ux` instead (it was
+// `review:two-approvals` until #711; main.ts renames the label). Pull requests without `ui-ux` go on as before. No
+// GitHub here: main.ts does the reading and writing.
 //
-// For now (#677), a `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS does not wait for two people: its pull
-// request goes on by its bump:*, as one without `ui-ux` does.
+// For now (#677), a `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS does not wait for the approvals: its
+// pull request goes on by its bump:*, as one without `ui-ux` does.
 //
 // Who counts: the people of the organization (OrgPeople), but for the one who opened the parent. When a bot opened the
 // parent, everyone counts. A request for changes from any of the people stands until they review again, as with
 // review:human; an approval of an earlier commit does not count (the bot moves the head when it moves a submodule).
 //
-// Whether two approved is kept in the pull request's body (pairComment) and handed to the steps after the bot's
+// Whether enough approved is kept in the pull request's body (pairComment) and handed to the steps after the bot's
 // (GITHUB_OUTPUT `approved`), for the staging stage (#614) to read.
 
 import type { Acceptance } from "./plan.ts";
 
 /** The label of the parent issue that says its work changes the UI/UX (#610). */
 export const UI_UX_LABEL = "ui-ux";
-/** The approvals a `ui-ux` pull request waits for. */
-export const NEEDED = 2;
-/** The label the bot puts on a `ui-ux` pull request, next to review:auto and review:human. */
-export const PAIR_LABEL = { name: "review:two-approvals", color: "5319e7", description: "Epic の PR：起票者以外の Org の人 2 人の Approve で受け入れる（#619）" };
+/** The approvals a `ui-ux` pull request waits for (two until #711). The texts are made from it. */
+export const NEEDED = 1;
+/**
+ * The label the bot puts on a `ui-ux` pull request, next to review:auto and review:human. Its name says no number, so
+ * that NEEDED changes without it.
+ */
+export const PAIR_LABEL = {
+  name: "review:ui-ux",
+  color: "5319e7",
+  description: `Epic の PR：起票者以外の Org の人 ${NEEDED} 人の Approve で受け入れる（#619・#711）`,
+};
+/**
+ * The names PAIR_LABEL had before (#711). The bot renames such a label to PAIR_LABEL.name when the repository has no
+ * PAIR_LABEL yet, and takes it off a pull request wherever it takes PAIR_LABEL off. Staging reads them as PAIR_LABEL.
+ */
+export const FORMER_PAIR_LABELS: readonly string[] = ["review:two-approvals"];
+/** Whether the labels hold PAIR_LABEL, by its name now or one it had before. */
+export const hasPairLabel = (labels: string[]) => labels.some((l) => l === PAIR_LABEL.name || FORMER_PAIR_LABELS.includes(l));
 
 export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LABEL);
 
 /**
- * The repositories left out of the two approvals for now (#677). To go back to two approvals for a repository, delete
- * its line: nothing else in the code changes with it.
+ * The repositories left out of the approvals of the `ui-ux` review for now (#677). To go back to them for a repository,
+ * delete its line: nothing else in the code changes with it.
  */
 export const PAIR_EXEMPT_REPOS: readonly string[] = [
-  "Gasho.GPUI", // the staging stage (#614) does not show it, so two people have nowhere to try it out
+  "Gasho.GPUI", // the staging stage (#614) does not show it, so the reviewers have nowhere to try it out
 ];
 
 /**
- * Whether a `ui-ux` parent is left out of the two approvals: every sub-issue is in an exempt repository. Every one counts,
+ * Whether a `ui-ux` parent is left out of the approvals: every sub-issue is in an exempt repository. Every one counts,
  * open or closed, as not planned too. Not when it has none, or when fewer were read than the parent has (total).
  */
 export function isPairExempt(subRepos: string[], total: number, exempt: readonly string[] = PAIR_EXEMPT_REPOS): boolean {
   return subRepos.length > 0 && subRepos.length === total && subRepos.every((r) => exempt.includes(r));
 }
 
-/** Why a `ui-ux` pull request does not wait for two approvals, for its body. */
+/** Why a `ui-ux` pull request does not wait for the approvals, for its body. */
 export function pairExemptNote(subRepos: string[]): string {
-  return `親の Issue に \`${UI_UX_LABEL}\` がありますが、sub-issue がすべて ${[...new Set(subRepos)].sort().join("・")} にあるので、${NEEDED} 人の Approve は待たず、\`bump:*\` の流れで進めます（一時的な扱いです。#677）。`;
+  return `親の Issue に \`${UI_UX_LABEL}\` がありますが、sub-issue がすべて ${[...new Set(subRepos)].sort().join("・")} にあるので、\`${PAIR_LABEL.name}\` の Approve は待たず、\`bump:*\` の流れで進めます（一時的な扱いです。#677）。`;
 }
 
 /** Who opened the parent issue. */
@@ -145,25 +160,26 @@ function clip(text: string, max = 140): string {
 
 const at = (users: string[]) => users.map((u) => `@${u}`).join("・");
 
-/** `epic-acceptance` once every sub-issue is on main (sub is success): two approvals of the head commit that count. */
+/** `epic-acceptance` once every sub-issue is on main (sub is success): NEEDED approvals of the head commit that count. */
 export function pairGate(sub: Acceptance, a: PairApproval, author: Author): Acceptance {
   if (sub.state !== "success") return sub;
   const tag = PAIR_LABEL.name;
   if (a.kind === "approved") return { state: "success", description: clip(`${tag}：${at(a.by)} が Approve した`) };
   if (a.kind === "changes_requested") return { state: "pending", description: clip(`${tag}：@${a.by} が変更を求めた。その人が今のコミットに Approve し直すまで通らない`) };
   const who = isBot(author.login, author.type) ? "Org の人" : `起票者（@${author.login}）以外の Org の人`;
-  return { state: "pending", description: clip(`${tag}：今のコミットへの${who} ${NEEDED} 人の Approve を待つ（${a.by.length}/${NEEDED}${a.by.length ? `：${at(a.by)}` : ""}）`) };
+  return { state: "pending", description: clip(`${tag}：${who}のうち ${NEEDED} 人の、今のコミットへの Approve を待つ（${a.by.length}/${NEEDED}${a.by.length ? `：${at(a.by)}` : ""}）`) };
 }
 
 // ---- What other steps read (#614) ----
 
-/** What the bot keeps in the body: whether two approved the head commit, and who. */
+/** What the bot keeps in the body: whether NEEDED people approved the head commit, and who. */
 export interface PairState {
   head: string;
   approved: boolean;
   by: string[];
 }
 
+/** The name of the hidden comment: kept from when NEEDED was two, as the staging stage reads it (#614, #711). */
 const STATE = "gasho-epic-two-approvals";
 
 export function pairComment(s: PairState): string {
@@ -171,7 +187,7 @@ export function pairComment(s: PairState): string {
 }
 
 /**
- * Whether two people approved, as the bot last wrote it in the pull request's body. Compare `head` with the pull
+ * Whether NEEDED people approved, as the bot last wrote it in the pull request's body. Compare `head` with the pull
  * request's head: an older one says nothing about the head commit.
  */
 export function parsePairState(body: string | null | undefined): PairState | undefined {
@@ -188,14 +204,17 @@ export function parsePairState(body: string | null | undefined): PairState | und
 
 // ---- The section of the pull request's body ----
 
-/** The section 「レビュー（2 人の Approve）」: who counts, who approved, and what it waits for. */
+/** The heading of the section in the body. No number in it, as in PAIR_LABEL. */
+export const PAIR_HEADING = "## レビュー（UI/UX の変更）";
+
+/** The section PAIR_HEADING: who counts, who approved, and what it waits for. */
 export function pairSection(o: { author: Author; approval?: PairApproval; state?: PairState }): string {
   const bot = isBot(o.author.login, o.author.type);
   const who = bot ? "Org の人" : `親の Issue を立てた @${o.author.login} 以外の Org の人`;
   const lines = [
-    "## レビュー（2 人の Approve）",
+    PAIR_HEADING,
     "",
-    `親の Issue に \`${UI_UX_LABEL}\`（UI/UX の変更がある）が付いているので、レビューの振り分け（\`review:auto\`・\`review:human\`）はせず、\`${PAIR_LABEL.name}\` にしました（#619）。\`bump:*\` によらず、${who} ${NEEDED} 人の、今のコミットへの Approve で \`epic-acceptance\` が通ります。`,
+    `親の Issue に \`${UI_UX_LABEL}\`（UI/UX の変更がある）が付いているので、レビューの振り分け（\`review:auto\`・\`review:human\`）はせず、\`${PAIR_LABEL.name}\` にしました（#619）。\`bump:*\` によらず、${who}のうち ${NEEDED} 人が今のコミットに Approve すると、\`epic-acceptance\` が通ります。`,
     "",
   ];
   if (!bot) lines.push(`@${o.author.login} の Approve は数えません。`);
