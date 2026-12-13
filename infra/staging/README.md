@@ -15,7 +15,7 @@ Epic の PR の検証ステージの入口の Worker・受付の Durable Object�
 | `src/auth.ts` | Discord OAuth（`identify` だけ）、許可の一覧、署名した cookie |
 | `src/reception.ts`・`src/schedule.ts` | 受付の DO（名前 `main` の 1 つ）。枠・待ち行列・PR ごとの状態・起きていた時間。決めることは `schedule.ts`（Cloudflare に依らない）にある。alarm で 1 分ごとに、起きている枠の gasho-hub に `GET /staging/idle` を聞き、15 分触られていなければ休ませる |
 | `src/slot.ts` | 枠のコンテナ（PR ごとの DO `pr-<番号>`）。受付が起こす・休ませる。コンテナは外に出られず、`builds.internal` だけを、自分の PR と sha のビルドで R2 から答える |
-| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」） |
+| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック。AI は呼ばず、入力欄の「/」でシナリオを選べる。書き方は Gasho.Daemon の `docs/mock-agents.md`）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」） |
 
 受付の DO の口（管理ダッシュボードが使う）：`list()`、`setN(n)`（1 から `max_instances` までの整数。超える値は断る。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
 

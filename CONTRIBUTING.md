@@ -99,6 +99,7 @@ sub-issue は、取りかかる人（エージェントも含む）が立てま�
 - 立てたら、Gasho.Epic の親の Issue の sub-issue につなぎます（親の Issue の「Create sub-issue」か「Add existing issue」、または `gh api` で `POST /repos/4rtofl/Gasho.Epic/issues/<親の番号>/sub_issues`）
 - 親と同じ `bump:*` を付けます。そのリポジトリにラベルが無ければ、Gasho.Epic と同じ名前で作ります
 - 貢献の流れを変える親なら、Gasho.Epic にも、このファイルを直す sub-issue を立てます（「[この決まりを変えるとき](#この決まりを変えるとき)」）
+- `ui-ux` の変更が、検証ステージのモックのシナリオで見えないとき（モックが、その画面の状態を作れないとき）は、同じ親の Issue で、Gasho.Daemon にシナリオを足す sub-issue も立てます（[#717](https://github.com/4rtofl/Gasho.Epic/issues/717)）。シナリオの書き方は、4rtofl/Gasho.Daemon の `docs/mock-agents.md` にあります
 
 ```sh
 # 例：Gasho.Hub に sub-issue を立てて、Gasho.Epic#123 につなぐ
@@ -209,7 +210,7 @@ Closes 4rtofl/Gasho.Hub#115
 
 ### 検証ステージ
 
-親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。
+親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。変更がどのシナリオでも見えないときは、同じ親の Issue で、Gasho.Daemon にシナリオを足す sub-issue を立てます（[#717](https://github.com/4rtofl/Gasho.Epic/issues/717)。「[sub-issue を立てる](#sub-issue-を立てる)」）。
 
 - `review:ui-ux` の PR がはじめて上がると（破棄のあとにまた上がったときも）、bot が Discord のチャンネルに、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送ります（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)）。上げ直しでは送りません。メンションされるには、メンテナーに GitHub の名前と Discord のユーザー ID を伝えます
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます

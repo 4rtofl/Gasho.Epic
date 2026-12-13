@@ -119,7 +119,9 @@ export function commentBody(s: CommentState): string {
 - URL: ${s.url}
 - 上がっているコミット: \`${s.sha.slice(0, 7)}\`
 
-Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。${s.discord ? `\n${DISCORD_MARK}` : ""}`;
+Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。
+
+入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${DISCORD_MARK}` : ""}`;
 }
 
 /** The hidden last line of the comment with the link once Discord was told (#706). */

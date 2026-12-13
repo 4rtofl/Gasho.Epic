@@ -102,6 +102,8 @@ describe("the comment with the link", () => {
     const body = commentBody(up);
     assert.match(body, / https:\/\/stage\.example\/700\//);
     assert.match(body, /`a{7}`\n/);
+    assert.match(body, /入力欄で「\/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。/);
+    assert.doesNotMatch(commentBody(down), /シナリオ/);
     assert.match(commentBody(down), /破棄しました：PR が閉じた$/);
     assert.doesNotMatch(commentBody(down), /https?:/);
   });
