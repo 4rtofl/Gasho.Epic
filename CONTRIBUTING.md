@@ -24,7 +24,7 @@ flowchart TD
   subPr["ブランチを作り、sub PR を出す"]:::person
   autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進める"]:::bot
   undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき"]:::bot
-  askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon の sub-issue があれば、検証ステージにも上げる"]:::bot
+  askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon・Plugins の sub-issue があれば、検証ステージにも上げる"]:::bot
   approveTwo["触って確かめ、起票者以外の 1 人が Approve する"]:::person
   checkOnly["必須のチェックだけを見る"]:::bot
   routeReview["決まった規則で振り分ける"]:::bot
@@ -211,12 +211,13 @@ Closes 4rtofl/Gasho.Hub#115
 
 ### 検証ステージ
 
-親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。変更がどのシナリオでも見えないときは、同じ親の Issue で、Gasho.Daemon にシナリオを足す sub-issue を立てます（[#717](https://github.com/4rtofl/Gasho.Epic/issues/717)。「[sub-issue を立てる](#sub-issue-を立てる)」）。
+親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR は、Draft が外れると、CF の検証ステージに上がります（[#614](https://github.com/4rtofl/Gasho.Epic/issues/614)）。上がると、bot がその URL と上がっているコミットを PR にコメントします（[#664](https://github.com/4rtofl/Gasho.Epic/issues/664)。上げ直すと、同じコメントを書き換えます）。レビューする人は、そのコメントの URL（PR のステータス `staging` の詳細（Details）のリンクと同じ）を開き、Discord でログインして、その PR の画面をモックのエージェントで触って確かめます。入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。変更がどのシナリオでも見えないときは、同じ親の Issue で、Gasho.Daemon にシナリオを足す sub-issue を立てます（[#717](https://github.com/4rtofl/Gasho.Epic/issues/717)。「[sub-issue を立てる](#sub-issue-を立てる)」）。
 
 - `review:ui-ux` の PR がはじめて上がると（破棄のあとにまた上がったときも）、bot が Discord のチャンネルに、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送ります（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)）。上げ直しでは送りません。メンションされるには、メンテナーに GitHub の名前と Discord のユーザー ID を伝えます
 - Request changes をした PR は、そのあとに閉じた親の sub-issue があり、親の sub-issue が全部閉じ、そのあとに作られたコミットが上がると、bot が Discord で、Request changes が残っている人にもう一度レビューを頼みます（[#740](https://github.com/4rtofl/Gasho.Epic/issues/740)）。1 つの Request changes に 1 回です。頼まれたら、ステージで直しを確かめ、Approve し直すか、また Request changes します
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
+- プラグインの画面には、その PR の Gasho.Plugins が指すコミットのプラグインが並び、入れて動かせます（[#760](https://github.com/4rtofl/Gasho.Epic/issues/760)）。ステージは外に出ないので、GitHub を読むプラグイン（github など）は GitHub を読めません。プラグインが並ばないときは、画面に理由が出ます
 - その PR がリリースされるときの版で動くので、その PR の Beta 機能も、既定が On ならはじめから有効です（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）。サイドバーの「Beta 機能」で On・Off を切り替えて、両方を確かめられます
 - 15 分触らないと休みます。「休止中」が出たら「再開する」で起こします。枠が埋まっているときは、順番を待ちます
 - 入れるのは、許可の一覧に Discord のユーザー ID が載っている人だけです。載っていなければ、メンテナーに ID を伝えます

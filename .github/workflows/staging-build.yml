@@ -2,6 +2,10 @@
 # をビルドし、artifact `staging-build` に置く。R2 に上げて受付に知らせるのは、この実行のあとに workflow_run で動く staging.yml。
 #
 # - この job は PR のコードを動かすので、鍵を渡さない。トークンは読み取りだけ
+# - プラグイン（#760）：Gasho.Plugins の SDK（@4rtofl/gasho-plugin-sdk）は GitHub Packages の private のパッケージなので、
+#   GITHUB_TOKEN（packages: read）を、手順「Gasho.Plugins の依存」の `npm ci --ignore-scripts` にだけ渡す
+#   （scripts/staging/plugins-deps.sh。Gasho.Plugins の .npmrc は使わず、トークンは npm.pkg.github.com にだけ送る）。依存のスクリプトと
+#   ビルドは、build.sh がトークンなしで動かす。入れられなくても落とさず、プラグインなしで上げる（build.sh が warning を出す）
 # - 上げるかどうか（scripts/staging/plan.ts）は、main の scripts で決める。上げない PR（Draft・対象でない・閉じた）は、ビルドしない。
 #   staging.yml が同じ判定をし直し、閉じた PR などの破棄をする
 # - ビルドの前に、その PR がリリースされるときの版を submodule のソースに書き込む（scripts/staging/version.ts。#688）。決められない・書き込めない・
@@ -50,16 +54,25 @@ jobs:
     if: needs.plan.outputs.action == 'deploy'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      # 画面と、それが話す相手だけ。Gasho.Plugins・GPUI・Mobile は、まだ検証ステージに入れない
-      - run: git submodule update --init --depth 1 Gasho.Daemon Gasho.Hub Gasho.Web
+      # 画面と、それが話す相手と、プラグイン（#760）。GPUI・Mobile は、まだ検証ステージに入れない
+      - run: git submodule update --init --depth 1 Gasho.Daemon Gasho.Hub Gasho.Web Gasho.Plugins
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # トークンを渡すのは、この手順だけ。落ちても build.sh はプラグインなしで続ける
+      - name: Gasho.Plugins の依存
+        continue-on-error: true
+        run: scripts/staging/plugins-deps.sh
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: Gasho.Hub/go/go.mod

@@ -394,8 +394,8 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 
 ### 対象ときっかけ
 
-- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます（`staging:skip` は bot が付けません）
-- Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミットから daemon・hub・web をビルドします。そのあと main の Staging（`workflow_run`）が、R2 の `pr/<番号>/<sha>/` に置き、受付に知らせ、head にステータス `staging` を付けます。詳細（Details）のリンクがステージです。続けて、bot（`github-actions[bot]`）がステージの URL と上がっているコミットを PR にコメントします（#664）。bot のコメントは PR に 1 つで、上げ直すと、足さずに書き換えます
+- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます（`staging:skip` は bot が付けません）
+- Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミットから daemon・hub・web とプラグインをビルドします（プラグインは #760）。そのあと main の Staging（`workflow_run`）が、R2 の `pr/<番号>/<sha>/` に置き、受付に知らせ、head にステータス `staging` を付けます。詳細（Details）のリンクがステージです。続けて、bot（`github-actions[bot]`）がステージの URL と上がっているコミットを PR にコメントします（#664）。bot のコメントは PR に 1 つで、上げ直すと、足さずに書き換えます
 - 今のコミットに Approve がそろったとき（#611 が PR の本文に書く隠しコメント）・PR が閉じたとき・`staging:skip` が付いたとき：受付から消し、R2 のビルドを消します。`staging` は「破棄した」になり、bot のコメントも「破棄しました」と理由に書き換わって URL が消えます（bot のコメントが無ければ付けません。管理ダッシュボードから手で破棄したときは、ステータスもコメントも変わりません）。また上がると、同じコメントに URL が戻ります
 - ステージの gasho-daemon・gasho-hub・gasho-web は、その PR がリリースされるときの版を名乗ります（#688）。各リポジトリの main のソースの番号は古いままなので、ビルドの前に書き込みます（コミットはしません）。版が低いと、gasho-hub が Beta 機能を無効にするためです。版は、PR の `versions.json` の系列と、各リポジトリの最後のリリースのタグから決めます。系列を上げる PR では `<系列>.0`、上げない PR では、最後のリリースの z + 1 です。決められない・書き込めない・ビルドしたものの版が違うときは、Staging build が落ちます。系列が最後のリリースより古い PR も落ちますが、bot が main の上に作り直すと直ります
 - `review:ui-ux`（#619・#711。古い名前の `review:two-approvals` も同じに読みます）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルにも Webhook で知らせます（#706。[`scripts/staging/discord.ts`](scripts/staging/discord.ts)）。「レビューをお願いします」と、PR の番号と題、ステージの URL、PR の URL を送り、今レビューを頼まれている人のうち、今のコミットにまだ Approve していない人をメンションします（対応の secret に無い人は、メンションせずに GitHub の名前を書きます。誰もいなければメンションなし）。通知が飛ぶのはメンションした人だけで、題に `@everyone` などがあっても飛びません
@@ -415,7 +415,9 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 - 画面は origin の `/` の直下で動きます（hub の口も画面も `/` から始まるため）。`/<番号>/` を開くと、Worker が PR を cookie に覚えて `/` を開きます。**同じブラウザーで同時に開ける PR は 1 つだけです。** 別の PR の `/<番号>/` を開くと切り替わり、前の PR の画面の保存（localStorage など）は消えます。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - 中では、その PR の gasho-daemon・gasho-hub・gasho-web が動きます。エージェントは Gasho.Daemon のモック（`GASHO_MOCK_AGENTS=1`）で、AI は呼びません。ログインや鍵もありません。起動のたびに見本の会話が入ります。セッションの入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）が名前と説明つきで並び、選んで送ると、そのとおりに会話が進みます（#717）。シナリオの書き方は、4rtofl/Gasho.Daemon の `docs/mock-agents.md` にあります。見たい状態のシナリオが無いときは、Gasho.Daemon に足します（CONTRIBUTING.md の「[sub-issue を立てる](CONTRIBUTING.md#sub-issue-を立てる)」）
 - 同時に起きている枠は n（既定 2）までです。埋まっているときは待ち行列に入り、ページに順番が出ます（ページを閉じると順番を失います）
-- プラグインは、まだ載せていません（`GASHO_PLUGINS=none`）。Gasho.Plugins だけに sub-issue がある PR は対象にしません。載せるかは、あとで別に決めます
+- プラグイン（#760）：プラグインの画面には、その PR の Gasho.Plugins が指すコミットのプラグインが並び、検索して入れられます。daemon の部分のあるもの（kanban・ok など）も動きます。ビルドが Gasho.Plugins の `node scripts/release.ts pack`（4rtofl/Gasho.Plugins#327）で、リリースと同じ形（`catalog/catalog.json` と `<id>-v<版>/<id>-<版>.tgz`）に書き出してビルドに入れ、コンテナの中の代わりの gh が、gasho-hub の `gh release download` に答えます。コンテナは外に出ないので、GitHub は読めません（GitHub のログインが要るプラグインの github・github-implement・github-review は、ステージでは GitHub を読めません。GitHub から clone することもできません）
+  - Gasho.Plugins が `pack` を持たないコミット（#327 より前）のときや、ビルドに失敗したときは、プラグインなしで上がります。理由は、Staging build のログの warning と、プラグインの画面（「このステージのビルドにはプラグインが入っていません（理由）」）に出ます
+  - プラグインのビルドに要る SDK（`@4rtofl/gasho-plugin-sdk`）は、GitHub Packages の private のパッケージです。Staging build は、読み取りだけのトークン（GITHUB_TOKEN の `packages: read`）を、手順「Gasho.Plugins の依存」の `npm ci --ignore-scripts` にだけ渡します（`scripts/staging/plugins-deps.sh`）。依存のスクリプトとビルドは、トークンなしで動かします
 - 15 分、人が触らない（動いているセッションも無い）と休みます。休むとコンテナが止まり、ディスクの中身（会話）も消えます。画面に「休止中」が出るので、「再開する」で起こします
 
 ### 利用者が用意するもの
@@ -438,6 +440,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
    - 変数 `STAGING_URL`：`https://<ホスト>`
    - secret `STAGING_DISCORD_WEBHOOK_URL`（#706）：知らせる Discord のチャンネルの Webhook の URL。チャンネルの「チャンネルの編集」→「連携サービス」→「ウェブフック」で作り、「ウェブフック URL をコピー」した値を入れます。無いあいだは知らせず、notice を出します（上げるのは止めません）
    - secret `STAGING_DISCORD_MENTIONS`（#706）：GitHub のユーザー名と Discord のユーザー ID の対応。`totosuki=123…,yu1sh=456…` のように `名前=ID` を並べます（区切りはカンマ・空白・改行。名前は大文字と小文字を区別しません。ID は数字だけ。Discord の開発者モードで、ユーザーを右クリック→「ユーザー ID をコピー」）。無い人や、無いときは、メンションせずに名前を書きます。人が増えたら足します
+7. **SDK のパッケージの Actions access**（#760）：GitHub のパッケージ `gasho-plugin-sdk`（4rtofl の Packages）の「Package settings」→「Manage Actions access」に、Gasho.Epic を Read で足します。無いと、Staging build がプラグインの依存を入れられず、プラグインなしで上がります
 
 Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
 

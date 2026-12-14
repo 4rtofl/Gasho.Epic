@@ -1,7 +1,7 @@
 // What the staging stage (#614, #623) does with an Epic pull request, with no GitHub in it: main.ts reads and writes.
 //
-// - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub or Gasho.Daemon. Not
-//   Gasho.Plugins: the stage carries no plugin (GASHO_PLUGINS=none), so a change there could not be checked. The bot
+// - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub, Gasho.Daemon or
+//   Gasho.Plugins (#760: the stage carries the plugins of the commit the pull request's Gasho.Plugins points to). The bot
 //   puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it a target, and
 //   `staging:skip` to take it off (the bot never puts `staging:skip` on).
 // - deploy: a target that is not a draft (the bot took the draft off, or the head moved). The build of the head goes up.
@@ -16,8 +16,8 @@ export { parsePairState, UI_UX_LABEL } from "../epic/pair.ts";
 
 export const LABEL = { name: "staging", color: "0e8a16", description: "Epic の PR：検証ステージに上げる（#614）" };
 export const SKIP_LABEL = "staging:skip";
-/** The repositories with a screen or what the screen talks to: a sub-issue in one of them makes a `ui-ux` parent a target. */
-export const STAGED_REPOS = ["Gasho.Web", "Gasho.Hub", "Gasho.Daemon"];
+/** The repositories the stage is built from: a sub-issue in one of them makes a `ui-ux` parent a target. */
+export const STAGED_REPOS = ["Gasho.Web", "Gasho.Hub", "Gasho.Daemon", "Gasho.Plugins"];
 /** The commit status the bot puts on the head: its details link is the stage. */
 export const STATUS = "staging";
 
@@ -55,7 +55,7 @@ export function parentOf(pr: Pick<PullRequest, "headRef" | "sameRepo">): number 
   return pr.sameRepo && m ? Number(m[1]) : undefined;
 }
 
-/** Whether the bot makes it a target by itself: `ui-ux` and a sub-issue where the screen is. */
+/** Whether the bot makes it a target by itself: `ui-ux` and a sub-issue in a repository the stage is built from. */
 export const autoTarget = (parent: Parent) =>
   isUiUx(parent.labels) && parent.subIssueRepos.some((r) => STAGED_REPOS.includes(r));
 
@@ -77,10 +77,10 @@ export function plan(pr: PullRequest, parent: Parent | undefined): Plan {
   const addLabel = target && !labeled;
   if (pr.state === "closed") return { action: "teardown", reason: "PR が閉じた", addLabel: false };
   if (skip) return { action: "teardown", reason: `\`${SKIP_LABEL}\` が付いている`, addLabel: false };
-  if (!target) return { action: "teardown", reason: "対象でない（`ui-ux` で画面のリポジトリに sub-issue がある親でも、`staging` が付いてもいない）", addLabel: false };
+  if (!target) return { action: "teardown", reason: "対象でない（`ui-ux` でステージのリポジトリに sub-issue がある親でも、`staging` が付いてもいない）", addLabel: false };
   if (approvedHead(pr)) return { action: "teardown", reason: "今のコミットに Approve がそろった", addLabel };
   if (pr.draft) return { action: "none", reason: "Draft のあいだは上げない", addLabel };
-  return { action: "deploy", reason: auto ? "`ui-ux` の親で、画面のリポジトリに sub-issue がある" : "`staging` が付いている", addLabel };
+  return { action: "deploy", reason: auto ? "`ui-ux` の親で、ステージのリポジトリに sub-issue がある" : "`staging` が付いている", addLabel };
 }
 
 /** The stage's link: <base>/<number>/. */
