@@ -13,13 +13,15 @@
 //                                                      why the stage is gone (only over a comment with the link). A
 //                                                      failure is a ::warning, and the exit code stays 0. Going up, a
 //                                                      `review:ui-ux` pull request also tells Discord (#706,
-//                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS
+//                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS. It asks
+//                                                      again who requested changes, once fixed (#740)
 //
 // Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
 
 import { appendFileSync } from "node:fs";
+import { hasPairLabel } from "../epic/pair.ts";
 import { env, github, isStatus } from "../lib/github.ts";
-import { digitRuns, discordMessage, discordPlan, parseMentions, reviewersToTell, type DiscordMessage } from "./discord.ts";
+import { digitRuns, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type DiscordMessage, type FullReview, type RereviewPlan, type SubIssue } from "./discord.ts";
 import { approvedHead, botComment, commentBody, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const gh = github(env("GH_TOKEN"));
@@ -53,13 +55,31 @@ const toPull = (p: ApiPull): PullRequest => ({
   body: p.body,
 });
 
+interface ApiSubIssue {
+  number: number;
+  state: string;
+  closed_at: string | null;
+  html_url: string;
+  repository_url: string;
+}
+
+/** The sub-issues of parent issue n, every page. */
+const subIssuesOf = (n: number) => gh.all<ApiSubIssue>(`/repos/${repo}/issues/${n}/sub_issues`);
+
+const toSubIssue = (s: ApiSubIssue): SubIssue => ({
+  name: `${s.repository_url.split("/").pop() ?? ""}#${s.number}`,
+  url: s.html_url,
+  state: s.state,
+  closedAt: s.closed_at,
+});
+
 /** The parent's labels and the repositories of its sub-issues (any owner's: only the name counts). */
 async function parentOfPull(pr: PullRequest): Promise<Parent | undefined> {
   const n = parentOf(pr);
   if (n === undefined) return undefined;
   try {
     const issue = await gh.rest<{ labels: { name: string }[] }>("GET", `/repos/${repo}/issues/${n}`);
-    const subs = await gh.all<{ repository_url: string }>(`/repos/${repo}/issues/${n}/sub_issues`);
+    const subs = await subIssuesOf(n);
     return {
       labels: issue.labels.map((l) => l.name),
       subIssueRepos: [...new Set(subs.filter((s) => s.repository_url.includes(`/repos/${owner}/`)).map((s) => s.repository_url.split("/").pop() ?? ""))],
@@ -149,41 +169,98 @@ interface ApiPullFull extends ApiPull {
   requested_reviewers?: { login: string }[];
 }
 
+type ApiReview = { id: number; user: { login: string; type?: string } | null; state: string; commit_id: string; author_association?: string; submitted_at?: string | null };
+
 /**
- * Going down, or up with no Discord in it. Going up, a pull request Discord should hear of (discordPlan) gets the
- * message made first, then the comment with the mark, and only then the post: a comment the bot cannot write tells no
- * one (or every new commit would tell again). A post that fails takes the mark off again, so the next time up tries once
- * more.
+ * Whom to ask again (#740, rereviewPlan): reads the parent's sub-issues and the date of the commit going up (`sha`, not
+ * the head: a build made before the fix may go up after a newer head was pushed). A read that fails
+ * asks no one again and keeps the mark as it is, with a warning: the stage and its comment go on.
+ */
+async function rereviewOf(pull: ApiPullFull, sha: string, reviews: ApiReview[], requested: string[], ids: Map<string, string>, rereviewed: number[]): Promise<RereviewPlan> {
+  const keep: RereviewPlan = { due: [], fixes: [], rereviewed };
+  const n = parentOf(toPull(pull));
+  if (n === undefined) return keep;
+  const full: FullReview[] = reviews.map((r) => ({
+    id: r.id,
+    user: r.user?.login ?? "",
+    userType: r.user?.type ?? "",
+    association: r.author_association ?? "",
+    state: r.state,
+    submittedAt: r.submitted_at ?? null,
+  }));
+  const trusted = (r: FullReview) => trustedReviewer(r, requested, ids);
+  // Nothing to read when no request for changes stands: rereviewPlan only drops the ids of those gone.
+  const none = rereviewPlan({ reviews: full, trusted, subIssues: [], headDate: null, rereviewed });
+  if (!full.some((r) => r.state === "CHANGES_REQUESTED" && trusted(r))) return none;
+  try {
+    const subIssues = (await subIssuesOf(n)).map(toSubIssue);
+    const commit = await gh.rest<{ commit: { committer: { date: string } | null } }>("GET", `/repos/${repo}/commits/${sha}`);
+    return rereviewPlan({ reviews: full, trusted, subIssues, headDate: commit.commit.committer?.date ?? null, rereviewed });
+  } catch (e) {
+    warn(`#${pull.number} の Request changes の直しを読めなかった（Discord で頼み直すかを決めなかった）：${e instanceof Error ? e.message : String(e)}`);
+    return keep;
+  }
+}
+
+/**
+ * Going down, or up with no Discord in it. Going up, a pull request Discord should hear of (discordPlan, or a request for
+ * changes now fixed: rereviewPlan) gets the message made first, then the comment with the mark, and only then the post:
+ * a comment the bot cannot write tells no one (or every new commit would tell again). The first message and the one
+ * asking again, due at once, are one message, and both go in the mark. A post that fails puts the mark back as it was,
+ * so the next time up tries once more.
  */
 async function cmdComment(number: number, next: CommentState) {
   try {
     const comments = await gh.all<Comment>(`/repos/${repo}/issues/${number}/comments`);
     if (next.state === "down") return void (await writeComment(number, comments, next));
     const pull = await gh.rest<ApiPullFull>("GET", `/repos/${repo}/pulls/${number}`);
-    const { due, told } = discordPlan(comments, pull.labels.map((l) => l.name));
+    const labels = pull.labels.map((l) => l.name);
+    const { due, told, rereviewed } = discordPlan(comments, labels);
+    const before = { ...next, discord: told, rereviewed };
     const hook = process.env.DISCORD_WEBHOOK_URL;
     if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（README の「検証ステージ」）`);
-    if (!due || !hook) return void (await writeComment(number, comments, { ...next, discord: told }));
+    // Asking again is for a `review:ui-ux` pull request, as the first message: with it out (told) or due now.
+    const rereview = hasPairLabel(labels) && (due || told);
+    if (!hook || (!due && !rereview)) return void (await writeComment(number, comments, before));
 
-    const reviews = await gh.all<{ user: { login: string } | null; state: string; commit_id: string }>(`/repos/${repo}/pulls/${number}/reviews`);
-    const reviewers = reviewersToTell(
-      (pull.requested_reviewers ?? []).map((u) => u.login),
-      reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id })),
-      pull.head.sha,
-    );
     for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
     const { ids, invalid } = parseMentions(process.env.DISCORD_MENTIONS);
-    if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
-    const message = discordMessage({ number, title: pull.title, prUrl: pull.html_url, stageUrl: next.url, reviewers, ids });
+    const reviews = await gh.all<ApiReview>(`/repos/${repo}/pulls/${number}/reviews`);
+    const requested = (pull.requested_reviewers ?? []).map((u) => u.login);
+    const again = rereview ? await rereviewOf(pull, next.sha, reviews, requested, ids, rereviewed) : { due: [], fixes: [], rereviewed };
+    if (!due && !again.due.length) return void (await writeComment(number, comments, { ...before, rereviewed: again.rereviewed }));
 
-    const id = await writeComment(number, comments, { ...next, discord: true });
+    if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
+    const reviewers = due
+      ? reviewersToTell(
+          requested,
+          reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id })),
+          pull.head.sha,
+        )
+      : [];
+    const againWho = [...new Set(again.due.map((r) => r.user))];
+    const message = discordMessage({
+      number,
+      title: pull.title,
+      prUrl: pull.html_url,
+      stageUrl: next.url,
+      reviewers,
+      ids,
+      ...(againWho.length ? { again: { reviewers: againWho, fixes: again.fixes } } : {}),
+    });
+
+    const id = await writeComment(number, comments, { ...next, discord: true, rereviewed: again.rereviewed });
     const failed = await postDiscord(hook, message);
-    const named = reviewers.map((r) => (ids.has(r.toLowerCase()) ? `@${r}` : r));
-    if (!failed) return console.log(`Discord: told of #${number}${named.length ? `: ${named.join(", ")} (@ is a mention)` : ", with no one to mention"}`);
+    const named = (names: string[]) => names.map((r) => (ids.has(r.toLowerCase()) ? `@${r}` : r));
+    if (!failed) {
+      if (againWho.length) console.log(`Discord: asked again of #${number} (fixed: ${again.fixes.map((f) => f.name).join(", ")}): ${named(againWho).join(", ")} (@ is a mention)`);
+      if (due) console.log(`Discord: told of #${number}${reviewers.length ? `: ${named(reviewers).join(", ")} (@ is a mention)` : ", with no one to mention"}`);
+      return;
+    }
     warn(`#${number} を Discord に知らせられなかった（${failed}）。次に上がったときに、もう一度送る`);
     if (id !== undefined) {
-      await gh.rest("PATCH", `/repos/${repo}/issues/comments/${id}`, { body: commentBody({ ...next, discord: false }) });
-      console.log(`comment on #${number}: took the Discord mark off`);
+      await gh.rest("PATCH", `/repos/${repo}/issues/comments/${id}`, { body: commentBody(before) });
+      console.log(`comment on #${number}: put the Discord mark back as it was`);
     }
   } catch (e) {
     // The stage is already up or down, and the status says so: the comment must not fail the run.
