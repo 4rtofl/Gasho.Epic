@@ -15,7 +15,7 @@ Epic の PR の検証ステージの入口の Worker・受付の Durable Object�
 | `src/auth.ts` | Discord OAuth（`identify` だけ）、許可の一覧、署名した cookie |
 | `src/reception.ts`・`src/schedule.ts` | 受付の DO（名前 `main` の 1 つ）。枠・待ち行列・PR ごとの状態・起きていた時間。決めることは `schedule.ts`（Cloudflare に依らない）にある。alarm で 1 分ごとに、起きている枠の gasho-hub に `GET /staging/idle` を聞き、15 分触られていなければ休ませる |
 | `src/slot.ts` | 枠のコンテナ（PR ごとの DO `pr-<番号>`）。受付が起こす・休ませる。コンテナは外に出られず、`builds.internal` だけを、自分の PR と sha のビルドで R2 から答える |
-| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック。AI は呼ばず、入力欄の「/」でシナリオを選べる。書き方は Gasho.Daemon の `docs/mock-agents.md`）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」） |
+| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック。AI は呼ばず、入力欄の「/」でシナリオを選べる。書き方は Gasho.Daemon の `docs/mock-agents.md`）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」）。プラグインは下の「[プラグイン](#プラグイン)」 |
 
 受付の DO の口（管理ダッシュボードが使う）：`list()`、`setN(n)`（1 から `max_instances` までの整数。超える値は断る。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
 
@@ -30,6 +30,19 @@ gasho-hub は、gasho-web と gasho-daemon の版を見て Beta 機能を有効�
 - 入れた版は `manifest.json` の `versions` に残る。コンテナのログの `staging: build:` の行でも見られる
 
 設定の画面の「Web」の行は、`GET /web/update` を読みます。gasho-web は、ブラウザーの登録を `GASHO_HUB_URL`（ステージの外向きの URL）に聞きますが、コンテナは外に出られません。そのため、この読み取りだけは Caddy が、gasho-web の版と「検証ステージなので、ここからは更新できません。」を答えます（`container/entrypoint.sh`）。形は、Gasho.Web の `WebUpdateInfo` です。
+
+## プラグイン
+
+ステージのプラグインの画面には、その PR の Gasho.Plugins が指すコミットのプラグインが並びます（#760）。
+
+- ビルド：`scripts/staging/build.sh` が、Gasho.Plugins で `npm rebuild`・`npm run build` のあと `node scripts/release.ts pack <出力>`（4rtofl/Gasho.Plugins#327）を流し、リリースと同じ形のファイルを、tarball の `plugins/<リリース>/<ファイル>` に入れる（`plugins/catalog/catalog.json` と `plugins/<id>-v<版>/<id>-<版>.tgz`）。`manifest.json` の `commits` に Gasho.Plugins のコミット、`plugins` に入ったかどうかが残る
+- 依存：SDK（`@4rtofl/gasho-plugin-sdk`）は GitHub Packages の private のパッケージで、npmjs には無い。依存を入れるのは `scripts/staging/plugins-deps.sh` だけで、読み取りだけのトークン（`NODE_AUTH_TOKEN`）を見るのも、それだけ。`npm ci --ignore-scripts` で、依存のスクリプトは動かさない（あとで build.sh がトークンなしで `npm rebuild` する）。Gasho.Plugins の `.npmrc` は、入れるあいだ脇に置き、トークンは `//npm.pkg.github.com/` にだけ送る。CI では、Staging build の手順「Gasho.Plugins の依存」が、GITHUB_TOKEN（`packages: read`）で動かす
+- 入らないとき：Gasho.Plugins のコミットに `pack` が無い（#327 より前）、依存を入れられない、ビルドか `pack` に失敗した、のどれかなら、プラグインなしで上げる。Web・Hub・Daemon は止めない。理由は、ビルドのログの `::warning::`、tarball の `plugins/.unavailable`、コンテナのログの `staging: no plugins:` の行、プラグインの画面（「このステージのビルドにはプラグインが入っていません（理由）。」）に出る
+- 代わりの gh（`container/gh`）：コンテナは外に出られないので、gasho-hub の `gh release download <リリース> --repo <…> --pattern <ファイル> --output <出力>` に、`/opt/gasho/plugins/<リリース>/<ファイル>` を写して答える（ステージのプラグインの出どころは 1 つなので、`--repo` は見ない）。無いファイルには、gh と同じく `release not found` で失敗する（gasho-hub が「リリースが見つかりません。」と出す）。ほかのコマンドには「検証ステージでは GitHub につながりません」と答えて失敗する（`gh --version` だけは答える）。PATH には置かず、`GASHO_GH_BIN` で gasho-hub と gasho-daemon に渡す
+  - gasho-daemon にも渡すのは、gasho-daemon が gh を、セットアップの確かめ（`gh --version`・`gh auth status`）、「GitHub から clone」、プラグインの `ctx.github`、自動処理の GitHub の読み取りに使うため。渡さないと「gh が見つかりません」になるが、渡すと、どれも「検証ステージでは GitHub につながりません」と分かる文で失敗し、セットアップは「GitHub CLI：ログインしていません」の注意になる
+- daemon の部分：イメージに Node.js 24 を入れ（`node` だけ。npm は入れない）、gasho-daemon を `GASHO_PLUGINS=none` なしで起動する。gasho-daemon は、プラグインの daemon の部分を PATH の `node` で動かす（`node daemon.js`）
+- 外には出ないまま（`src/slot.ts` の `enableInternet = false`）。コンテナに鍵は置かない
+- メモリー：コンテナは `lite`（256 MiB）。daemon の部分は 1 つごとに Node.js のプロセスが 1 つ増える。手元で測った値は #760 の PR にある
 
 ## 管理ダッシュボード（`/admin`）
 
@@ -89,10 +102,14 @@ CF には何もしません。`wrangler dev` と Docker だけで試します。
 1. ビルドを作る（Go・Rust・Node が無ければ、ビルド用のイメージで）
 
    ```sh
-   git submodule update --init Gasho.Daemon Gasho.Hub Gasho.Web
+   git submodule update --init Gasho.Daemon Gasho.Hub Gasho.Web Gasho.Plugins
    docker build -t gasho-staging-builder -f scripts/staging/builder.Dockerfile scripts/staging
-   docker run --rm -v "$PWD:/src" -w /src gasho-staging-builder scripts/staging/build.sh out/staging 999 "$(printf 'f%.0s' {1..40})"
+   # プラグインの SDK を読むトークン（read:packages）。たとえば gh auth token（gh auth refresh -s read:packages で足す）
+   export NODE_AUTH_TOKEN=$(gh auth token)
+   docker run --rm -e NODE_AUTH_TOKEN -v "$PWD:/src" -w /src gasho-staging-builder scripts/staging/build.sh out/staging 999 "$(printf 'f%.0s' {1..40})"
    ```
+
+   `-e NODE_AUTH_TOKEN` は、値をコマンドに書かずに、手元の環境からコンテナに渡します。build.sh は、はじめに環境から外し、`scripts/staging/plugins-deps.sh`（Gasho.Plugins の `npm ci --ignore-scripts`）にだけ渡します。トークンが無いと、プラグインなしでビルドします（warning が出ます）。Gasho.Plugins の `node_modules` は、`plugins-deps.sh` が入れたもの（`node_modules/.gasho-staging-deps` がある）を使い回すので、Gasho.Plugins の依存を変えたら `node_modules` を消します
 
    版の書き換えが submodule に残ります。戻すときは `git submodule foreach 'git checkout -- .'`（submodule のほかの変更も消えます）。手元の `versions.json` の系列が最後のリリースより古いと、ビルドは落ちます（main を取り込む）
 

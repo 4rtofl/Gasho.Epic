@@ -15,6 +15,11 @@
 #   gasho-hub at GASHO_HUB_URL whether the browser is registered: the stage's origin, which is out of the container's
 #   reach. The answer is what the screen needs (Gasho.Web's WebUpdateInfo): its version, and that it is not updated from
 #   here. Nothing else of gasho-web is answered for it: POST /web/update still reaches it, and is refused.
+# - The plugins (#760) are those of the pull request's Gasho.Plugins, in the build (plugins/). gasho-hub reads the
+#   catalog and the plugins' files with `gh release download`: the stage's gh (/usr/local/lib/gasho-staging/gh,
+#   GASHO_GH_BIN) answers it from /opt/gasho/plugins, and says any other gh command does not reach GitHub. gasho-daemon is
+#   given the same gh, so cloning from GitHub and a plugin's ctx.github say so too. A plugin's daemon part runs with the
+#   image's node.
 # - Every start is new: the disk does not outlive a sleep. The daemon puts its sample conversations again.
 #
 # Environment (the Durable Object passes them): GASHO_STAGING_PR, GASHO_STAGING_SHA, GASHO_STAGING_ORIGIN (the
@@ -48,10 +53,12 @@ if [ -n "${GASHO_STAGING_SHA:-}" ] && ! grep -q "\"sha\": \"$GASHO_STAGING_SHA\"
   exit 1
 fi
 log "build: $(cat /opt/gasho/manifest.json)"
+if [ -f /opt/gasho/plugins/.unavailable ]; then log "no plugins: $(cat /opt/gasho/plugins/.unavailable)"; fi
 
 # ---- gasho-hub ----
 export GASHO_HUB_ENV=off GASHO_WEB_ENV=off GASHO_LATEST_CHECK=off
 export GASHO_DB="$HOME/hub.db"
+export GASHO_GH_BIN=/usr/local/lib/gasho-staging/gh
 # Only the Worker reaches the container: its requests come from addresses that are not a LAN's.
 export GASHO_ALLOW_NETS="0.0.0.0/0,::/0"
 GASHO_HUB_HOST=0.0.0.0 GASHO_HUB_PORT=7742 GASHO_WEB_PORT=7740 /opt/gasho/hub/gasho-hub start &
@@ -63,7 +70,7 @@ GASHO_WEB_HOST=127.0.0.1 GASHO_WEB_PORT=7740 GASHO_HUB_URL="$GASHO_STAGING_ORIGI
 
 # ---- gasho-daemon, with the mock agents ----
 /opt/gasho/daemon/gasho-daemon register --server http://127.0.0.1:7742 --code "$(code)" --name "PR #$GASHO_STAGING_PR"
-GASHO_MOCK_AGENTS=1 GASHO_MOCK_AGENTS_FOLDER="$HOME/work" GASHO_PLUGINS=none GASHO_HIBERNATE=off \
+GASHO_MOCK_AGENTS=1 GASHO_MOCK_AGENTS_FOLDER="$HOME/work" GASHO_HIBERNATE=off \
   /opt/gasho/daemon/gasho-daemon run &
 
 # ---- The browser ----

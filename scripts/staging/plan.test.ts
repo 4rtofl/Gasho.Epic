@@ -31,8 +31,9 @@ describe("autoTarget", () => {
   it("needs ui-ux and a sub-issue in a repository with a screen", () => {
     assert.equal(autoTarget(parent()), true);
     for (const r of ["Gasho.Hub", "Gasho.Daemon"]) assert.equal(autoTarget(parent({ subIssueRepos: [r] })), true);
-    // The stage carries no plugin: a change only in Gasho.Plugins could not be checked there.
-    assert.equal(autoTarget(parent({ subIssueRepos: ["Gasho.Plugins"] })), false);
+    // The stage carries the plugins of the pull request's Gasho.Plugins (#760).
+    assert.equal(autoTarget(parent({ subIssueRepos: ["Gasho.Plugins"] })), true);
+    assert.equal(autoTarget(parent({ labels: ["bump:patch"], subIssueRepos: ["Gasho.Plugins"] })), false);
     assert.equal(autoTarget(parent({ labels: ["bump:minor"] })), false);
     assert.equal(autoTarget(parent({ subIssueRepos: ["Gasho.Epic", "Gasho.GPUI", "Gasho.Mobile"] })), false);
   });
@@ -55,8 +56,11 @@ describe("parsePairState", () => {
 
 describe("plan", () => {
   it("deploys a target that is not a draft, and puts the label on", () => {
-    assert.deepEqual(plan(pr(), parent()), { action: "deploy", reason: "`ui-ux` の親で、画面のリポジトリに sub-issue がある", addLabel: true });
+    assert.deepEqual(plan(pr(), parent()), { action: "deploy", reason: "`ui-ux` の親で、ステージのリポジトリに sub-issue がある", addLabel: true });
     assert.equal(plan(pr({ labels: ["staging"] }), parent()).addLabel, false);
+  });
+  it("deploys a ui-ux parent whose only sub-issue is in Gasho.Plugins (#760)", () => {
+    assert.deepEqual(plan(pr(), parent({ subIssueRepos: ["Gasho.Plugins"] })), { action: "deploy", reason: "`ui-ux` の親で、ステージのリポジトリに sub-issue がある", addLabel: true });
   });
   it("waits while it is a draft", () => {
     assert.deepEqual(plan(pr({ draft: true }), parent()), { action: "none", reason: "Draft のあいだは上げない", addLabel: true });
