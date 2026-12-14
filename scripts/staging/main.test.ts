@@ -28,6 +28,8 @@ interface Pull {
   subIssues?: { number: number; repo: string; state: string; closed_at: string | null }[] | "fail";
   /** The committer's date of the head commit. */
   headDate?: string;
+  /** The committer's dates of other commits, by sha. */
+  dates?: Record<string, string>;
 }
 const PULL: Pull = { labels: ["staging"], title: "画面を直す", requested: [], reviews: [] };
 
@@ -87,9 +89,10 @@ async function withGitHub(comments: Comment[], fail: string | undefined, command
         const subs = (pull.subIssues ?? []).map((s) => ({ ...s, html_url: `https://github.com/4rtofl/${s.repo}/issues/${s.number}`, repository_url: `https://api.github.com/repos/4rtofl/${s.repo}` }));
         return reply(200, url.searchParams.get("page") === "1" ? subs : []);
       }
-      if (req.method === "GET" && url.pathname === `${REPO}/commits/${SHA}`) {
-        writes.push("GET commit");
-        return reply(200, { commit: { committer: { date: pull.headDate ?? "2026-12-13T14:40:10Z" } } });
+      const sha = new RegExp(`^${REPO}/commits/([0-9a-f]{40})$`).exec(url.pathname)?.[1];
+      if (req.method === "GET" && sha) {
+        writes.push(`GET commit ${sha.slice(0, 3)}`);
+        return reply(200, { commit: { committer: { date: pull.dates?.[sha] ?? pull.headDate ?? "2026-12-13T14:40:10Z" } } });
       }
       if (url.pathname.startsWith(`${REPO}/statuses/`)) {
         statuses.push(body);
@@ -323,7 +326,7 @@ describe("main.ts comment up: Discord asks again once fixed (#740)", () => {
     const comments = [told()];
     const r = await upTold(comments, { pull: fixed, status: 204, mentions: MENTIONS });
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(r.writes, ["GET sub_issues", "GET commit", "PATCH 2", "discord 204"]);
+    assert.deepEqual(r.writes, ["GET sub_issues", "GET commit aaa", "PATCH 2", "discord 204"]);
     assert.equal(r.posts.length, 1);
     assert.equal(
       r.posts[0].content,
@@ -371,6 +374,24 @@ describe("main.ts comment up: Discord asks again once fixed (#740)", () => {
     const next = await upTold(comments, { pull: fixed, status: 204, mentions: MENTIONS });
     assert.equal(next.posts.length, 1);
     assert.match(comments[0].body ?? "", /\{"rereviewed":\[3001\]\} -->$/);
+  });
+  it("reads the date of the commit going up, not the head's: a build from before the fix tells no one", async () => {
+    const OLD = "d".repeat(40);
+    const pull = { ...fixed, dates: { [OLD]: "2026-12-13T14:00:00Z" } };
+    const comments = [told()];
+    const r = await upTold(comments, { pull, status: 204, mentions: MENTIONS, sha: OLD });
+    assert.ok(r.writes.includes("GET commit ddd"), r.writes.join(", "));
+    assert.deepEqual(r.posts, []);
+    assert.match(comments[0].body ?? "", /\n<!-- gasho-staging discord -->$/);
+    const head = await upTold(comments, { pull, status: 204, mentions: MENTIONS });
+    assert.equal(head.posts.length, 1, "the head, made after the fix, goes up next");
+  });
+  it("does not ask again once review:ui-ux is gone, though Discord was told", async () => {
+    const comments = [told()];
+    const r = await upTold(comments, { pull: { ...fixed, labels: ["staging"] }, status: 204, mentions: MENTIONS });
+    assert.deepEqual(r.posts, []);
+    assert.deepEqual(r.writes, []);
+    assert.match(comments[0].body ?? "", /\n<!-- gasho-staging discord -->$/);
   });
   it("only warns when the sub-issues cannot be read, and keeps the comment going", async () => {
     const comments = [told()];

@@ -19,6 +19,7 @@
 // Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
 
 import { appendFileSync } from "node:fs";
+import { hasPairLabel } from "../epic/pair.ts";
 import { env, github, isStatus } from "../lib/github.ts";
 import { digitRuns, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type DiscordMessage, type FullReview, type RereviewPlan, type SubIssue } from "./discord.ts";
 import { approvedHead, botComment, commentBody, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
@@ -171,10 +172,11 @@ interface ApiPullFull extends ApiPull {
 type ApiReview = { id: number; user: { login: string; type?: string } | null; state: string; commit_id: string; author_association?: string; submitted_at?: string | null };
 
 /**
- * Whom to ask again (#740, rereviewPlan): reads the parent's sub-issues and the head commit's date. A read that fails
+ * Whom to ask again (#740, rereviewPlan): reads the parent's sub-issues and the date of the commit going up (`sha`, not
+ * the head: a build made before the fix may go up after a newer head was pushed). A read that fails
  * asks no one again and keeps the mark as it is, with a warning: the stage and its comment go on.
  */
-async function rereviewOf(pull: ApiPullFull, reviews: ApiReview[], requested: string[], ids: Map<string, string>, rereviewed: number[]): Promise<RereviewPlan> {
+async function rereviewOf(pull: ApiPullFull, sha: string, reviews: ApiReview[], requested: string[], ids: Map<string, string>, rereviewed: number[]): Promise<RereviewPlan> {
   const keep: RereviewPlan = { due: [], fixes: [], rereviewed };
   const n = parentOf(toPull(pull));
   if (n === undefined) return keep;
@@ -192,7 +194,7 @@ async function rereviewOf(pull: ApiPullFull, reviews: ApiReview[], requested: st
   if (!full.some((r) => r.state === "CHANGES_REQUESTED" && trusted(r))) return none;
   try {
     const subIssues = (await subIssuesOf(n)).map(toSubIssue);
-    const commit = await gh.rest<{ commit: { committer: { date: string } | null } }>("GET", `/repos/${repo}/commits/${pull.head.sha}`);
+    const commit = await gh.rest<{ commit: { committer: { date: string } | null } }>("GET", `/repos/${repo}/commits/${sha}`);
     return rereviewPlan({ reviews: full, trusted, subIssues, headDate: commit.commit.committer?.date ?? null, rereviewed });
   } catch (e) {
     warn(`#${pull.number} の Request changes の直しを読めなかった（Discord で頼み直すかを決めなかった）：${e instanceof Error ? e.message : String(e)}`);
@@ -217,14 +219,15 @@ async function cmdComment(number: number, next: CommentState) {
     const before = { ...next, discord: told, rereviewed };
     const hook = process.env.DISCORD_WEBHOOK_URL;
     if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（README の「検証ステージ」）`);
-    // Asking again needs the first message out (told) or due now: without review:ui-ux, neither.
-    if (!hook || (!due && !told)) return void (await writeComment(number, comments, before));
+    // Asking again is for a `review:ui-ux` pull request, as the first message: with it out (told) or due now.
+    const rereview = hasPairLabel(labels) && (due || told);
+    if (!hook || (!due && !rereview)) return void (await writeComment(number, comments, before));
 
     for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
     const { ids, invalid } = parseMentions(process.env.DISCORD_MENTIONS);
     const reviews = await gh.all<ApiReview>(`/repos/${repo}/pulls/${number}/reviews`);
     const requested = (pull.requested_reviewers ?? []).map((u) => u.login);
-    const again = await rereviewOf(pull, reviews, requested, ids, rereviewed);
+    const again = rereview ? await rereviewOf(pull, next.sha, reviews, requested, ids, rereviewed) : { due: [], fixes: [], rereviewed };
     if (!due && !again.due.length) return void (await writeComment(number, comments, { ...before, rereviewed: again.rereviewed }));
 
     if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
