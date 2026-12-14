@@ -204,6 +204,7 @@ Closes 4rtofl/Gasho.Hub#115
 - GitHub は、Draft が外れた PR で、変わったファイルの CODEOWNERS の owner に、自動でレビューを依頼します。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（6 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（[#301](https://github.com/4rtofl/Gasho.Epic/issues/301)）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が依頼先と承認する人を読むのは `*` の行だけなので、この行を足しても変わりません
 - 振り分けを変えるときは、ラベル `review:auto`・`review:human` を付け替えます
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
+- エージェントが取りかかった親で `review:ui-ux` が付いたときは、エージェントが、Approve が付いて Epic の PR がマージされるまで見張り、止まったら利用者に知らせます（[#748](https://github.com/4rtofl/Gasho.Epic/issues/748)。決まりは各リポジトリの `AGENTS.md` の「UI/UX の Epic の PR を見張る」）
 
 #238 で、Epic の PR が、ほかの Epic の承認前の sub PR を運ぶときも、承認を要るようにします（`bump:patch` でも、承認が付くまで通りません）。
 
