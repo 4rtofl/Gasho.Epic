@@ -2,8 +2,9 @@
 # The stage's gh (#760): the container has no way out and holds no key, so this answers in place of the GitHub CLI.
 # gasho-hub and gasho-daemon run it as GASHO_GH_BIN (entrypoint.sh). It is not on PATH.
 #
-# - gh release download <release> --repo <GASHO_PLUGIN_REPO> --pattern <file> --output <path>: copies
-#   /opt/gasho/plugins/<release>/<file>, the plugins of the pull request's Gasho.Plugins (scripts/staging/build.sh).
+# - gh release download <release> --repo <…> --pattern <file> --output <path>: copies /opt/gasho/plugins/<release>/<file>,
+#   the plugins of the pull request's Gasho.Plugins (scripts/staging/build.sh). The stage has that one source of plugins,
+#   so the repository (gasho-hub's GASHO_PLUGIN_REPO) is not looked at.
 #   A file that is not there fails as gh does, with "release not found" (gasho-hub says 「リリースが見つかりません。」).
 #   When the build holds no plugin, it says why (plugins/.unavailable).
 # - gh --version: says it is this one, so the daemon's setup sees a gh that is not logged in.
@@ -11,7 +12,6 @@
 set -uo pipefail
 
 plugins=${GASHO_STAGING_PLUGINS:-/opt/gasho/plugins}
-repo=${GASHO_PLUGIN_REPO:-4rtofl/Gasho.Plugins}
 
 fail() {
   echo "$1" >&2
@@ -26,10 +26,10 @@ fi
 
 [ "${1:-}" = release ] && [ "${2:-}" = download ] || offline "$@"
 shift 2
-release="" from="" pattern="" output=""
+release="" pattern="" output=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo | -R) from=${2:-}; shift 2 ;;
+    --repo | -R) shift 2 ;;
     --pattern | -p) pattern=${2:-}; shift 2 ;;
     --output | -O) output=${2:-}; shift 2 ;;
     -*) offline release download "$1" ;;
@@ -41,7 +41,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$release" ] && [ -n "$pattern" ] && [ -n "$output" ] || offline release download
-[ "$from" = "$repo" ] || fail "release not found"
 
 if [ -f "$plugins/.unavailable" ] || [ ! -d "$plugins" ]; then
   why=$(head -n 1 "$plugins/.unavailable" 2>/dev/null)

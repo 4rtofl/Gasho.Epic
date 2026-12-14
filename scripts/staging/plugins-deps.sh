@@ -22,8 +22,8 @@ plugins="$root/Gasho.Plugins"
 work=$(mktemp -d)
 saved=""
 cleanup() {
-  rm -rf "$work"
   if [ -n "$saved" ]; then mv -f "$saved" "$plugins/.npmrc"; fi
+  rm -rf "$work"
 }
 trap cleanup EXIT
 
