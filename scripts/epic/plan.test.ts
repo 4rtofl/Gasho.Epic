@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { sameContent } from "./content.ts";
 import {
   MARKER,
   acceptance,
@@ -242,7 +243,7 @@ describe("texts", () => {
     const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（UI/UX の変更）\n\nY" });
     assert.match(pair, /## レビュー（UI\/UX の変更）[\s\S]*## マージ/);
     assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
-    assert.match(pair, /今のコミットにその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.match(pair, /今の中身にその人たちのうち 1 人の Approve が付くまで通りません/);
     assert.doesNotMatch(pair, /人が見ずに|自動で|2 人/);
     assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（UI/);
     // #677: one left out of the approvals says why, and goes on by its bump:*
@@ -377,6 +378,17 @@ describe("approval", () => {
     assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "approved", by: "4rna-y" });
     assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: old }], ["4rna-y"], head), { kind: "waiting" });
     assert.deepEqual(approvalOf([{ user: "someone", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "waiting" });
+  });
+  it("counts a code owner's approval of an earlier commit with the same content after the bot built it again (#745)", () => {
+    const key = "1".repeat(16);
+    const same = sameContent(head, key, [{ commit: old, key }]);
+    const changed = sameContent(head, key, [{ commit: old, key: "2".repeat(16) }]);
+    const approved = [{ user: "4rna-y", state: "APPROVED", commit: old }];
+    assert.deepEqual(approvalOf(approved, ["4rna-y"], head, same), { kind: "approved", by: "4rna-y" });
+    assert.deepEqual(approvalOf(approved, ["4rna-y"], head, changed), { kind: "waiting" });
+    assert.deepEqual(approvalOf([...approved, { user: "yu1sh", state: "CHANGES_REQUESTED", commit: old }], ["4rna-y", "yu1sh"], head, same), { kind: "changes_requested", by: "yu1sh" });
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], approved, head, same), []);
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], approved, head, changed), ["4rna-y"]);
   });
   it("lets the latest review count, a comment aside, and a request for changes stand", () => {
     const reviews = [

@@ -13,8 +13,12 @@
 # - Draft を外したら、Gasho Epic の App のトークンで、自動マージ（squash）を有効にする（切れていれば毎回。#81）。チェックが
 #   もう通っていれば、すぐにマージする。App のトークンでマージするので、マージで動くほかのワークフローも動く
 #   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる
-#   - `bump:minor`・`bump:major`：bot が CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今のコミットに CODEOWNERS
+#   - `bump:minor`・`bump:major`：bot が CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今の中身に CODEOWNERS
 #     の Approve が付くまで通らない。Approve が付くとマージされる
+#   - 中身は、main に入った sub PR と、それぞれのマージのコミットの組（#745。scripts/epic/content.ts）。bot は、置いた head
+#     ごとに中身のキーを PR の本文（隠しコメント）に残す。main が進んで PR を作り直しても、Approve したコミットのキーが今の
+#     キーと同じなら、その Approve を数える（`review:human`・`review:ui-ux`）。キーが変わったら Approve し直す。Changes
+#     requested は、その人が Approve し直すまで残る
 # - `bump:minor`・`bump:major` の PR は、sub-issue がすべて main に入ると、決まった規則（scripts/epic/rules.ts）で、sub PR の
 #   差分から `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分ける（#215・#216）。規則で決め、Claude には
 #   決めさせない。head が変わったときだけ決め直す（API の呼び出しを抑えるため）。振り分けは PR の本文の「レビューの振り分け」に
@@ -26,7 +30,7 @@
 # - 親の Issue に `ui-ux`（UI/UX の変更がある。#610 のテンプレートで付く）があれば、`bump:*` によらず、振り分けをせず、
 #   `review:ui-ux` を付ける（#611・#619。#711 までの名前は `review:two-approvals` で、bot が名前を変える。中身は
 #   scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人にレビューを依頼し、`epic-acceptance` は、今の
-#   コミットにその人たちのうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。起票者が bot なら、
+#   中身にその人たちのうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。起票者が bot なら、
 #   Org の人の誰の Approve も数える。Org の人は、このリポジトリの collaborators から outside collaborators と bot を除いた人
 #   （App に Org の Members の権限が無いため）。Approve がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
 #   一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `bump:*` の流れに進める（#677。外すリポジトリは

@@ -21,6 +21,7 @@ import {
   type Author,
   type PairReview,
 } from "./pair.ts";
+import { sameContent } from "./content.ts";
 import type { Acceptance } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
@@ -138,6 +139,36 @@ describe("pairApprovalOf", () => {
   });
 });
 
+describe("pairApprovalOf, built again on a newer main (#745)", () => {
+  const KEY = "1".repeat(16);
+  const same = sameContent(HEAD, KEY, [{ commit: OLD, key: KEY }]);
+  const changed = sameContent(HEAD, KEY, [{ commit: OLD, key: "2".repeat(16) }]);
+  const unknown = sameContent(HEAD, KEY, []);
+
+  it("counts an approval of an earlier commit when its key is the key now", () => {
+    assert.deepEqual(pairApprovalOf([r("totosuki", "APPROVED", OLD)], people, author, HEAD, same), { kind: "approved", by: ["totosuki"] });
+    assert.deepEqual(pairApprovalOf([r("totosuki")], people, author, HEAD, same), { kind: "approved", by: ["totosuki"] });
+    assert.deepEqual(pairApprovalOf([r("4rna-y", "APPROVED", OLD)], people, author, HEAD, same), { kind: "waiting", by: [] });
+  });
+
+  it("does not count it when the key changed, or when the table does not hold the commit", () => {
+    assert.deepEqual(pairApprovalOf([r("totosuki", "APPROVED", OLD)], people, author, HEAD, changed), { kind: "waiting", by: [] });
+    assert.deepEqual(pairApprovalOf([r("totosuki", "APPROVED", OLD)], people, author, HEAD, unknown), { kind: "waiting", by: [] });
+  });
+
+  it("keeps a request for changes of an earlier commit until that person reviews again, whatever the key", () => {
+    for (const current of [same, changed]) {
+      assert.deepEqual(pairApprovalOf([r("totosuki", "APPROVED", OLD), r("yu1sh", "CHANGES_REQUESTED", OLD)], people, author, HEAD, current), { kind: "changes_requested", by: "yu1sh" });
+    }
+    assert.equal(pairApprovalOf([r("yu1sh", "CHANGES_REQUESTED", OLD), r("yu1sh")], people, author, HEAD, same).kind, "approved");
+  });
+
+  it("asks no one who reviewed the same content already", () => {
+    assert.deepEqual(pairReviewersToRequest(people, author, [], [r("yu1sh", "COMMENTED", OLD)], HEAD, same), ["totosuki"]);
+    assert.deepEqual(pairReviewersToRequest(people, author, [], [r("yu1sh", "COMMENTED", OLD)], HEAD, changed), ["totosuki", "yu1sh"]);
+  });
+});
+
 describe("pairReviewersToRequest", () => {
   it("asks the people but the author, not asked yet and with no review of the head", () => {
     assert.deepEqual(pairReviewersToRequest(people, author, [], [], HEAD), ["totosuki", "yu1sh"]);
@@ -159,9 +190,9 @@ describe("pairGate", () => {
     assert.equal(pairGate(done, { kind: "changes_requested", by: "yu1sh" }, author).state, "pending");
     assert.deepEqual(pairGate(done, { kind: "waiting", by: [] }, author), {
       state: "pending",
-      description: "review:ui-ux：起票者（@4rna-y）以外の Org の人のうち 1 人の、今のコミットへの Approve を待つ（0/1）",
+      description: "review:ui-ux：起票者（@4rna-y）以外の Org の人のうち 1 人の、今の中身への Approve を待つ（0/1）",
     });
-    assert.equal(pairGate(done, { kind: "waiting", by: [] }, bot).description, "review:ui-ux：Org の人のうち 1 人の、今のコミットへの Approve を待つ（0/1）");
+    assert.equal(pairGate(done, { kind: "waiting", by: [] }, bot).description, "review:ui-ux：Org の人のうち 1 人の、今の中身への Approve を待つ（0/1）");
   });
 });
 
@@ -177,12 +208,12 @@ describe("the state in the body", () => {
   it("the section says who counts and carries the state", () => {
     const text = pairSection({ author, approval: { kind: "waiting", by: [] }, state: { head: HEAD, approved: false, by: [] } });
     assert.match(text, /^## レビュー（UI\/UX の変更）\n/);
-    assert.match(text, /`review:ui-ux` にしました（#619）。`bump:\*` によらず、親の Issue を立てた @4rna-y 以外の Org の人のうち 1 人が今のコミットに Approve すると、`epic-acceptance` が通ります。/);
+    assert.match(text, /`review:ui-ux` にしました（#619）。`bump:\*` によらず、親の Issue を立てた @4rna-y 以外の Org の人のうち 1 人が今の中身に Approve すると、`epic-acceptance` が通ります。/);
     assert.match(text, /@4rna-y の Approve は数えません/);
-    assert.match(text, /今のコミットへの Approve：0\/1。/);
+    assert.match(text, /今の中身への Approve：0\/1。/);
     assert.doesNotMatch(text, /2 人/);
     assert.deepEqual(parsePairState(text), { head: HEAD, approved: false, by: [] });
-    assert.match(pairSection({ author, approval: { kind: "approved", by: ["yu1sh"] } }), /今のコミットに @yu1sh が Approve しました。/);
+    assert.match(pairSection({ author, approval: { kind: "approved", by: ["yu1sh"] } }), /今の中身に @yu1sh が Approve しました。/);
     assert.doesNotMatch(pairSection({ author: bot }), /数えません/);
   });
 });

@@ -6,8 +6,9 @@
 // commit before it has sub-issues), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
 // one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only, and of a parent closed as
 // not planned. The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
-// and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved the head commit; the bot asks
-// them for the review. Each run works the state out again from GitHub, so running it twice changes nothing.
+// and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
+// bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
+// keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. Each run works the state out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
@@ -25,8 +26,8 @@
 // review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
 // A parent with the label `ui-ux` (#610) is not routed (pair.ts; #611, #619): whatever its bump:*, its pull request gets
 // `review:ui-ux` (`review:two-approvals` until #711), the bot asks the people of the organization but the parent's
-// author for a review, and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of them to approve the head
-// commit. The pull requests with enough approvals go to the
+// author for a review, and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of them to approve what it holds
+// (as above, #745). The pull requests with enough approvals go to the
 // steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
 // sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
@@ -82,6 +83,7 @@ import {
   type PairReview,
   type PairState,
 } from "./pair.ts";
+import { contentComment, parseContentKeys, sameContent, withHead } from "./content.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
@@ -297,15 +299,15 @@ const reviewsOf = (number: number) => reviewsCache.get(number) ?? reviewsCache.s
 
 /**
  * For a parent that needs an approval (bump:minor, bump:major), once every sub-issue is on main: whether a code owner
- * approved the head commit, and a review request to the code owners not asked yet (#180) when ask says so (lane.ts:
+ * approved what the pull request holds now (current: the head, or a commit with the same content, #745), and a review request to the code owners not asked yet (#180) when ask says so (lane.ts:
  * not for review:auto with the automatic side on).
  */
-async function approval(pr: Pull, head: string, ask: boolean, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
+async function approval(pr: Pull, head: string, current: (commit: string) => boolean, ask: boolean, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
   const owners = await codeownersOnce();
   const reviews: Review[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id }));
-  const result = approvalOf(reviews, owners, head);
+  const result = approvalOf(reviews, owners, head, current);
   if (result.kind !== "approved" && !pr.draft && ask) {
-    const want = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head);
+    const want = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head, current);
     if (want.length > 0) {
       if (dryRun) console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
       else {
@@ -500,24 +502,25 @@ interface PairOutcome {
   author: Author;
   people: OrgPeople;
   reviews: PairReview[];
+  current: (commit: string) => boolean;
   approval: PairApproval;
   state: PairState;
 }
 
-/** Reads the approvals of the head commit that count, and puts review:ui-ux on. */
-async function pairOf(parent: Issue, pr: Pull, head: string, dryRun: boolean): Promise<PairOutcome> {
+/** Reads the approvals of what the pull request holds now that count (current, #745), and puts review:ui-ux on. */
+async function pairOf(parent: Issue, pr: Pull, head: string, current: (commit: string) => boolean, dryRun: boolean): Promise<PairOutcome> {
   const author: Author = { login: parent.user?.login ?? "", type: parent.user?.type ?? "" };
   const people = await orgPeopleOnce();
   const reviews: PairReview[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", userType: r.user?.type ?? "", state: r.state, commit: r.commit_id }));
-  const approval = pairApprovalOf(reviews, people, author, head);
+  const approval = pairApprovalOf(reviews, people, author, head, current);
   await setLane(pr, (pr.labels ?? []).map((l) => l.name), "pair", dryRun);
-  return { author, people, reviews, approval, state: { head, approved: approval.kind === "approved", by: approval.kind === "changes_requested" ? [] : approval.by } };
+  return { author, people, reviews, current, approval, state: { head, approved: approval.kind === "approved", by: approval.kind === "changes_requested" ? [] : approval.by } };
 }
 
-/** Asks the people who count and were not asked yet for a review of the head commit (out of draft, not approved yet). */
+/** Asks the people who count and were not asked yet for a review of what it holds now (out of draft, not approved yet). */
 async function askPair(pr: Pull, head: string, p: PairOutcome, dryRun: boolean) {
   if (p.approval.kind === "approved" || pr.draft) return;
-  const want = pairReviewersToRequest(p.people, p.author, (pr.requested_reviewers ?? []).map((u) => u.login), p.reviews, head);
+  const want = pairReviewersToRequest(p.people, p.author, (pr.requested_reviewers ?? []).map((u) => u.login), p.reviews, head, p.current);
   if (want.length === 0) return;
   if (dryRun) return console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
   await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: want });
@@ -697,13 +700,18 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
   const needsPair = isUiUx(labels) && !exempt;
   const ripe = !!open && !!headSha && subsDone.state === "success";
-  const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, dryRun) : undefined;
+  // What the pull request holds (#745): the sub PRs on main and their merge commits. The bot keeps the key of every head
+  // it puts there in the body, so that an approval of an earlier commit with the same content still counts.
+  const contentKey = reviewKey(donePulls(subs));
+  const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
+  const current = sameContent(headSha ?? "", contentKey, contentKeys);
+  const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, current, dryRun) : undefined;
   const lane = ripe && !needsPair && needsApproval(bump) ? await reviewLane(parent, subs, bump, open!, headSha!, dryRun) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
   const title = prTitle(parent);
   const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
-  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, pairText, exempt ? pairExemptNote(subRepos) : undefined);
+  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, pairText, exempt ? pairExemptNote(subRepos) : undefined, contentKeys.length ? contentComment(contentKeys) : undefined);
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);
@@ -738,7 +746,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     a = pairGate(subsDone, pair.approval, pair.author);
     if (pair.state.approved) approvedQueue.push({ pr: pr.number, parent: parentNumber, head: headSha, by: pair.state.by });
   } else if (needsApproval(bump) && subsDone.state === "success") {
-    const { approval: got, owners } = await approval(pr, headSha, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
+    const { approval: got, owners } = await approval(pr, headSha, current, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
     a = gate(subsDone, true, got, owners);
     if (lane) {
       a = laneGate(subsDone, a, lane.decision, { active: ACTIVE, approval: got });

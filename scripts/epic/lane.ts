@@ -235,11 +235,11 @@ export function laneSection(state: LaneState, d: LaneDecision, o: { active: bool
   lines.push(`今は ${label} です（${why}）。`);
   if (d.verdict) lines.push(`自動レビューの答え：**${VERDICT_TEXT[d.verdict.kind]}**${d.verdict.url ? `（[レビュー](${d.verdict.url})）` : ""}。`);
   const owners = o.owners.length ? o.owners.map((u) => `@${u}`).join("・") : "CODEOWNERS";
-  if (d.lane === "human") lines.push(`待っているもの：今のコミットへの CODEOWNERS（${owners}）の Approve。`);
+  if (d.lane === "human") lines.push(`待っているもの：今の中身への CODEOWNERS（${owners}）の Approve。`);
   else if (o.active) lines.push("待っているもの：bot の自動レビューの approve（CODEOWNERS の Approve でも通ります）。");
   else {
     lines.push(
-      `待っているもの：今のコミットへの CODEOWNERS（${owners}）の Approve。自動の側を試しに並べて走らせている間は、\`review:auto\` でも Approve を待ち、自動レビューの答えはコメントにだけ出ます。`,
+      `待っているもの：今の中身への CODEOWNERS（${owners}）の Approve。自動の側を試しに並べて走らせている間は、\`review:auto\` でも Approve を待ち、自動レビューの答えはコメントにだけ出ます。`,
     );
   }
   lines.push(

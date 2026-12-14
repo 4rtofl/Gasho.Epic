@@ -292,6 +292,8 @@ export function prBody(
   pair?: { section?: string },
   /** Why a `ui-ux` parent's pull request does not wait for the approvals (pairExemptNote in pair.ts, #677). */
   pairExempt?: string,
+  /** The hidden table of the heads and the keys of their content (contentComment in content.ts, #745). */
+  content?: string,
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -326,12 +328,14 @@ export function prBody(
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(
-      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今のコミットにその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今の中身にその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      SAME_CONTENT,
     );
   } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
-      `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      SAME_CONTENT,
     );
   } else if (lane.lane === "auto" && lane.active) {
     lines.push(
@@ -339,7 +343,8 @@ export function prBody(
     );
   } else {
     lines.push(
-      `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今のコミットに CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+      `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+      SAME_CONTENT,
     );
   }
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
@@ -348,8 +353,13 @@ export function prBody(
     "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、10 分ごとの見直しで拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします。</sub>",
     "",
   );
+  if (content) lines.push(content, "");
   return lines.join("\n");
 }
+
+/** How an approval is counted across the bot building the pull request again (#745), for the body. */
+const SAME_CONTENT =
+  "中身は、main に入った sub PR と、それぞれのマージのコミットの組です。main が進んで bot が PR を作り直しても、中身が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します。";
 
 /** What the bot does about auto-merge on its open pull request (#81, #180). */
 export type AutoMergeStep = { kind: "enable" } | { kind: "disable"; why: string } | { kind: "leave"; why: string };
@@ -398,11 +408,12 @@ export interface Review {
 export type Approval = { kind: "approved"; by: string } | { kind: "changes_requested"; by: string } | { kind: "waiting" };
 
 /**
- * Whether a code owner approved the head commit: the latest review (in order, as GitHub lists them) of each code owner
- * that is not a comment. A request for changes from any of them stands until they review again; an approval of an
- * earlier commit does not count.
+ * Whether a code owner approved what the pull request holds now: the latest review (in order, as GitHub lists them) of
+ * each code owner that is not a comment. A request for changes from any of them stands until they review again; an
+ * approval of an earlier commit counts only when current says it holds the same (content.ts sameContent, #745; by
+ * default, only the head counts).
  */
-export function approvalOf(reviews: Review[], owners: string[], head: string): Approval {
+export function approvalOf(reviews: Review[], owners: string[], head: string, current: (commit: string) => boolean = (c) => c === head): Approval {
   const latest = new Map<string, Review>();
   for (const r of reviews) {
     const user = r.user.toLowerCase();
@@ -412,7 +423,7 @@ export function approvalOf(reviews: Review[], owners: string[], head: string): A
   const all = [...latest.values()];
   const changes = all.find((r) => r.state === "CHANGES_REQUESTED");
   if (changes) return { kind: "changes_requested", by: changes.user };
-  const approved = all.find((r) => r.state === "APPROVED" && r.commit === head);
+  const approved = all.find((r) => r.state === "APPROVED" && current(r.commit));
   return approved ? { kind: "approved", by: approved.user } : { kind: "waiting" };
 }
 
@@ -420,16 +431,16 @@ export function approvalOf(reviews: Review[], owners: string[], head: string): A
 export function gate(subs: Acceptance, need: boolean, approval: Approval, owners: string[]): Acceptance {
   if (!need || subs.state !== "success") return subs;
   if (approval.kind === "approved") return { state: "success", description: clip(`${subs.description}。@${approval.by} が Approve した`) };
-  if (approval.kind === "changes_requested") return { state: "pending", description: clip(`@${approval.by} が変更を求めた。今のコミットに Approve が付くと通る`) };
+  if (approval.kind === "changes_requested") return { state: "pending", description: clip(`@${approval.by} が変更を求めた。その人が Approve し直すと通る`) };
   if (owners.length === 0) return { state: "pending", description: "Approve が要るが、CODEOWNERS に人がいない" };
-  return { state: "pending", description: clip(`今のコミットへの CODEOWNERS（${owners.map((o) => `@${o}`).join("・")}）の Approve を待つ`) };
+  return { state: "pending", description: clip(`今の中身への CODEOWNERS（${owners.map((o) => `@${o}`).join("・")}）の Approve を待つ`) };
 }
 
-/** The code owners the bot asks for a review: those not asked already and with no review of the head commit. */
-export function reviewersToRequest(owners: string[], requested: string[], reviews: Review[], head: string): string[] {
+/** The code owners the bot asks for a review: those not asked already and with no review of what it holds now (current). */
+export function reviewersToRequest(owners: string[], requested: string[], reviews: Review[], head: string, current: (commit: string) => boolean = (c) => c === head): string[] {
   const lower = (s: string) => s.toLowerCase();
   return owners.filter(
-    (o) => !requested.some((r) => lower(r) === lower(o)) && !reviews.some((r) => lower(r.user) === lower(o) && r.commit === head && r.state !== "PENDING"),
+    (o) => !requested.some((r) => lower(r) === lower(o)) && !reviews.some((r) => lower(r.user) === lower(o) && current(r.commit) && r.state !== "PENDING"),
   );
 }
 
