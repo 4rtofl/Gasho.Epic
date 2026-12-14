@@ -8,6 +8,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { contentComment } from "./content.ts";
+import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS } from "./pair.ts";
 import { MARKER } from "./plan.ts";
 
@@ -381,7 +383,7 @@ describe("main.ts", () => {
     const [body] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body.body, /## レビューの振り分け[\s\S]*H8 遠隔からマシンのファイル・シェルに届く経路/);
     assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
-    assert.match((gh.posted("/statuses/")[0] as { description: string }).description, /^review:human：今のコミットへの CODEOWNERS/);
+    assert.match((gh.posted("/statuses/")[0] as { description: string }).description, /^review:human：今の中身への CODEOWNERS/);
     assert.equal(r.output, "reviews=[]\napproved=[]\n");
   });
 
@@ -454,11 +456,11 @@ describe("main.ts", () => {
     assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki", "yu1sh"] }]);
     const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
     assert.equal(status.state, "pending");
-    assert.equal(status.description, "review:ui-ux：起票者（@4rna-y）以外の Org の人のうち 1 人の、今のコミットへの Approve を待つ（0/1）");
+    assert.equal(status.description, "review:ui-ux：起票者（@4rna-y）以外の Org の人のうち 1 人の、今の中身への Approve を待つ（0/1）");
     assert.ok(!r.asked.some((x) => x.includes("/pulls/6/files")), "not routed");
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /## レビュー（UI\/UX の変更）/);
-    assert.match(body, /今のコミットにその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.match(body, /今の中身にその人たちのうち 1 人の Approve が付くまで通りません/);
     assert.doesNotMatch(body, /2 人|two-approvals`/);
     assert.doesNotMatch(body, /## レビューの振り分け/);
     assert.match(body, /<!-- gasho-epic-two-approvals \{"head":"f{40}","approved":false,"by":\[\]\} -->/);
@@ -478,7 +480,7 @@ describe("main.ts", () => {
       assert.equal(r.output, 'reviews=[]\napproved=[{"pr":9,"parent":73,"head":"' + NEW + `","by":["${who}"]}]\n`);
       const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
       assert.match(body, new RegExp(`<!-- gasho-epic-two-approvals \\{"head":"f{40}","approved":true,"by":\\["${who}"\\]\\} -->`));
-      assert.match(body, new RegExp(`今のコミットに @${who} が Approve しました。`));
+      assert.match(body, new RegExp(`今の中身に @${who} が Approve しました。`));
     }
   });
 
@@ -497,6 +499,55 @@ describe("main.ts", () => {
       assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending", JSON.stringify(reviews));
       assert.equal(r.output, "reviews=[]\napproved=[]\n");
     }
+  });
+
+  // #745: the bot builds the pull request again on a newer main; what it holds (the sub PRs and their merge commits) is the same
+  const OLD = "a".repeat(40);
+  const KEY = reviewKey([{ repo: "Gasho.Hub", number: 6, commit: "1".repeat(40) }]);
+  const withTable = (key: string) => ({ draft: false, requested_reviewers: [], body: `old body\n${contentComment([{ commit: OLD, key }])}` });
+
+  it("keeps the key of the head's content in the body, after the earlier heads", async () => {
+    const fresh = uiux();
+    assert.equal((await run("workflow_run", ciDone, fresh.route)).code, 0);
+    assert.match((fresh.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${NEW}","${KEY}"\\]\\] -->`));
+    const kept = uiux({ pull: withTable("0".repeat(16)) });
+    assert.equal((await run("workflow_run", ciDone, kept.route)).code, 0);
+    assert.match((kept.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${OLD}","0{16}"\\],\\["${NEW}","${KEY}"\\]\\] -->`));
+  });
+
+  it("a ui-ux pull request built again counts an approval of an earlier commit with the same content, and asks no one", async () => {
+    const gh = uiux({ pull: withTable(KEY), reviews: [review("totosuki", "APPROVED", OLD)] });
+    const r = await run("pull_request_review", reviewed, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.deepEqual([status.state, status.description], ["success", "review:ui-ux：@totosuki が Approve した"]);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [], "approved: no one more is asked");
+    assert.equal(r.output, 'reviews=[]\napproved=[{"pr":9,"parent":73,"head":"' + NEW + '","by":["totosuki"]}]\n');
+  });
+
+  it("a ui-ux pull request does not count an earlier commit's approval when the content changed, nor past changes requested", async () => {
+    for (const [pull, reviews] of [
+      [withTable("0".repeat(16)), [review("totosuki", "APPROVED", OLD)]],
+      [{ draft: false, requested_reviewers: [] }, [review("totosuki", "APPROVED", OLD)]],
+      [withTable(KEY), [review("totosuki", "APPROVED", OLD), review("yu1sh", "CHANGES_REQUESTED", OLD)]],
+    ] as const) {
+      const gh = uiux({ pull, reviews: [...reviews] });
+      const r = await run("pull_request_review", reviewed, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending", JSON.stringify([pull, reviews]));
+      assert.equal(r.output, "reviews=[]\napproved=[]\n");
+    }
+  });
+
+  it("review:human counts a code owner's approval of an earlier commit with the same content, and not when it changed", async () => {
+    const same = minor({ files: RISKY, pull: withTable(KEY), reviews: [review("4rna-y", "APPROVED", OLD)] });
+    assert.equal((await run("pull_request_review", reviewed, same.route)).code, 0);
+    assert.equal((same.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.deepEqual(same.posted("/requested_reviewers"), []);
+    const changed = minor({ files: RISKY, pull: withTable("0".repeat(16)), reviews: [review("4rna-y", "APPROVED", OLD)] });
+    assert.equal((await run("pull_request_review", reviewed, changed.route)).code, 0);
+    assert.equal((changed.posted("/statuses/") as { state: string }[])[0].state, "pending");
+    assert.deepEqual(changed.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
   });
 
   it("a ui-ux pull request asks and counts the private members the App reads, and not from the collaborators", async () => {

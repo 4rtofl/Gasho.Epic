@@ -10,7 +10,8 @@
 //
 // Who counts: the people of the organization (OrgPeople), but for the one who opened the parent. When a bot opened the
 // parent, everyone counts. A request for changes from any of the people stands until they review again, as with
-// review:human; an approval of an earlier commit does not count (the bot moves the head when it moves a submodule).
+// review:human; an approval of an earlier commit counts only when the pull request holds the same now (content.ts: the
+// bot builds the pull request again on top of main, and the sub PRs on main and their merge commits are the same, #745).
 //
 // Whether enough approved is kept in the pull request's body (pairComment) and handed to the steps after the bot's
 // (GITHUB_OUTPUT `approved`), for the staging stage (#614) to read.
@@ -126,11 +127,12 @@ export type PairApproval =
   | { kind: "waiting"; by: string[] };
 
 /**
- * The approvals of the head commit that count: the latest review (in order, as GitHub lists them) of each person that is
- * not a comment. A request for changes from any person stands until they review again; an approval of an earlier commit,
- * and the parent's author's, do not count.
+ * The approvals of what the pull request holds now that count: the latest review (in order, as GitHub lists them) of
+ * each person that is not a comment. A request for changes from any person stands until they review again; an approval
+ * of an earlier commit counts only when current says it holds the same (content.ts sameContent; by default, only the head
+ * counts), and the parent's author's does not.
  */
-export function pairApprovalOf(reviews: PairReview[], people: OrgPeople, author: Author, head: string): PairApproval {
+export function pairApprovalOf(reviews: PairReview[], people: OrgPeople, author: Author, head: string, current: (commit: string) => boolean = (c) => c === head): PairApproval {
   const latest = new Map<string, PairReview>();
   for (const r of reviews) {
     if (!byPerson(r, people) || r.state === "COMMENTED" || r.state === "PENDING") continue;
@@ -139,18 +141,25 @@ export function pairApprovalOf(reviews: PairReview[], people: OrgPeople, author:
   const all = [...latest.values()];
   const changes = all.find((r) => r.state === "CHANGES_REQUESTED");
   if (changes) return { kind: "changes_requested", by: changes.user };
-  const by = all.filter((r) => r.state === "APPROVED" && r.commit === head && counts(r.user, author)).map((r) => r.user);
+  const by = all.filter((r) => r.state === "APPROVED" && current(r.commit) && counts(r.user, author)).map((r) => r.user);
   return by.length >= NEEDED ? { kind: "approved", by } : { kind: "waiting", by };
 }
 
-/** The people the bot asks for a review: those who count, not asked already, and with no review of the head commit. */
-export function pairReviewersToRequest(people: OrgPeople, author: Author, requested: string[], reviews: PairReview[], head: string): string[] {
+/** The people the bot asks for a review: those who count, not asked already, and with no review of what it holds now (current). */
+export function pairReviewersToRequest(
+  people: OrgPeople,
+  author: Author,
+  requested: string[],
+  reviews: PairReview[],
+  head: string,
+  current: (commit: string) => boolean = (c) => c === head,
+): string[] {
   return people.logins.filter(
     (p) =>
       !isBot(p) &&
       counts(p, author) &&
       !requested.some((r) => same(r, p)) &&
-      !reviews.some((r) => same(r.user, p) && r.commit === head && r.state !== "PENDING"),
+      !reviews.some((r) => same(r.user, p) && current(r.commit) && r.state !== "PENDING"),
   );
 }
 
@@ -160,14 +169,14 @@ function clip(text: string, max = 140): string {
 
 const at = (users: string[]) => users.map((u) => `@${u}`).join("・");
 
-/** `epic-acceptance` once every sub-issue is on main (sub is success): NEEDED approvals of the head commit that count. */
+/** `epic-acceptance` once every sub-issue is on main (sub is success): NEEDED approvals of what it holds now that count. */
 export function pairGate(sub: Acceptance, a: PairApproval, author: Author): Acceptance {
   if (sub.state !== "success") return sub;
   const tag = PAIR_LABEL.name;
   if (a.kind === "approved") return { state: "success", description: clip(`${tag}：${at(a.by)} が Approve した`) };
-  if (a.kind === "changes_requested") return { state: "pending", description: clip(`${tag}：@${a.by} が変更を求めた。その人が今のコミットに Approve し直すまで通らない`) };
+  if (a.kind === "changes_requested") return { state: "pending", description: clip(`${tag}：@${a.by} が変更を求めた。その人が Approve し直すまで通らない`) };
   const who = isBot(author.login, author.type) ? "Org の人" : `起票者（@${author.login}）以外の Org の人`;
-  return { state: "pending", description: clip(`${tag}：${who}のうち ${NEEDED} 人の、今のコミットへの Approve を待つ（${a.by.length}/${NEEDED}${a.by.length ? `：${at(a.by)}` : ""}）`) };
+  return { state: "pending", description: clip(`${tag}：${who}のうち ${NEEDED} 人の、今の中身への Approve を待つ（${a.by.length}/${NEEDED}${a.by.length ? `：${at(a.by)}` : ""}）`) };
 }
 
 // ---- What other steps read (#614) ----
@@ -214,17 +223,19 @@ export function pairSection(o: { author: Author; approval?: PairApproval; state?
   const lines = [
     PAIR_HEADING,
     "",
-    `親の Issue に \`${UI_UX_LABEL}\`（UI/UX の変更がある）が付いているので、レビューの振り分け（\`review:auto\`・\`review:human\`）はせず、\`${PAIR_LABEL.name}\` にしました（#619）。\`bump:*\` によらず、${who}のうち ${NEEDED} 人が今のコミットに Approve すると、\`epic-acceptance\` が通ります。`,
+    `親の Issue に \`${UI_UX_LABEL}\`（UI/UX の変更がある）が付いているので、レビューの振り分け（\`review:auto\`・\`review:human\`）はせず、\`${PAIR_LABEL.name}\` にしました（#619）。\`bump:*\` によらず、${who}のうち ${NEEDED} 人が今の中身に Approve すると、\`epic-acceptance\` が通ります。`,
     "",
   ];
   if (!bot) lines.push(`@${o.author.login} の Approve は数えません。`);
-  lines.push("head が変わったら（bot が submodule を進めたら）、Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。");
+  lines.push(
+    "中身は、main に入った sub PR と、それぞれのマージのコミットの組です。main が進んで bot が PR を作り直しても、中身が同じなら、前のコミットへの Approve を数えます。新しい sub PR が main に入るなどして中身が変わったら、Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。",
+  );
   const a = o.approval;
   if (a) {
     lines.push("");
-    if (a.kind === "approved") lines.push(`今のコミットに ${at(a.by)} が Approve しました。`);
+    if (a.kind === "approved") lines.push(`今の中身に ${at(a.by)} が Approve しました。`);
     else if (a.kind === "changes_requested") lines.push(`@${a.by} が変更を求めています。`);
-    else lines.push(`今のコミットへの Approve：${a.by.length}/${NEEDED}${a.by.length ? `（${at(a.by)}）` : ""}。`);
+    else lines.push(`今の中身への Approve：${a.by.length}/${NEEDED}${a.by.length ? `（${at(a.by)}）` : ""}。`);
   }
   if (o.state) lines.push("", pairComment(o.state));
   return lines.join("\n");
