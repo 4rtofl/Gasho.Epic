@@ -1,0 +1,18 @@
+{
+  // 型を確かめるだけ（tsc --noEmit）。Worker は wrangler が、試験は Node が .ts のまま動かす。
+  // src は Workers の型で、test（と、それが読む Cloudflare に依らない src のファイル）は Node の型で確かめる。
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2024"],
+    "types": ["@cloudflare/workers-types"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts"]
+}

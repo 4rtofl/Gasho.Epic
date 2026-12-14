@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type FullReview, type SubIssue } from "./discord.ts";
+import { commentBody, discordMarkOf, type Comment, type CommentState } from "./plan.ts";
+
+const HEAD = "a".repeat(40);
+const PAIR = "review:ui-ux";
+const bot = { login: "github-actions[bot]", type: "Bot" };
+const up: CommentState = { state: "up", sha: HEAD, url: "https://stage.example/7/" };
+const by = (body: string, user: Comment["user"] = bot, id = 1): Comment => ({ id, body, user });
+
+describe("discordPlan", () => {
+  it("tells the first time up, and not again while the comment keeps the mark", () => {
+    assert.deepEqual(discordPlan([], [PAIR]), { due: true, told: false, rereviewed: [] });
+    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], [PAIR]), { due: false, told: true, rereviewed: [] });
+  });
+  it("tells again after the stage went down (the mark goes with it)", () => {
+    assert.deepEqual(discordPlan([by(commentBody({ state: "down", reason: "PR が閉じた" }))], [PAIR]), { due: true, told: false, rereviewed: [] });
+  });
+  it("tells once over a comment from before #706, with no mark", () => {
+    assert.deepEqual(discordPlan([by(commentBody(up))], [PAIR]), { due: true, told: false, rereviewed: [] });
+  });
+  it("reads review:ui-ux, and the old name review:two-approvals too (#711)", () => {
+    assert.equal(discordPlan([], ["staging", "review:ui-ux"]).due, true);
+    assert.equal(discordPlan([], ["staging", "review:two-approvals"]).due, true);
+    assert.equal(discordPlan([], ["staging", "ui-ux", "review:human"]).due, false);
+  });
+  it("never tells of a pull request without review:ui-ux, but keeps a mark it has", () => {
+    assert.deepEqual(discordPlan([], ["staging"]), { due: false, told: false, rereviewed: [] });
+    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], ["staging"]), { due: false, told: true, rereviewed: [] });
+  });
+  it("counts only the bot's own comment", () => {
+    const copy = by(commentBody({ ...up, discord: true }), { login: "4rna-y", type: "User" });
+    assert.equal(discordPlan([copy], [PAIR]).due, true);
+  });
+});
+
+describe("the mark in the comment", () => {
+  it("is a hidden last line that a rewrite keeps when asked, and going down drops", () => {
+    assert.match(commentBody({ ...up, discord: true }), /\n<!-- gasho-staging discord -->$/);
+    assert.doesNotMatch(commentBody(up), /discord -->/);
+    assert.match(commentBody({ ...up, discord: true }), /^<!-- gasho-staging up -->\n/);
+  });
+  it("carries the requests for changes asked again of (#740), and reads the mark with no value as none", () => {
+    const body = commentBody({ ...up, discord: true, rereviewed: [30, 10, 30] });
+    assert.match(body, /\n<!-- gasho-staging discord \{"rereviewed":\[10,30\]\} -->$/);
+    assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10, 30] });
+    assert.deepEqual(discordMarkOf(by(commentBody({ ...up, discord: true }))), { told: true, rereviewed: [] });
+    assert.deepEqual(discordPlan([by(body)], [PAIR]), { due: false, told: true, rereviewed: [10, 30] });
+    assert.doesNotMatch(commentBody({ ...up, rereviewed: [10] }), /discord/);
+  });
+  it("reads a value that does not parse as none, and nothing from a comment that is down", () => {
+    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {"rereviewed":[1,"x",2.5]} -->`)), { told: true, rereviewed: [1] });
+    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {oops} -->`)), { told: true, rereviewed: [] });
+    assert.deepEqual(discordMarkOf(by(`${commentBody({ state: "down", reason: "x" })}\n<!-- gasho-staging discord -->`)), { told: false, rereviewed: [] });
+  });
+});
+
+describe("trustedReviewer", () => {
+  const r = (user: string, association: string, userType = "User") => ({ user, userType, association });
+  const ids = new Map([["yu1sh", "1"]]);
+  it("counts the members and collaborators, who is asked now, and who is in the mentions", () => {
+    for (const a of ["OWNER", "MEMBER", "COLLABORATOR"]) assert.equal(trustedReviewer(r("a", a), [], new Map()), true);
+    assert.equal(trustedReviewer(r("Carol", "NONE"), ["carol"], new Map()), true);
+    assert.equal(trustedReviewer(r("YU1SH", "NONE"), [], ids), true);
+  });
+  it("leaves out bots and anyone else (anyone may request changes on a public repository)", () => {
+    assert.equal(trustedReviewer(r("stranger", "NONE"), ["carol"], ids), false);
+    assert.equal(trustedReviewer(r("stranger", "CONTRIBUTOR"), [], ids), false);
+    assert.equal(trustedReviewer(r("gasho-epic[bot]", "NONE"), ["gasho-epic[bot]"], ids), false);
+    assert.equal(trustedReviewer(r("someone", "MEMBER", "Bot"), [], ids), false);
+    assert.equal(trustedReviewer(r("", "MEMBER"), [], ids), false);
+  });
+});
+
+describe("rereviewPlan", () => {
+  // #648: @yu1sh requested changes at 13:52, Gasho.Web#229 closed at 14:39, the commit going up was made at 14:40.
+  const cr = (id: number, user: string, at: string, state = "CHANGES_REQUESTED"): FullReview => ({ id, user, userType: "User", association: "MEMBER", state, submittedAt: at });
+  const sub = (name: string, closedAt: string | null, state = closedAt ? "closed" : "open"): SubIssue => ({ name, url: `https://github.com/4rtofl/${name.replace("#", "/issues/")}`, state, closedAt });
+  const OLD = sub("Gasho.Hub#177", "2026-12-11T16:57:56Z");
+  const FIX = sub("Gasho.Web#229", "2026-12-13T14:39:48Z");
+  const REQ = cr(11, "yu1sh", "2026-12-13T13:52:33Z");
+  const base = { reviews: [REQ], trusted: (r: FullReview) => r.association === "MEMBER", subIssues: [OLD, FIX], headDate: "2026-12-13T14:40:10Z", rereviewed: [] as number[] };
+
+  it("asks again once the sub-issues are all closed, one after the request, and the commit after that", () => {
+    assert.deepEqual(rereviewPlan(base), { due: [REQ], fixes: [FIX], rereviewed: [11] });
+  });
+  it("does not while a sub-issue is open", () => {
+    assert.deepEqual(rereviewPlan({ ...base, subIssues: [OLD, FIX, sub("Gasho.Daemon#300", null)] }).due, []);
+    assert.deepEqual(rereviewPlan({ ...base, subIssues: [] }).due, []);
+  });
+  it("does not when every sub-issue closed before the request", () => {
+    assert.deepEqual(rereviewPlan({ ...base, subIssues: [OLD] }).due, []);
+  });
+  it("does not when the commit was made before the fix closed", () => {
+    assert.deepEqual(rereviewPlan({ ...base, headDate: "2026-12-13T14:00:00Z" }).due, []);
+    assert.deepEqual(rereviewPlan({ ...base, headDate: "2026-12-13T14:39:48Z" }).due, []);
+    assert.deepEqual(rereviewPlan({ ...base, headDate: null }).due, []);
+    const two = sub("Gasho.Hub#200", "2026-12-13T15:00:00Z");
+    assert.deepEqual(rereviewPlan({ ...base, subIssues: [OLD, FIX, two] }).due, [], "made after one fix, before the other");
+  });
+  it("does not ask twice for the same request, and keeps its id while it stands", () => {
+    assert.deepEqual(rereviewPlan({ ...base, rereviewed: [11] }), { due: [], fixes: [], rereviewed: [11] });
+  });
+  it("asks again for a new request for changes once fixed again", () => {
+    const again = cr(12, "yu1sh", "2026-12-13T16:00:00Z");
+    const fix2 = sub("Gasho.Web#240", "2026-12-13T17:00:00Z");
+    const o = { ...base, reviews: [REQ, again], subIssues: [OLD, FIX, fix2], rereviewed: [11] };
+    assert.deepEqual(rereviewPlan({ ...o, headDate: "2026-12-13T16:30:00Z" }), { due: [], fixes: [], rereviewed: [] }, "the new one is not fixed yet");
+    assert.deepEqual(rereviewPlan({ ...o, headDate: "2026-12-13T17:05:00Z" }), { due: [again], fixes: [fix2], rereviewed: [12] });
+  });
+  it("does not when the person approved since, and drops the id", () => {
+    const ok = cr(13, "yu1sh", "2026-12-13T15:00:00Z", "APPROVED");
+    assert.deepEqual(rereviewPlan({ ...base, reviews: [REQ, ok] }), { due: [], fixes: [], rereviewed: [] });
+    assert.deepEqual(rereviewPlan({ ...base, reviews: [REQ, ok], rereviewed: [11] }).rereviewed, []);
+  });
+  it("counts a request for changes followed by comments as standing", () => {
+    const note = cr(14, "yu1sh", "2026-12-13T14:00:00Z", "COMMENTED");
+    const pending = cr(15, "yu1sh", "2026-12-13T14:10:00Z", "PENDING");
+    assert.deepEqual(rereviewPlan({ ...base, reviews: [REQ, note, pending] }).due, [REQ]);
+  });
+  it("leaves out a request for changes by a bot or anyone outside the organization", () => {
+    const stranger: FullReview = { ...REQ, id: 16, user: "stranger", association: "NONE" };
+    assert.deepEqual(rereviewPlan({ ...base, reviews: [stranger] }), { due: [], fixes: [], rereviewed: [] });
+  });
+  it("asks each person whose request stands and is fixed, with the sub-issues closed after any of them", () => {
+    const later = cr(17, "totosuki", "2026-12-13T14:20:00Z");
+    const p = rereviewPlan({ ...base, reviews: [REQ, later] });
+    assert.deepEqual(p.due, [REQ, later]);
+    assert.deepEqual(p.fixes, [FIX]);
+    assert.deepEqual(p.rereviewed, [11, 17]);
+  });
+});
+
+describe("parseMentions", () => {
+  it("reads name=id split by commas, spaces and new lines, names in any case", () => {
+    const { ids, invalid } = parseMentions("Totosuki=123, yu1sh=456\n@4RNA-y=789\r\n");
+    assert.deepEqual([...ids], [["totosuki", "123"], ["yu1sh", "456"], ["4rna-y", "789"]]);
+    assert.deepEqual(invalid, []);
+  });
+  it("leaves out a pair written wrong, and tells only its place", () => {
+    const { ids, invalid } = parseMentions("a=12x b= c =9 d=<@1> totosuki:111111111111111111 yu1sh=2");
+    assert.deepEqual([...ids], [["yu1sh", "2"]]);
+    assert.deepEqual(invalid, [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual([...parseMentions(undefined).ids], []);
+    assert.deepEqual([...parseMentions("").ids], []);
+  });
+});
+
+describe("digitRuns", () => {
+  it("finds every run of 5 digits or more, written wrong or not", () => {
+    assert.deepEqual(digitRuns("a=111111 totosuki 222222222222222222\nyu1sh = 333333 b=1234 c:44444"), ["111111", "222222222222222222", "333333", "44444"]);
+    assert.deepEqual(digitRuns(undefined), []);
+  });
+});
+
+describe("reviewersToTell", () => {
+  const r = (user: string, state: string, commit = HEAD) => ({ user, state, commit });
+  it("leaves out who approved the head commit", () => {
+    assert.deepEqual(reviewersToTell(["a", "b", "c"], [r("A", "APPROVED"), r("b", "APPROVED", "old")], HEAD), ["b", "c"]);
+  });
+  it("reads the latest review that is not a comment", () => {
+    assert.deepEqual(reviewersToTell(["a", "b"], [r("a", "APPROVED"), r("a", "COMMENTED"), r("b", "APPROVED"), r("b", "DISMISSED")], HEAD), ["b"]);
+    assert.deepEqual(reviewersToTell(["a"], [r("a", "APPROVED"), r("a", "CHANGES_REQUESTED")], HEAD), ["a"]);
+  });
+  it("is empty when no one is asked, and asks each once", () => {
+    assert.deepEqual(reviewersToTell([], [], HEAD), []);
+    assert.deepEqual(reviewersToTell(["a", "A"], [], HEAD), ["a"]);
+  });
+});
+
+describe("discordMessage", () => {
+  const base = { number: 630, title: "画面を直す", prUrl: "https://github.com/4rtofl/Gasho.Epic/pull/630", stageUrl: "https://stage.example/630/", reviewers: [] as string[], ids: new Map<string, string>() };
+  it("asks for a review with the number, title, stage and pull request", () => {
+    const m = discordMessage({ ...base, reviewers: ["totosuki", "carol"], ids: new Map([["totosuki", "123"]]) });
+    assert.equal(m.content, "レビューをお願いします：<@123> carol\n#630 画面を直す\nステージ：<https://stage.example/630/>\nPR：<https://github.com/4rtofl/Gasho.Epic/pull/630>");
+    assert.deepEqual(m.allowed_mentions, { parse: [], users: ["123"] });
+  });
+  it("mentions no one when no one is asked", () => {
+    const m = discordMessage(base);
+    assert.match(m.content, /^レビューをお願いします\n#630 /);
+    assert.deepEqual(m.allowed_mentions, { parse: [], users: [] });
+  });
+  it("defuses mentions in the title", () => {
+    const m = discordMessage({ ...base, title: "@everyone @here <@1> <@&2>\n次の行" });
+    assert.doesNotMatch(m.content, /@everyone|@here|<@\d|<@&/);
+    assert.match(m.content, /#630 @​everyone @​here <@​1> <@​&2> 次の行\n/);
+    assert.deepEqual(m.allowed_mentions.users, []);
+  });
+  it("asks again who requested changes, with the fix (#740)", () => {
+    const fixes = [{ name: "Gasho.Web#229", url: "https://github.com/4rtofl/Gasho.Web/issues/229" }];
+    const m = discordMessage({ ...base, ids: new Map([["yu1sh", "222"]]), again: { reviewers: ["yu1sh"], fixes } });
+    assert.equal(
+      m.content,
+      "直しが入りました。もう一度レビューをお願いします：<@222>\n#630 画面を直す\n直した sub-issue：Gasho.Web#229 <https://github.com/4rtofl/Gasho.Web/issues/229>\nステージ：<https://stage.example/630/>\nPR：<https://github.com/4rtofl/Gasho.Epic/pull/630>",
+    );
+    assert.deepEqual(m.allowed_mentions, { parse: [], users: ["222"] });
+  });
+  it("is one message when the first one is due too, asking the others on a line of their own", () => {
+    const fixes = [{ name: "Gasho.Web#229", url: "https://github.com/4rtofl/Gasho.Web/issues/229" }];
+    const m = discordMessage({ ...base, reviewers: ["YU1SH", "carol"], ids: new Map([["yu1sh", "222"]]), again: { reviewers: ["yu1sh"], fixes } });
+    assert.match(m.content, /^直しが入りました。もう一度レビューをお願いします：<@222>\nレビューをお願いします：carol\n#630 画面を直す\n直した sub-issue：/);
+    assert.deepEqual(m.allowed_mentions.users, ["222"]);
+  });
+  it("cuts a long title to fit Discord when asking again too", () => {
+    const m = discordMessage({ ...base, title: "@長".repeat(2000), again: { reviewers: ["a"], fixes: [{ name: "Gasho.Web#1", url: "https://x/1" }] } });
+    assert.equal(m.content.length, DISCORD_LIMIT);
+    assert.match(m.content, /…\n直した sub-issue：Gasho\.Web#1 <https:\/\/x\/1>\nステージ：.+\nPR：<.+>$/);
+    assert.doesNotMatch(m.content, /@長/);
+  });
+  it("cuts a long title to fit Discord", () => {
+    const m = discordMessage({ ...base, title: "長".repeat(3000), reviewers: ["a"], ids: new Map([["a", "1"]]) });
+    assert.equal(m.content.length, DISCORD_LIMIT);
+    assert.match(m.content, /…\nステージ：<https:\/\/stage\.example\/630\/>\nPR：<.+>$/);
+  });
+});

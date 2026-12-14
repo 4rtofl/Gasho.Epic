@@ -27,27 +27,72 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。7 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
+bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
+
 ## bot と GitHub App
 
 このリポジトリの bot は、次の GitHub App のトークンで動きます。API の上限（1 時間に 5,000 回）は App のインストールごとに数えるので、呼び出しの多い Epic の bot は App を分けて、ほかの bot を止めないようにしています（#86）。
 
 | bot | ワークフロー | App | secret |
 |---|---|---|---|
-| トリアージ（triage・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| Issue のラベル（label・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+| Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
 
-## Issue のトリアージ
+## Issue のラベル
 
-Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。`triage` のラベルが付くと、bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml)）が、Issue と各リポジトリの README などを Claude に読ませて、次をします。
+Issue は、このリポジトリにだけ、テンプレート（「変更の提案」「不具合」）から立てます（[CONTRIBUTING.md](CONTRIBUTING.md#issue)）。テンプレートでは、「変更の大きさ」（Feature・patch・nitpick）と「UI/UX の変更」（あり・なし）を必ず選びます。bot（Gasho Triage。[`.github/workflows/triage.yml`](.github/workflows/triage.yml) の `label`、中身は [`scripts/triage/`](scripts/triage/)）が、その答えを読み、決まった対応でラベルと Issue type を付けます。AI は呼びません（#610・#618。それまでは、`triage` のラベルで Claude が決めていた）。
 
-- 変更の大きさを決めて、`bump:major`・`bump:minor`・`bump:patch` のどれかと、Issue type を付ける
-- 変更が要るリポジトリごとに sub-issue を立て、この Issue につなぐ。sub-issue にも同じ `bump:*` を付ける。すでに sub-issue があるリポジトリには、立てない
-- 決めきれないときは、sub-issue を立てずに、コメントで聞く
+| 変更の大きさ | `bump:*` | Issue type | `beta` |
+| --- | --- | --- | --- |
+| Feature | `bump:minor` | Feature | 付ける |
+| patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
+| nitpick | `bump:patch` | Task | 付けない |
 
-やり直すときは、`triage` を外して付け直します。bot が動くのは、このリポジトリで triage 以上の権限がある人が `triage` を付けたときだけです。それ以外の人が立てた Issue は、メンテナーが付け直すのを待ちます。
+- UI/UX の変更が「あり」なら `ui-ux` を付け、「なし」に書き換えられたら外す。`ui-ux` は、Epic の PR の Approve の決まり（#611。「[UI/UX の変更がある Epic の PR](#uiux-の変更がある-epic-の-pr)」）と検証ステージ（#614）が読む
+- すでにつながった、開いている sub-issue があれば、それにも同じ `bump:*` を付ける
+- 動くのは、Issue が立ったとき、本文が直されたとき、Beta の判定の Issue で判定のラベル（`beta:*`）を付け外ししたとき。本文が直されたときは、答えの変わった欄だけを見直す（題やほかの欄の直しでは何もしない）。Issue type は、変更の大きさの答えが変わったときに付け直す
+- 人が付けた・外した `bump:*`・`beta`・`ui-ux`（そのラベルの最後の付け外しの actor が人）は、上書きしない
+- 答えが読めないとき（本文を手で書き換えて、選択肢の語で始まらない）は、その欄のラベルを付けず、コメントで知らせる。答えは、行の頭の語（`Feature`・`patch`・`nitpick`、`あり`・`なし`）で読む。大きさの語の大文字・小文字は問わない
+- bot が起こした事象（bot が立てた Issue、bot のラベルの付け外し）では動かない。bot が付けたラベルで、また動くことは無い
+- 人が `bump:*` を付けたら（`sync`）、bot はそれを正とし、bot が付けたほかの `bump:*` を外して、開いている sub-issue のラベルもそれに合わせる
+- ラベル `bump:*`・`beta`・`ui-ux` は、無ければ bot が作る
+- 書き込まずに確かめるときは、`GH_TOKEN=$(gh auth token) node scripts/triage/main.ts plan <番号>`（その Issue が今立ったとしたら、何をするか）
 
-人が `bump:*` を付けたら、bot はそれを上書きしません。開いている sub-issue のラベルも、それに合わせます。
+テンプレートを通らない、bot が立てる Issue には、立てる処理がラベルを付けます。
+
+- 自動レビューの追いかけの Issue：`bump:patch`・Task、`ui-ux` なし（「[自動レビュー](#自動レビュー)」）
+- Beta の判定の Issue：立てるときは、作業の大きさが決まらないので付けない。本文の最後に「変更の大きさ」「UI/UX の変更」の欄を置き、判定した人が書き換えると、上と同じに付く（「[Beta 機能の流れ](#beta-機能の流れ)」）
+
+bot は sub-issue を立てません（#461）。sub-issue は、取りかかる人（エージェントも含む）が、変更が要るリポジトリに立てて、この Issue につなぎます。立て方と本文の形は、CONTRIBUTING.md の「[sub-issue を立てる](CONTRIBUTING.md#sub-issue-を立てる)」にあります。
+
+Feature の Issue には `beta` が付きます。その sub-issue には、立てる人が「Beta 機能のフラグで包む（#262）」の節を入れます。次の「[Beta 機能の流れ](#beta-機能の流れ)」を見てください。
+
+## Beta 機能の流れ
+
+機能の追加（Feature）は、Beta 機能として Beta チャネルに出し、コントリビューターが自分の Gasho で使ってから、正規版・プラグイン・改善・廃止を決めます（#263）。利用者の使い方は集めません。判定は、使ったコントリビューターの相談で決めます。Beta の期間と判定の期日は置きません。
+
+1. 起票：「変更の提案」のテンプレートで立てる。Feature なら「仮説」（何がよくなるはずか）と「確かめ方」（どんな場面で使ってみるか）を書く
+2. Beta：変更の大きさを Feature と申告した Issue に、bot が `beta` を付ける。sub-issue を立てる人が、各 sub-issue の本文に「Beta 機能のフラグで包む（#262）」の節を入れる。機能は、Gasho.Hub の Beta 機能の一覧（`go/internal/beta/features.json`。形は 4rtofl/Gasho.Hub の `docs/beta-features.md`）に載り、Beta チャネルで On のときだけ動く。Stable では、Beta 機能は常に Off
+3. 判定の Issue：`beta` の Issue が Epic の PR のマージで閉じる（Beta チャネルに出る）と、bot（[`beta.yml`](.github/workflows/beta.yml)）が、このリポジトリに「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、仮説、確かめ方、#218 の基準の問いのチェックリスト
+4. 判定：使って気づいたことを、判定の Issue にコメントする。決められると思ったら、そこで相談して決め、`beta:ga`（正規版）・`beta:plugin`（プラグイン）・`beta:iterate`（改善）・`beta:drop`（廃止）のどれか 1 つを付ける
+5. 判定のあとの作業：判定の Issue に作業（フラグの分岐を消す、Gasho.Plugins に移す、コードを消す、直す）を書き足し、本文の最後の「変更の大きさ」「UI/UX の変更」の行を、`Feature`・`patch`・`nitpick` と `あり`・`なし` に書き換える。bot が `bump:*`・Issue type・`ui-ux` を付ける（「[Issue のラベル](#issue-のラベル)」）。作業の sub-issue は、取りかかる人が立てて、判定の Issue につなぐ。Beta 機能の一覧の状態と結果、`judge` も、その作業で変える
+6. 改善（`beta:iterate`）なら、bot が判定の Issue に `beta` を付ける（判定のラベルが 1 つだけで、本文の変更の大きさが読めるとき。判定のラベルを付け替えると付け直す）。それが Epic の PR のマージで閉じると、bot がもう一度「Beta の判定：<元の題>（2 周め）」を立てる。何周まで許すかは決めていない
+
+判定の Issue の bot が行うのは、判定の Issue を立てることだけです。判定を決めること、期限を置くこと、知らせを送ることはしません。
+
+- 立てないとき：`beta` の無い Issue、not planned で閉じた Issue、手やほかの PR（Epic の PR でないもの）で閉じた Issue
+- 同じ Issue に 2 つ立てない：判定の Issue の本文に、どの Issue で立てたかの印（`<!-- gasho-beta-judged: <番号> -->`）を入れ、閉じた Issue を指す Issue（timeline の cross-reference）にその印があれば立てない
+- ラベル `beta`・`beta:*` は、無ければ bot が作る（`beta` は Issue のラベルの bot が付けるとき、`beta:*` は判定の Issue を立てるとき）
+- 人が付けた・外した `beta` は、`bump:*` と同じく、bot が上書きしない。本文の変更の大きさが Feature でなくなったときは、bot が付けた `beta` だけを外す
+- 取りこぼしたとき（実行が落ちた・止まった）は、Actions の「Beta」を、閉じた Issue の番号を入れて手で動かす（`gh workflow run beta.yml -R 4rtofl/Gasho.Epic -f issue=<番号>`）。条件の確かめと、2 つ立てない防ぎは同じに通る
+- 書き込まずに確かめるときは、`GH_TOKEN=$(gh auth token) node scripts/beta/main.ts plan <番号>`
+
+この流れは、#263 が入ったあとに立つ Feature から使います。それより前の Feature と、#261・#262・#263 は対象外です。
+
+判定とは別に、Beta で配った版の組を Stable に格上げするのは、「[Stable を Publish する](#stable-を-publish-する)」の手順です。Stable の利用者には、Beta 機能は届きません。正規版にした機能は、判定のあとの作業（フラグの分岐を消す）が入った版が Stable に格上げされたときに届きます。
 
 ## sub PR の自動マージ
 
@@ -127,27 +172,57 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 このリポジトリの親の Issue は、bot（[`.github/workflows/epic.yml`](.github/workflows/epic.yml)）が、ブランチ `epic/<親の番号>` の PR で submodule を更新します。レビューは、この PR でまとめてします（#175・#180）。
 
-- 親の Issue が立つと（テンプレートで立てて `triage` が付いた、トリアージ前のものも）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
-- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、トリアージを待つ親です。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。トリアージで sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
+- 親の Issue が立つと（テンプレートで立てて、本文で変更の大きさを申告したものは、sub-issue がまだ無くても）、bot が `epic/<親の番号>` に空のコミットを置き、Draft の PR を開きます。PR には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
+- PR を開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートの「変更の大きさ」を申告して sub-issue を待つ親です（古いテンプレートの「変更の大きさの見立て」は数えない。bot が立てた Issue は、sub-issue がつながってから開く）。`[EpicGames]` の親（sub-issue がこのリポジトリの親）には開きません。sub-issue がすべてこのリポジトリの中になった親と、not planned で閉じた親の Draft の PR は、bot が閉じます。bot の PR がマージされずに閉じると（bot が閉じても、人が閉じても）、bot は新しい PR を開きません（要るなら、人が開き直します）。bot の PR でない（本文に bot の印の無い）閉じた PR は数えず、bot は自分の PR を開きます（#68）
 - sub-issue が立った・閉じた（PR が main に入って閉じたときも）・開き直したときは、そのリポジトリの `epic-notify.yml` が、このリポジトリに知らせます
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
-- sub-issue がすべて main に入ると、bot が Draft を外します。そのあとは、親の `bump:*` で分かれます
+- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、起票者以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI にある親は、一時的に外しています。#677）。無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます。ただし、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:minor`・`bump:major` と同じく承認が要ります（下の「一緒に出るほかの変更」）
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
-    - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今のコミットに CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直したら、Approve し直します。Changes requested を付けると、その人が Approve し直すまで通りません
+    - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今の中身に CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前の Approve を数えます。中身が変わったら、Approve し直します（#745）。Changes requested を付けると、その人が Approve し直すまで通りません
     - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
+- `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るとき（`review:human`、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto`）だけ、bot が出します（`scripts/epic/lane.ts` の `asksOwners`）。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません。#238 で承認が要る `bump:patch` は、`bump:minor`・`bump:major` と同じく扱います
+- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（6 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。すでにある Issue を手で親につないだとき（トリアージが sub-issue をつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。Issue を親につないだとき（取りかかる人が sub-issue を立ててつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
+
+### UI/UX の変更がある Epic の PR
+
+親の Issue にラベル `ui-ux`（UI/UX の変更がある。Issue のテンプレートの申告で bot が付ける。「[Issue のラベル](#issue-のラベル)」）がある Epic の PR は、レビューの振り分け（`review:auto`・`review:human`）をせず、起票者以外の Org の人 1 人の Approve でマージします（#611・#619・#711。中身は [`scripts/epic/pair.ts`](scripts/epic/pair.ts)）。UI/UX の変わる PR を、マージの前に人が触って確かめるためです。
+
+- `bump:*` によりません。`bump:patch` でも Approve を待ちます
+- sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が PR にラベル `review:ui-ux` を付け（無ければ作ります。`review:auto`・`review:human` が付いていれば外します）、PR の本文に節「レビュー（UI/UX の変更）」を出します
+- 待つ人数は、`scripts/epic/pair.ts` の `NEEDED` です（#711 で 2 から 1 にしました）。ラベルの名前と節の見出しには人数を入れないので、人数を変えても変わりません
+- ラベルは、#711 までは `review:two-approvals` でした。bot は、`review:ui-ux` がまだ無く `review:two-approvals` があると、作る代わりに `review:two-approvals` の名前を `review:ui-ux` に変えます（色はそのまま、説明は今の人数に）。名前を変えると、付いている PR がすべて一度に変わるので、検証ステージ（Discord の知らせ）は古い名前の PR を見落としません。両方が付いた PR からは、bot が次に見直したときに `review:two-approvals` を外します。検証ステージは、古い名前も `review:ui-ux` と同じに読みます
+- bot は、親の Issue を立てた人（起票者）以外の Org の人に、レビューを依頼します。今の中身にもうレビューした人と、依頼済みの人には出しません
+- `epic-acceptance` は、起票者以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります。自動マージは有効にしておくので、通るとマージされます
+  - 起票者の Approve は数えません（Epic の PR を開くのは bot なので、GitHub は起票者の Approve を止めません。bot が数えません）。起票者が bot なら、Org の人の誰の Approve も数えます
+  - main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します（#745）
+  - Changes requested を付けた Org の人がいると（起票者も含みます）、その人が Approve し直すまで通りません
+- Org の人は、Org 4rtofl のメンバー（`orgs/4rtofl/members` の全ページ）から bot を除いた人です（#644）。Gasho Epic の App に Organization permissions の Members（Read-only）があれば、メンバーであることを公開していない人も入ります。レビューの `author_association` は使いません（Org の非公開メンバーは、見る側によって `MEMBER` と出ないことがあるため）。依頼先も、数える人も、この 1 つの集合から決めます
+  - App にまだ Members の権限が無く、Members の読み取りだけのトークン（`epic.yml` の `MEMBERS_TOKEN`）を作れなかったときと、メンバーの一覧を読めない（403・404）ときは、前の読み方に戻ります：Gasho.Epic の collaborators（`affiliation=all`）から、outside collaborators（`affiliation=outside`）と bot を除いた人です。この一覧には、公開していないメンバーが出ないことがあります（#630）。bot は動きを止めず、ログと workflow の notice で「Members の読み取りが無いので、公開していないメンバーを数えられない」と知らせます。Members の権限の無いトークンでは、メンバーの一覧を読みません（公開しているメンバーだけが 200 で返り、取りこぼしに気づけないため）。ほかの失敗（API の上限・5xx・ネットワーク）は、bot のほかの読み取りと同じく、戻さずに扱います（上限なら止めて次の補いに任せ、ほかは実行を落とす）
+- Approve がそろったかは、ほかの処理から読めます。PR の本文の隠しコメント `<!-- gasho-epic-two-approvals {"head":…,"approved":…,"by":[…]} -->`（`scripts/epic/pair.ts` の `parsePairState`。`head` が PR の今の head と同じときだけ当てにします）と、`epic.yml` の job `epic` の出力 `approved`（その実行で Approve がそろった PR の `[{pr, parent, head, by}]`）です。検証ステージの破棄（#614）が読みます。隠しコメントの名前と出力の名前は、2 人を待っていたころのままにしています（#711）
+- 親の Issue に `ui-ux` を付け外しすると、bot がすぐにその親を作り直します。外すと、`review:ui-ux` も外れ、`bump:*` の今までの流れに戻ります（出したレビューの依頼は、PR に残ります）
+
+#### UI/UX のレビューから一時的に外しているリポジトリ
+
+sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`review:ui-ux` の Approve を待ちません（#677）。Gasho.GPUI の変更は検証ステージに上がらず、レビューする人が触って確かめる場が無いためです。一時的な扱いです。
+
+- Epic の PR は、`ui-ux` の無い PR と同じに、親の `bump:*` で進みます。`bump:patch` は、必須のチェックが通ると人が見ずにマージされ、`bump:minor`・`bump:major` は、下の「Epic の PR のレビューの振り分け」に入ります。PR の本文の「マージ」に、Approve を待たない理由を出します
+- 外すのは、sub-issue が 1 つ以上あり、開いているものも閉じたものも、すべて一覧のリポジトリにあるときだけです。ほかのリポジトリの sub-issue が 1 つでもあれば（not planned で閉じたものも）、`review:ui-ux` の Approve を待ちます。sub-issue をすべて読めなかったときも外しません
+- もう付いている `review:ui-ux`（と古い `review:two-approvals`）は、bot が次に見直したときに外します。出したレビューの依頼は取り下げないので、PR に残ります
+- 検証ステージの対象と、ラベル `ui-ux` の付け方は変わりません
+- 外すリポジトリの一覧は、[`scripts/epic/pair.ts`](scripts/epic/pair.ts) の `PAIR_EXEMPT_REPOS` です。元に戻すには、`"Gasho.GPUI"` の行を消します。開いている PR も、bot が次に見直したときに `review:ui-ux` の Approve を待つ形に戻ります。あわせて、この節と、CONTRIBUTING.md の「流れ」の図・「変更の大きさと UI/UX の変更」・「Epic の PR」を直します
 
 ### Epic の PR のレビューの振り分け
 
-`bump:minor`・`bump:major` の Epic の PR（と、承認前のほかの Epic の sub PR を運ぶ `bump:patch` の Epic の PR）は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、承認前のものを運ばなければ、今までどおり、必須のチェックが通ると自動でマージされます。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
+親の Issue に `ui-ux` の無い（または、一時的に `review:ui-ux` の Approve から外している。#677）、`bump:minor`・`bump:major` の Epic の PR（と、承認前のほかの Epic の sub PR を運ぶ `bump:patch` の Epic の PR）は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、承認前のものを運ばなければ、今までどおり、必須のチェックが通ると自動でマージされます。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
 
 1. 必須の条件（H1〜H12）に 1 つでも当たれば、人のレビュー
 2. 当たらなければ、点数（S1〜S18）を足し、**5 点以上なら人のレビュー**、4 点以下なら自動レビュー
@@ -156,7 +231,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 | 必須の条件 | 判定のしかた |
 |---|---|
 | H1 `bump:major` | 親のラベル |
-| H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`versions.json`（この規則のファイルも）、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
+| H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`infra/`（検証ステージ）・`versions.json`（この規則のファイルも）、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
 | H3 DB のスキーマ・migration | Hub `go/internal/{migrations,hubdb}` |
 | H4 protocol から名前が消えた・型が変わった | Daemon の `protocol.schema.json` を sub PR の前後で比べる（定義・プロパティ・`anyOf` の型・enum の値が消えた、必須になった、型・`$ref`・`const` が変わった）。schema を変えていなければ、protocol のファイルの消えた名前で見る |
 | H5 plugin-sdk の公開名が消えた | Web `packages/plugin-sdk/src` の export・`SDK_EXPORTS` |
@@ -184,6 +259,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - 同じ指標は、ファイルがいくつ当たっても 1 回だけ数えます。行数と語は、本体のファイルだけで数えます（試験・lock・生成物・文書は除く）。語は sub PR が足した行だけで見ます。Rust は、`#[test]` を含む hunk と、`#[cfg(test)]` の `mod tests {` から先を試験として数えます
 - Issue の本文・コメント・差分の中身は、人のレビューに回す材料にだけ使い、自動に下げる材料には使いません
 - 振り分けは、head が変わったときだけやり直します（sub PR の差分を読むと API の呼び出しが増えるため。#90・#91）。結果は PR の本文の節「レビューの振り分け」（当たった指標・点・閾値・待っているもの）と、ラベル `review:auto`・`review:human` に出ます。ラベルが無ければ、bot が作ります
+- レビューの依頼は、`review:human` になったとき（自動レビューが人に回したときも）と、自動の側を有効にするまでの `review:auto` のときに、bot が CODEOWNERS の `*` の行の人に出します。自動の側が有効な `review:auto` では、依頼は届きません（GitHub の自動の依頼も、CODEOWNERS で Epic の PR のファイルに owner を置かないので出ません。上の「bot が更新する」と #301）
 - **振り分けを変えるとき**は、ラベルを付け替えます。`review:human` を付ければ人のレビュー、`review:auto` を付ければ自動レビューになり、bot はそれに従い続けます。bot は、自分で人から自動へは変えません（自動から人へは、head が変わって規則の答えが人になったとき・自動レビューが人に回したときに変えます）
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>` で、振り分けと本文が見られます（何も書き換えません）
 
@@ -191,11 +267,11 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 Epic の PR は、submodule を自分の sub PR のマージのコミットまで進めます。各リポジトリの main は一本の履歴なので、それより前に main に入った PR も、一緒に gitlink に入り、次のリリースで出ます。その中には、ほかの Epic の、まだ承認されていない sub PR もあります（#238。#233 が #224・#225・#226・#187 の sub PR を運んだ）。bot は gitlink をその手前で止めず（`bump:patch` が、ほかの Epic の承認待ちで詰まらないように）、本文の「## submodule」の下の「### 一緒に出るほかの変更」に、次の 3 つに分けて並べます（#239）。
 
-- **承認前**：sub-issue の親（ほかの Epic の Issue）が `bump:minor`・`bump:major`、または `bump:*` が無く、その Epic の PR がまだマージされていないもの。その Epic の PR の今のコミットに承認（CODEOWNERS の Approve、または `EPIC_AUTO_REVIEW` が on のときの `review:auto` の自動レビューの approve）があれば外します。Draft・`hold` が付いた（⚠️ で目立たせます）・閉じた・Epic の PR が無いものは、承認があっても承認前に入れます。compare が並べきれなかったコミット（250 を超える分）も、確かめられないので承認前として扱います
+- **承認前**：sub-issue の親（ほかの Epic の Issue）が `bump:minor`・`bump:major`、または `bump:*` が無く、その Epic の PR がまだマージされていないもの。その Epic の PR の今の中身に、その PR が数えるのと同じ承認があれば外します。`review:ui-ux` の PR は、bot がその PR の本文に書いた、今の head への Approve で見ます。ほかは、CODEOWNERS の Approve（中身が同じなら前のコミットへのものも数えます。#745）、または `EPIC_AUTO_REVIEW` が on のときの `review:auto` の自動レビューの approve で見ます。Draft・`hold` が付いた（⚠️ で目立たせます）・閉じた・Epic の PR が無いものは、承認があっても承認前に入れます。compare が並べきれなかったコミット（250 を超える分）も、確かめられないので承認前として扱います
 - **承認の要らないもの**：親が `bump:patch`、Epic の PR がマージ済み、または承認済みのもの
 - **Epic につながらない PR**：Epic の sub-issue を閉じていない PR（人が直接マージしたものなど）と、PR を通らずに main に入ったコミット
 
-承認前のものを運ぶ Epic の PR は、`bump:patch` でも承認が要ります。bot は `bump:minor`・`bump:major` と同じく、振り分け（`review:auto`・`review:human`）をし、CODEOWNERS にレビューを依頼し（自動の側が有効な `review:auto` を除く）、`epic-acceptance` は今のコミットに承認が付くまで通りません。自動マージは有効のままです。運ばれた側の Epic の PR は、先に出ても、今までどおり自分の承認を待ちます。その PR の sub-issue の行には、どの Epic の PR で先に main の gitlink に入ったかが出ます（例：「#233 で先に main の gitlink に入った」）。
+承認前のものを運ぶ Epic の PR は、`bump:patch` でも承認が要ります。bot は `bump:minor`・`bump:major` と同じく、振り分け（`review:auto`・`review:human`）をし、CODEOWNERS にレビューを依頼し（自動の側が有効な `review:auto` を除く）、`epic-acceptance` は今の中身に承認が付くまで通りません。自動マージは有効のままです。親の Issue に `ui-ux` のある Epic の PR は、もともと `bump:*` によらず Approve を待つので、運ぶものがあっても変わりません。中身のキー（#745）は自分の sub PR だけで決め、運ぶ PR は入れません。自分の sub PR が同じなら、main が進むほど運ぶものは減るだけなので、前の Approve は、今運ぶものをすべて見たうえでのものです。運ばれた側の Epic の PR は、先に出ても、今までどおり自分の承認を待ちます。その PR の sub-issue の行には、どの Epic の PR で先に main の gitlink に入ったかが出ます（例：「#233 で先に main の gitlink に入った」）。
 
 - 見つけ方：bot は、submodule ごとに main の gitlink（from）と更新後（to）を compare で比べています。その答えに並ぶ from...to のコミットを、GraphQL の 1 回で、マージした PR・閉じた sub-issue・その親に引き、もう 1 回で親の Epic の PR（Draft・ラベル・レビュー）を読みます。自分の sub-issue を閉じた PR は除きます
 - 「先に入った」は、自分の sub PR がもう main の gitlink に入っているときだけ、Gasho.Epic の main のその submodule を変えたコミット（bot のコミットの本文の `- <パス>: <from> → <to>`）を古い順に見て、compare で最初に含んだものを探します。一度分かったものは、本文に残して探し直しません
@@ -215,7 +291,7 @@ Epic の PR は、submodule を自分の sub PR のマージのコミットま�
 観点ごとに、ok・gap（🟡、足りない所や確かめきれない所）・problem（❌）・n/a で答えます。gap は合格で、追いかけの Issue になります（観点ごとに 1 つ、4 つまで）。人に回すのは、problem があるとき、データの中に approve に誘う文があるとき、4 つの観点のどれかに答えていないときだけです。Claude がそれ以外で「人に回す」と答えても、bot は gap の notes を追いかけの Issue にして受け入れます（#273）。実機での確認や CI の結果は材料に無いので、それが無いことは gap にも problem にもしません。
 
 - **approve**：`epic-acceptance` が通り、自動マージでマージされます
-- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `triage` を付けず、本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます。その人が中身を見て、進めるなら `triage` を付け、要らなければ not planned で閉じます。bot が読んだ差分から立てた Issue が、人を通らずにトリアージと自動マージまで進まないようにするためです（#257。bot が付けたラベルでは、もともと triage.yml は動きません）
+- **approve と追いかけの Issue**：マージし、足りない所を Gasho.Epic に Issue として立てます（各リポジトリの Issue は立てません）。立てた Issue には `bump:patch`・Task を付け、`ui-ux` は付けません（#618）。本文で [`.github/CODEOWNERS`](.github/CODEOWNERS) の `*` の行の人に言及して知らせます（#257）。その人が中身を見て、違えばラベルを付け替え（人のレビューに回すなら `bump:minor`）、要らなければ not planned で閉じます。sub-issue は人が立ててつなぐので、つなぐまで Epic の PR は開かず、人を通らずに自動マージまで進むことはありません。App が Issue type を付けられないときは、ラベルだけで立てます
 - **人に回す**：`review:human` にし、CODEOWNERS にレビューを依頼します（H13）
 
 Claude を呼べないとき（下の変数が無い・呼び出しに失敗した）は、自動レビューを飛ばしたとコメントし、人のレビューに回します。`epic-acceptance` を誤って通しません。やり直すときは、`review:auto` を付け直します。手元では `GH_TOKEN=$(gh auth token) node scripts/epic/review.ts prompt <Epic の PR の番号>` で、Claude に読ませるものが見られます（Claude は呼びません）。
@@ -229,22 +305,23 @@ Claude を呼べないとき（下の変数が無い・呼び出しに失敗し�
 | `EPIC_AUTO_REVIEW` | `on` で自動の側を有効にする（`review:auto` は自動レビューの approve で通る）。無い・ほかの値なら、試しに並べて走らせる |
 | `EPIC_REVIEW_MODEL` | 自動レビューのモデル。無ければ `claude-opus-5-5` |
 
-Claude は sigw を通して呼びます（送り先は triage と同じ `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
+Claude は sigw を通して呼びます（送り先は `https://si.sigw.4rtofl.org/anthropic`）。鍵は secret の `EPIC_REVIEW_SIGW_API_KEY` に置きます。
 
 1. sigw で、目的を「Gasho Epic の自動レビュー」にした普通の sigw キーを発行する（「Org ユーザーを識別する」は入れない）。Anthropic の API キーを登録し、使えるモデルを `claude-opus-5-5`（`EPIC_REVIEW_MODEL` を使うならそれも）に絞り、月の上限額を決める
 2. 名前を付けた個人トークンを発行し、キーとつないだ `sgk_….sgu_…` を secret `EPIC_REVIEW_SIGW_API_KEY` に入れる。使った分は、その個人トークンの持ち主に付く
 
-triage の「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
+「Org ユーザーを識別する」キー（sigw の Action で OIDC トークンを取り替える）は使いません。取り替えは、実行の actor が `GITHUB_MEMBERS` にいないと断られますが、自動レビューを頼む実行の actor は、どれも bot（Worker の workflow_dispatch・workflow_run・repository_dispatch）だからです。自動レビューの job は、PR のきっかけ（`pull_request`・`pull_request_review`）で動いた実行では動かず、次の main の実行（CI のあと・知らせ・10 分ごとの補い）に任せます。PR のマージのコミットで動く実行に secret を渡さず、main の scripts と workflow でだけ使うためです。
 
 bot には、次を用意します。
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みは、App がマージした PR の `Closes #<親の番号>` で親の Issue を閉じるために要ります（GitHub は、マージした App に Issues の書き込みが無いと閉じません。#102）
+   - Organization permissions：Members は Read-only。`ui-ux` の Epic の PR の「Org の人」を、公開していないメンバーも含めて Org のメンバーの一覧から決めるために要ります（#644。上の「UI/UX の変更がある Epic の PR」）。あとから足したときは、Org 4rtofl の設定の GitHub Apps で、Gasho Epic のインストールの権限の更新を承認するまで効きません。無いあいだは、collaborators の読み方に戻り、そう知らせます。`epic.yml` は、Members の読み取りだけのトークンを、ほかのトークンと分けて作ります（権限の無いトークンは作られないので、その段は失敗しても止めません）
    - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
-4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`bump:minor`・`bump:major` の PR のレビュアー）。ラベルの `review:auto`・`review:human` は、無ければ bot が作ります
+4. ラベルの `hold`（止めるとき PR に付ける）と、[`.github/CODEOWNERS`](.github/CODEOWNERS)（`*` の行に `bump:minor`・`bump:major` の PR のレビュアー、その後ろに Epic の PR が変えるファイルの owner を置かない行）。ラベルの `review:auto`・`review:human`・`review:ui-ux` は、無ければ bot が作ります（`review:ui-ux` は、古い `review:two-approvals` があれば、その名前を変えます）
 5. 自動レビューを動かすなら、上の「試しに並べて走らせる・自動の側を有効にする」の sigw のキー（secret `EPIC_REVIEW_SIGW_API_KEY`）と、リポジトリの変数
 
 ### 手で更新するとき
@@ -324,3 +401,77 @@ Publish は人が手で行います。いつ、どの組を出すかの基準や
 4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
 
 前の組に戻す PR も出せます（新しく入れる人に前の組を配りたいとき）。CI はそれを止めません。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。
+
+## 検証ステージ
+
+UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウザーで触って確かめる場です（#614・#623）。CF の Workers・Durable Objects・Containers・R2 で動きます。中身は [`infra/staging/`](infra/staging/)（入口の Worker・受付の DO・枠のコンテナ）、[`scripts/staging/`](scripts/staging/)（判定とビルド）、[`staging-build.yml`](.github/workflows/staging-build.yml)・[`staging.yml`](.github/workflows/staging.yml)・[`staging-deploy.yml`](.github/workflows/staging-deploy.yml) です。手元での試し方と作りの細かいところは [infra/staging/README.md](infra/staging/README.md) にあります。
+
+### 対象ときっかけ
+
+- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon のどれかに sub-issue がある Epic の PR。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます（`staging:skip` は bot が付けません）
+- Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミットから daemon・hub・web をビルドします。そのあと main の Staging（`workflow_run`）が、R2 の `pr/<番号>/<sha>/` に置き、受付に知らせ、head にステータス `staging` を付けます。詳細（Details）のリンクがステージです。続けて、bot（`github-actions[bot]`）がステージの URL と上がっているコミットを PR にコメントします（#664）。bot のコメントは PR に 1 つで、上げ直すと、足さずに書き換えます
+- 今のコミットに Approve がそろったとき（#611 が PR の本文に書く隠しコメント）・PR が閉じたとき・`staging:skip` が付いたとき：受付から消し、R2 のビルドを消します。`staging` は「破棄した」になり、bot のコメントも「破棄しました」と理由に書き換わって URL が消えます（bot のコメントが無ければ付けません。管理ダッシュボードから手で破棄したときは、ステータスもコメントも変わりません）。また上がると、同じコメントに URL が戻ります
+- ステージの gasho-daemon・gasho-hub・gasho-web は、その PR がリリースされるときの版を名乗ります（#688）。各リポジトリの main のソースの番号は古いままなので、ビルドの前に書き込みます（コミットはしません）。版が低いと、gasho-hub が Beta 機能を無効にするためです。版は、PR の `versions.json` の系列と、各リポジトリの最後のリリースのタグから決めます。系列を上げる PR では `<系列>.0`、上げない PR では、最後のリリースの z + 1 です。決められない・書き込めない・ビルドしたものの版が違うときは、Staging build が落ちます。系列が最後のリリースより古い PR も落ちますが、bot が main の上に作り直すと直ります
+- `review:ui-ux`（#619・#711。古い名前の `review:two-approvals` も同じに読みます）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルにも Webhook で知らせます（#706。[`scripts/staging/discord.ts`](scripts/staging/discord.ts)）。「レビューをお願いします」と、PR の番号と題、ステージの URL、PR の URL を送り、今レビューを頼まれている人のうち、今のコミットにまだ Approve していない人をメンションします（対応の secret に無い人は、メンションせずに GitHub の名前を書きます。誰もいなければメンションなし）。通知が飛ぶのはメンションした人だけで、題に `@everyone` などがあっても飛びません
+  - 送ったことは、bot のコメントの最後の隠し行 `<!-- gasho-staging discord -->` に残します。上げ直してコメントを書き換えても残るので、コミットが進んでも送りません。破棄でコメントが「破棄しました」になると消えるので、また上がると送ります。目印の無い、#706 より前のコメントの PR は、次に上がったときに 1 回送ります
+- Request changes を受けた `review:ui-ux` の PR に直しが入ると、Request changes した人に、Discord でもう一度レビューを頼みます（#740）。送るのは、Org の人の Request changes が残ったまま（その人の、コメントでない最後のレビューが Request changes）の PR が、次の 3 つがそろって上がったときです：その Request changes のあとに親の sub-issue が閉じた、親の sub-issue が全部閉じている、上がったコミット（committer の日時）がその sub-issue の閉じたあとに作られた（Epic の bot は各リポジトリの main からコミットを作るので、直しが入っています）。コミットが変わっただけでは送りません。「直しが入りました。もう一度レビューをお願いします」と、PR の番号と題、直した sub-issue、ステージの URL、PR の URL を送り、Request changes が残っている人をメンションします（対応の secret に無い人は GitHub の名前で書きます）
+  - Org の人は、bot でなく、レビューの `author_association` が OWNER・MEMBER・COLLABORATOR の人、今レビューを頼まれている人、対応の secret に載っている人です。`GITHUB_TOKEN` では Org の非公開メンバーを読めず、そのレビューは `author_association` が NONE に見えるためです。公開リポジトリでは誰でも Request changes できるので、どれにも当たらない人のものは数えません
+  - 1 つの Request changes に 1 回です。送った Request changes のレビューの id を、隠し行に `<!-- gasho-staging discord {"rereviewed":[…]} -->` と残します。値の無い隠し行は、まだ送り直していないと読みます。同じ人がまた Request changes して直れば、また送ります。はじめての知らせと同じときに当たれば、1 通にまとめます（先に頼み直す行、次の行にほかの人へのレビューの依頼）。送れなかったときは、送ったことにせず、次に上がったときにもう一度送ります
+  - コメントを書いてから送ります。コメントが書けなければ送りません（上げ直しのたびに送り続けないため）。送るのに失敗したら（429・500 など）、warning を出し、目印を消して、次に上がったときにもう一度送ります
+  - `review:ui-ux` の無い PR（人が `staging` を付けた PR など）には送りません
+- コメントに失敗しても、ログに warning を出すだけで、上げる・破棄する実行とステータス `staging` は成功のままです。書き換えるのは bot が書いたコメントだけで、人のコメントには触りません
+- 入口の Worker は、main への push で `infra/staging/` が変わったときに、Staging deploy がデプロイします
+- 鍵がまだ無いあいだは、どの workflow も落ちずに飛ばし、notice を出します
+
+### 開き方
+
+- `https://<ステージのホスト>/<PR の番号>/` を開きます。Discord でログインし、許可の一覧（Discord のユーザー ID）に載っている人だけが入れます
+- 画面は origin の `/` の直下で動きます（hub の口も画面も `/` から始まるため）。`/<番号>/` を開くと、Worker が PR を cookie に覚えて `/` を開きます。**同じブラウザーで同時に開ける PR は 1 つだけです。** 別の PR の `/<番号>/` を開くと切り替わり、前の PR の画面の保存（localStorage など）は消えます。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
+- 中では、その PR の gasho-daemon・gasho-hub・gasho-web が動きます。エージェントは Gasho.Daemon のモック（`GASHO_MOCK_AGENTS=1`）で、AI は呼びません。ログインや鍵もありません。起動のたびに見本の会話が入ります。セッションの入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）が名前と説明つきで並び、選んで送ると、そのとおりに会話が進みます（#717）。シナリオの書き方は、4rtofl/Gasho.Daemon の `docs/mock-agents.md` にあります。見たい状態のシナリオが無いときは、Gasho.Daemon に足します（CONTRIBUTING.md の「[sub-issue を立てる](CONTRIBUTING.md#sub-issue-を立てる)」）
+- 同時に起きている枠は n（既定 2）までです。埋まっているときは待ち行列に入り、ページに順番が出ます（ページを閉じると順番を失います）
+- プラグインは、まだ載せていません（`GASHO_PLUGINS=none`）。Gasho.Plugins だけに sub-issue がある PR は対象にしません。載せるかは、あとで別に決めます
+- 15 分、人が触らない（動いているセッションも無い）と休みます。休むとコンテナが止まり、ディスクの中身（会話）も消えます。画面に「休止中」が出るので、「再開する」で起こします
+
+### 利用者が用意するもの
+
+マージのあとに、利用者が CF と GitHub で用意します。この PR の作業では、CF には何もしていません。
+
+1. **ホスト名**：Worker が origin の `/` 全体を使うので、ほかのサイトのパスの下には置けません。workers.dev のままにするか、Workers のカスタムドメイン（例：`gasho-staging.4rtofl.org` のような 1 段のサブドメイン）を選びます。カスタムドメインにするときは、`infra/staging/wrangler.jsonc` に `routes`（`custom_domain: true`）を足す PR を出します
+2. **R2 のバケット** `gasho-epic-staging`
+3. **Discord の OAuth アプリ**：Redirect に `https://<ホスト>/auth/callback` を足します。スコープは `identify` だけです
+4. **Worker の secret**（`npx wrangler secret put <名前>`。`infra/staging/` で）：`DISCORD_CLIENT_SECRET`、`SESSION_SECRET`（長い乱数）、`NOTIFY_TOKEN`（長い乱数。下の `STAGING_NOTIFY_TOKEN` と同じ値）、`CF_ANALYTICS_TOKEN`（管理ダッシュボードの費用の見込みに使う、分析 API の鍵。Account の **Account Analytics の読み取りだけ**に絞る。無いと、費用の欄に「鍵が無い」と出て、ほかの欄は動く）
+5. **GitHub の Environment `staging`**（Worker のデプロイだけが使う）
+   - secret `CLOUDFLARE_API_TOKEN`（Workers Scripts・Containers・Workers R2 Storage の編集だけ）と `CLOUDFLARE_ACCOUNT_ID`
+   - 変数 `STAGING_ALLOWED_DISCORD_IDS`（入れる人の Discord のユーザー ID。カンマで区切る。人が増えたら足して、Staging deploy を手で動かす）と `STAGING_DISCORD_CLIENT_ID`
+   - 変数 `STAGING_BILLING_DAY`：アカウントの請求の期間が始まる日（1〜28）。無いと 1 日として、費用の見込みの期間を決める
+   - （無くてよい）変数 `STAGING_DO_NAMESPACE_IDS`・`STAGING_CONTAINER_APP_ID`：費用の見込みを絞る ID を手で入れるとき。ふつうは Staging deploy が引いて入れる（[infra/staging/README.md の「費用の見込み」](infra/staging/README.md#費用の見込み)）
+6. **リポジトリの secret と変数**（Staging が R2 に上げ、受付に知らせるのに使う）
+   - secret `STAGING_R2_ACCESS_KEY_ID`・`STAGING_R2_SECRET_ACCESS_KEY`：R2 の API トークン。バケット `gasho-epic-staging` の Object Read & Write だけに絞る
+   - secret `STAGING_R2_ENDPOINT`：`https://<アカウントの ID>.r2.cloudflarestorage.com`
+   - secret `STAGING_NOTIFY_TOKEN`：Worker の `NOTIFY_TOKEN` と同じ値
+   - 変数 `STAGING_URL`：`https://<ホスト>`
+   - secret `STAGING_DISCORD_WEBHOOK_URL`（#706）：知らせる Discord のチャンネルの Webhook の URL。チャンネルの「チャンネルの編集」→「連携サービス」→「ウェブフック」で作り、「ウェブフック URL をコピー」した値を入れます。無いあいだは知らせず、notice を出します（上げるのは止めません）
+   - secret `STAGING_DISCORD_MENTIONS`（#706）：GitHub のユーザー名と Discord のユーザー ID の対応。`totosuki=123…,yu1sh=456…` のように `名前=ID` を並べます（区切りはカンマ・空白・改行。名前は大文字と小文字を区別しません。ID は数字だけ。Discord の開発者モードで、ユーザーを右クリック→「ユーザー ID をコピー」）。無い人や、無いときは、メンションせずに名前を書きます。人が増えたら足します
+
+Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
+
+鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
+
+### 管理ダッシュボード
+
+`https://<ステージのホスト>/admin` で、枠ごとの PR・待ち行列・デプロイの一覧と、今の請求の期間の費用の見込みを見て、n（同時に起きている枠の数）を変え、デプロイを手で休ませる・破棄できます（#615・#631）。入れるのは、検証ステージと同じ許可の一覧の人です。n はデプロイし直さずに変わり、`max_instances` を超える値は断られます。
+
+費用は、CF の分析 API から検証ステージの Worker・DO・コンテナ・R2 の使用量だけを読み、値段を掛けた**込みの量を引く前の額（上限の見込み）**です。込みの量はアカウントのほかの Worker と分け合っていて、ほかの使用量を読まないので引いていません。細かいところは [infra/staging/README.md の「管理ダッシュボード」](infra/staging/README.md#管理ダッシュボードadmin)にあります。
+
+### インスタンスの大きさ
+
+モックを入れた構成（gasho-daemon・gasho-hub・gasho-web・Caddy）を Docker で測り、lite（1/16 vCPU・256 MiB・2 GB）にしました。
+
+| 測ったとき | メモリー |
+|---|---|
+| 起動のあと、何もしていない | RSS で Caddy 45〜50 MB・gasho-hub 33〜36 MB・gasho-daemon 9〜11 MB・gasho-web 7〜11 MB |
+| 画面を開き、Claude Code・Codex・Antigravity のモックで 4 セッションを動かして会話した最大 | cgroup の memory.peak で 119〜120 MiB（うちファイルのキャッシュ約 73 MiB、anon 約 33 MiB） |
+
+lite と同じ制限（`--cpus 0.0625 --memory 256m`）でも、起動から画面が返るまで約 17 秒で、会話もできました。ビルド（`bundle.tar.gz`）は 33 MiB、展開すると 70 MiB です。
+
+方式は既定（`default`）のままにしています。`durable_object` の方式ならスナップショットで休む前の状態を残せますが、`max_instances` が書けず（wrangler が断る）、同時に動くコンテナの上限を CF の設定で抑えられなくなるためです。休むと状態は消え、起きるたびに見本の会話が入り直します。

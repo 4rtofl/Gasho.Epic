@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { sameContent } from "./content.ts";
 import {
   MARKER,
   acceptance,
@@ -50,17 +52,19 @@ const submodules = [
 ];
 
 describe("isCandidate", () => {
-  const p = (over: Partial<Parameters<typeof isCandidate>[0]> = {}) => ({ state: "open", title: "t", labels: ["bump:minor"], subIssues: 2, ...over });
-  it("takes open parents with sub-issues, with or without a bump:* label, and parents waiting for triage", () => {
+  const p = (over: Partial<Parameters<typeof isCandidate>[0]> = {}) => ({ state: "open", title: "t", labels: ["bump:minor"], subIssues: 2, declared: false, ...over });
+  it("takes open parents with sub-issues, with or without a bump:* label, and parents that declared their size (#618)", () => {
     assert.equal(isCandidate(p()), true);
     assert.equal(isCandidate(p({ labels: [] })), true);
-    assert.equal(isCandidate(p({ labels: ["triage"], subIssues: 0 })), true);
+    assert.equal(isCandidate(p({ subIssues: 0, declared: true })), true);
   });
   it("leaves the rest", () => {
     assert.equal(isCandidate(p({ labels: ["EpicGames"] })), false);
     assert.equal(isCandidate(p({ title: "[EpicGames] x" })), false);
     assert.equal(isCandidate(p({ state: "closed" })), false);
     assert.equal(isCandidate(p({ subIssues: 0 })), false);
+    assert.equal(isCandidate(p({ subIssues: 0, labels: ["triage"] })), false);
+    assert.equal(isCandidate(p({ subIssues: 0, declared: true, labels: ["EpicGames"] })), false);
   });
 });
 
@@ -84,10 +88,10 @@ describe("closedBotPull", () => {
 });
 
 describe("parentStance", () => {
-  const p = (over: Partial<Parameters<typeof parentStance>[0]> = {}) => ({ state: "open", stateReason: null, title: "t", labels: ["bump:minor"], subRepos: ["Gasho.Hub", "Gasho.Epic"], ...over });
-  it("handles an open parent with a sub-issue in another repository, and one waiting for triage", () => {
+  const p = (over: Partial<Parameters<typeof parentStance>[0]> = {}) => ({ state: "open", stateReason: null, title: "t", labels: ["bump:minor"], subRepos: ["Gasho.Hub", "Gasho.Epic"], declared: false, ...over });
+  it("handles an open parent with a sub-issue in another repository, and one that declared its size (#618)", () => {
     assert.deepEqual(parentStance(p()), { kind: "handled" });
-    assert.deepEqual(parentStance(p({ labels: ["triage"], subRepos: [] })), { kind: "handled" });
+    assert.deepEqual(parentStance(p({ declared: true, subRepos: [] })), { kind: "handled" });
   });
   it("closes the draft of a parent of Gasho.Epic only, of an [EpicGames] parent and of one closed as not planned", () => {
     assert.equal(parentStance(p({ subRepos: ["Gasho.Epic"] })).kind, "close");
@@ -95,9 +99,11 @@ describe("parentStance", () => {
     assert.equal(parentStance(p({ title: "[EpicGames] x", labels: [] })).kind, "close");
     assert.equal(parentStance(p({ state: "closed", stateReason: "not_planned" })).kind, "close");
   });
-  it("skips a parent closed as completed, and an issue with no sub-issues that waits for no triage", () => {
+  it("skips a parent closed as completed, and an issue with no sub-issues that declared nothing (a bot's, an old one)", () => {
     assert.equal(parentStance(p({ state: "closed", stateReason: "completed" })).kind, "skip");
     assert.equal(parentStance(p({ subRepos: [] })).kind, "skip");
+    assert.equal(parentStance(p({ labels: ["triage"], subRepos: [] })).kind, "skip");
+    assert.equal(parentStance(p({ declared: true, labels: ["EpicGames"], subRepos: [] })).kind, "close");
   });
 });
 
@@ -233,6 +239,16 @@ describe("texts", () => {
   it("says how it merges: patch on its own, minor and major after an approval", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "patch"), /`bump:patch` なので、Draft が外れたあと/);
     assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、sub-issue がすべて main に入ると、bot が sub PR の差分から/);
+    // #619, #711: a ui-ux parent waits for one person whatever the bump:*, and its section goes in once it has one
+    const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（UI/UX の変更）\n\nY" });
+    assert.match(pair, /## レビュー（UI\/UX の変更）[\s\S]*## マージ/);
+    assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
+    assert.match(pair, /今の中身にその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.doesNotMatch(pair, /人が見ずに|自動で|2 人/);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（UI/);
+    // #677: one left out of the approvals says why, and goes on by its bump:*
+    const exempt = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, "WHY");
+    assert.match(exempt, /## マージ[\s\S]*\nWHY\n`bump:patch` なので、Draft が外れたあと/);
     const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });
     assert.match(lane("human", true), /## レビューの振り分け[\s\S]*## マージ[\s\S]*bot が CODEOWNERS にレビューを依頼します/);
     assert.match(lane("auto", true), /`review:auto` に振り分けました。bot が Claude で自動レビューをします/);
@@ -343,10 +359,36 @@ describe("approval", () => {
     assert.deepEqual(parseCodeowners("# owners\n* @someone\n\n* @4rna-y @4rtofl/team # comment\ndocs/ @x\n"), ["4rna-y"]);
     assert.deepEqual(parseCodeowners(""), []);
   });
+  it("skips the lines with no owner for what the Epic pull request changes (#301)", () => {
+    const owners = "# 既定のレビュアー\n* @4rna-y\n";
+    const cleared = `${owners}\n# owner を置かない（#301）\n/Gasho.Daemon\n/Gasho.Hub\n/versions.json\n`;
+    assert.deepEqual(parseCodeowners(cleared), parseCodeowners(owners));
+    assert.deepEqual(parseCodeowners(cleared), ["4rna-y"]);
+  });
+  it("reads the code owners of the CODEOWNERS in this repository, with no owner for what the Epic pull request changes", () => {
+    const text = readFileSync(new URL("../../.github/CODEOWNERS", import.meta.url), "utf8");
+    assert.deepEqual(parseCodeowners(text), ["4rna-y"]);
+    const rules = text.split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+    const last = rules.findLastIndex((l) => l.split(/\s+/)[0] === "*");
+    for (const path of ["/Gasho.Daemon", "/Gasho.Hub", "/Gasho.Web", "/Gasho.Mobile", "/Gasho.GPUI", "/Gasho.Plugins", "/versions.json"]) {
+      assert.ok(rules.indexOf(path) > last, `${path} has a line with no owner after the \`*\` line`);
+    }
+  });
   it("counts a code owner's approval of the head commit only", () => {
     assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "approved", by: "4rna-y" });
     assert.deepEqual(approvalOf([{ user: "4rna-y", state: "APPROVED", commit: old }], ["4rna-y"], head), { kind: "waiting" });
     assert.deepEqual(approvalOf([{ user: "someone", state: "APPROVED", commit: head }], ["4rna-y"], head), { kind: "waiting" });
+  });
+  it("counts a code owner's approval of an earlier commit with the same content after the bot built it again (#745)", () => {
+    const key = "1".repeat(16);
+    const same = sameContent(head, key, [{ commit: old, key }]);
+    const changed = sameContent(head, key, [{ commit: old, key: "2".repeat(16) }]);
+    const approved = [{ user: "4rna-y", state: "APPROVED", commit: old }];
+    assert.deepEqual(approvalOf(approved, ["4rna-y"], head, same), { kind: "approved", by: "4rna-y" });
+    assert.deepEqual(approvalOf(approved, ["4rna-y"], head, changed), { kind: "waiting" });
+    assert.deepEqual(approvalOf([...approved, { user: "yu1sh", state: "CHANGES_REQUESTED", commit: old }], ["4rna-y", "yu1sh"], head, same), { kind: "changes_requested", by: "yu1sh" });
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], approved, head, same), []);
+    assert.deepEqual(reviewersToRequest(["4rna-y"], [], approved, head, changed), ["4rna-y"]);
   });
   it("lets the latest review count, a comment aside, and a request for changes stand", () => {
     const reviews = [

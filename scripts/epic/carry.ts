@@ -17,6 +17,8 @@
 
 import { LANES, laneOf, parseState, verdictOf, type PullReview } from "./lane.ts";
 import { EPIC, HOLD_LABEL, MARKER, OWNER, approvalOf, bumpOf, type Review } from "./plan.ts";
+import { hasPairLabel, parsePairState } from "./pair.ts";
+import { parseContentKeys, sameContent } from "./content.ts";
 
 /** A submodule the pull request moves, with the commits of from...to as compare listed them (newest last). */
 export interface Range {
@@ -255,9 +257,10 @@ export function parseEpics(data: any, parents: number[]): Map<number, EpicPull[]
 /**
  * Where another Epic stands (#239). Needs no approval: bump:patch, or its Epic pull request merged already. Waits for
  * one (pending): bump:minor, bump:major or no bump:* yet, with its Epic pull request not merged; a draft, one with
- * `hold`, a closed one (or a closed parent) and a missing one always count as waiting. An approval of its head commit
- * takes it out: a code owner's Approve, or with the automatic side on (EPIC_AUTO_REVIEW), the automatic review's approve
- * of `review:auto` (as laneGate in lane.ts).
+ * `hold`, a closed one (or a closed parent) and a missing one always count as waiting. An approval of what it holds now
+ * takes it out, as that pull request counts it: with `review:ui-ux`, the approvals the bot last wrote down for its head
+ * (pair.ts); otherwise a code owner's Approve of its head or of a commit with the same content (content.ts, #745), or
+ * with the automatic side on (EPIC_AUTO_REVIEW), the automatic review's approve of `review:auto` (as laneGate in lane.ts).
  */
 export function epicVerdict(parent: { number: number; state: string; labels: string[] }, pulls: EpicPull[], o: { owners: string[]; active: boolean }): CarriedEpic {
   const bump = bumpOf(parent.labels);
@@ -272,9 +275,19 @@ export function epicVerdict(parent: { number: number; state: string; labels: str
   if (String(parent.state).toUpperCase() === "CLOSED") return pending("親の Issue が閉じている");
   if (base.hold) return pending(`\`${HOLD_LABEL}\` が付いている`);
   if (pr.draft) return pending("Draft");
+  // `review:ui-ux` (pair.ts, #711): what the bot last wrote about the head in that pull request's body
+  if (hasPairLabel(pr.labels)) {
+    const st = parsePairState(pr.body);
+    if (st && st.head === pr.head && st.approved) return free(`今の中身を ${st.by.map((u) => `@${u}`).join("・")} が Approve 済み`);
+    return pending("承認待ち");
+  }
+  // An approval of an earlier commit with the same content counts (content.ts, #745), as in that pull request itself
+  const keys = parseContentKeys(pr.body);
+  const headKey = keys.find((k) => k.commit === pr.head)?.key;
+  const current = headKey ? sameContent(pr.head, headKey, keys) : (c: string) => c === pr.head;
   const reviews: Review[] = pr.reviews.map((r) => ({ user: r.user, state: r.state, commit: r.commit }));
-  const approval = approvalOf(reviews, o.owners, pr.head);
-  if (approval.kind === "approved") return free(`今のコミットを @${approval.by} が Approve 済み`);
+  const approval = approvalOf(reviews, o.owners, pr.head, current);
+  if (approval.kind === "approved") return free(`今の中身を @${approval.by} が Approve 済み`);
   if (approval.kind === "changes_requested") return pending(`@${approval.by} が変更を求めている`);
   if (o.active && laneOf(pr.labels) === "auto") {
     const state = parseState(pr.body);

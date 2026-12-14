@@ -1,2 +1,2 @@
-# Issue はテンプレートからだけ立てる。トリアージの bot が、テンプレートの項目を手がかりにするため。
+# Issue はテンプレートからだけ立てる。ラベルの bot（scripts/triage/）が、テンプレートの「変更の大きさ」「UI/UX の変更」を読むため。
 blank_issues_enabled: false

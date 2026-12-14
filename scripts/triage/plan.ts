@@ -1,28 +1,20 @@
-// The parts of the triage bot that decide things without touching GitHub or Claude: who may start a triage, what
-// Claude's answer must look like, which sub-issues to open from it, and what the bot writes back. main.ts does the
-// rest. Tested in plan.test.ts.
+// The parts of the labeling bot (4rtofl/Gasho.Epic#618) that decide things without touching GitHub: what the issue
+// form declares (the size of the change and whether the UI/UX changes), which labels and issue type that leads to, and
+// which of them a person already chose. No AI: the person who opens the issue declares, and this reads it. The bot opens
+// no sub-issues: the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
+
+import { BETA_LABEL, formField, verdictOf } from "../beta/plan.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
-export const TRIAGE_LABEL = "triage";
-/** The hidden marker of the bot's own comments, to tell them from others when a later run reads the thread. */
+/** The hidden marker of the bot's own comments. */
 export const MARKER = "<!-- gasho-triage -->";
-/** At most one sub-issue per repository, so never more than the repositories there are. */
-export const MAX_SUB_ISSUES = 7;
-const MAX_TITLE = 256; // GitHub's limit for an issue title
-const MAX_BODY = 60000; // under GitHub's 65536 for an issue body
 
-/** The repositories the bot may open sub-issues in, with what each holds (README.md of this repository, #2). */
-export const REPOS: { name: string; about: string }[] = [
-  { name: "Gasho.Daemon", about: "Rust の gasho-daemon。terminal-host、status line の中継、worktree の hook など" },
-  { name: "Gasho.Hub", about: "gasho-hub（Gasho サーバー）と protocol。gasho-daemon と、すべての表示側（Web・Mobile・GPUI）がつなぐ" },
-  { name: "Gasho.Web", about: "画面（gasho-web）、プラグインの SDK（plugin-sdk）、E2E" },
-  { name: "Gasho.Mobile", about: "Kotlin Multiplatform の iOS・Android アプリ。gasho-hub につなぐ" },
-  { name: "Gasho.GPUI", about: "GPUI のネイティブアプリ。gasho-hub につなぐ" },
-  { name: "Gasho.Plugins", about: "Gasho のプラグイン。プラグインごとに版を持つ" },
-  { name: "Gasho.Epic", about: "このリポジトリ。submodule、Issue の運用（テンプレート・トリアージの bot）、版の系列" },
-];
-export const REPO_NAMES = REPOS.map((r) => r.name);
+/** The questions of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
+export const SIZE_FIELD = "変更の大きさ";
+export const UI_FIELD = "UI/UX の変更";
+/** A question only bug.yml asks: how the bot tells a bug from a change. */
+export const BUG_FIELD = "起きたこと";
 
 export type Bump = "major" | "minor" | "patch";
 export const BUMP_ORDER: Bump[] = ["major", "minor", "patch"];
@@ -33,63 +25,62 @@ export const BUMPS: Record<Bump, { label: string; color: string; description: st
   patch: { label: "bump:patch", color: "C5DEF5", description: "軽微な修正。版の z を上げる。sub PR は自動でマージする", what: "軽微な修正" },
 };
 
-export type IssueType = "Feature" | "Bug" | "Task" | "Epic";
-export const ISSUE_TYPES: IssueType[] = ["Feature", "Bug", "Task", "Epic"];
+/** The label of a change to the UI/UX (#610): #611 and #614 read it for the Epic pull request. */
+export const UI_LABEL = "ui-ux";
+export const UI = { label: UI_LABEL, color: "5319E7", description: "UI/UX が変わる。Epic の PR を検証ステージで触って確かめる（#616）" };
 
-export interface ProposedSubIssue {
-  repo: string;
-  title: string;
-  body: string;
+export type Size = "Feature" | "patch" | "nitpick";
+export const SIZES: Size[] = ["Feature", "patch", "nitpick"];
+export type IssueType = "Feature" | "Bug" | "Task";
+
+/** What the issue declares. A field missing from the body is `undefined`; one with a value the bot cannot read is "unreadable". */
+export interface Declaration {
+  size: Size | "unreadable" | undefined;
+  ui: boolean | "unreadable" | undefined;
 }
 
-/** Claude's answer (the JSON schema in prompt.ts). */
-export interface TriageResult {
-  decision: "triage" | "needs_info";
-  bump: Bump;
-  issue_type: IssueType;
-  reason: string;
-  questions: string[];
-  order: string;
-  sub_issues: ProposedSubIssue[];
+/**
+ * Reads one answer: the first word, as the form's options start with it (`Feature（…）`, `あり（…）`) and as a person
+ * writes it by hand in a judge issue's body. Case is ignored for the sizes. `matches` gives the value of each word.
+ */
+function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "unreadable" | undefined {
+  if (text === undefined) return undefined;
+  const t = text.trim().replace(/^[`*_\s]+/, "");
+  for (const [re, v] of matches) if (re.test(t)) return v;
+  return "unreadable";
 }
 
-export interface ExistingSubIssue {
-  repo: string;
-  number: number;
-  title: string;
-  state: string;
+/** The answers to the two questions in an issue's body (from the form, or written by hand under the same headings). */
+export function readDeclaration(body: string | null | undefined): Declaration {
+  return {
+    size: readAnswer<Size>(formField(body, SIZE_FIELD), [
+      [/^feature(?![a-z])/i, "Feature"],
+      [/^patch(?![a-z])/i, "patch"],
+      [/^nitpick(?![a-z])/i, "nitpick"],
+    ]),
+    ui: readAnswer<boolean>(formField(body, UI_FIELD), [
+      [/^あり/, true],
+      [/^なし/, false],
+    ]),
+  };
 }
 
-export interface PlannedSubIssue {
-  repo: string;
-  title: string;
-  body: string;
-  labels: string[];
+/** Whether the issue declares its size in the new form (#618): what makes it a parent waiting for its Epic pull request. */
+export function declaresSize(body: string | null | undefined): boolean {
+  const s = readDeclaration(body).size;
+  return s !== undefined && s !== "unreadable";
 }
 
-export interface Plan {
-  decision: "triage" | "needs_info";
-  bump: Bump;
-  /** A person put the bump:* label on before the run: it stays, whatever Claude said. */
-  bumpFixed: boolean;
-  issueType: IssueType;
-  reason: string;
-  questions: string[];
-  order: string;
-  create: PlannedSubIssue[];
-  skipped: { repo: string; title: string; why: string }[];
-}
-
-/** Whether the person who put the triage label on may start a triage (and spend a call to Claude). */
-export function isTrusted(permission: { permission?: string; role_name?: string } | undefined): boolean {
-  if (!permission) return false;
-  return ["admin", "maintain", "write", "triage"].includes(permission.role_name ?? "") ||
-    ["admin", "write"].includes(permission.permission ?? "");
-}
-
-/** The bump on the issue's labels; the largest if there are several. */
-export function bumpFromLabels(labels: string[]): Bump | undefined {
-  return BUMP_ORDER.find((b) => labels.includes(BUMPS[b].label));
+/** The bump and issue type a size leads to (#610): a patch is a Bug in a bug report and a Task otherwise. */
+export function classify(size: Size, bug: boolean): { bump: Bump; issueType: IssueType; beta: boolean } {
+  switch (size) {
+    case "Feature":
+      return { bump: "minor", issueType: "Feature", beta: true };
+    case "patch":
+      return { bump: "patch", issueType: bug ? "Bug" : "Task", beta: false };
+    case "nitpick":
+      return { bump: "patch", issueType: "Task", beta: false };
+  }
 }
 
 export interface LabelEvent {
@@ -98,9 +89,23 @@ export interface LabelEvent {
   actor?: { type?: string } | null;
 }
 
+/** The last time the label went on or off, by whom. */
+function lastMove(label: string, events: LabelEvent[]): LabelEvent | undefined {
+  return events.filter((e) => (e.event === "labeled" || e.event === "unlabeled") && e.label?.name === label).at(-1);
+}
+
 /**
- * The bump a person chose: among the bump:* labels on the issue, those whose last `labeled` event was not by a bot
- * (the bot's own choice from an earlier run may change; a person's never does). The largest if there are several.
+ * Whether a person decided the label: the last time it went on or off was not a bot's doing, or it is on with no event
+ * (as on an issue from before the bot). Such a label stays as it is.
+ */
+export function personMoved(label: string, labels: string[], events: LabelEvent[]): boolean {
+  const last = lastMove(label, events);
+  return last ? last.actor?.type !== "Bot" : labels.includes(label);
+}
+
+/**
+ * The bump a person chose: among the bump:* labels on the issue, those whose last `labeled` event was not by a bot.
+ * The largest if there are several.
  */
 export function humanBump(labels: string[], events: LabelEvent[]): Bump | undefined {
   return BUMP_ORDER.find((b) => {
@@ -110,171 +115,107 @@ export function humanBump(labels: string[], events: LabelEvent[]): Bump | undefi
   });
 }
 
-/** The parent's labels after a triage: `triage` off, and the chosen bump:* alone unless a person chose it. */
-export function parentLabels(labels: string[], bump: Bump, bumpFixed: boolean): string[] {
-  const bumpLabels = BUMP_ORDER.map((b) => BUMPS[b].label);
-  const kept = labels.filter((l) => l !== TRIAGE_LABEL && (bumpFixed || !bumpLabels.includes(l)));
-  return kept.includes(BUMPS[bump].label) ? kept : [...kept, BUMPS[bump].label];
-}
-
 /** For an issue's labels, which bump:* labels to take off and whether to put `want` on, so that it alone remains. */
 export function bumpLabelChange(labels: string[], want: Bump): { remove: string[]; add?: string } {
   const remove = BUMP_ORDER.filter((b) => b !== want && labels.includes(BUMPS[b].label)).map((b) => BUMPS[b].label);
   return { remove, add: labels.includes(BUMPS[want].label) ? undefined : BUMPS[want].label };
 }
 
-function fail(message: string): never {
-  throw new Error(`Claude's answer is not usable: ${message}`);
+export interface IssueInput {
+  body: string | null;
+  labels: string[];
+  events: LabelEvent[];
+  /** A judge issue of the Beta flow (#263): `beta` goes on only when its verdict is beta:iterate. */
+  judge: boolean;
 }
 
-function isString(v: unknown): v is string {
-  return typeof v === "string";
+/** What changed that the bot answers: a new issue, an edit of the body (with the body before), a verdict label. */
+export type Trigger = { kind: "opened" } | { kind: "edited"; before: string | null } | { kind: "verdict" };
+
+export interface Plan {
+  /** The issue's labels afterwards; undefined when they stay. */
+  labels?: string[];
+  /** The issue type to set; undefined when it stays. */
+  issueType?: IssueType;
+  /** The bump to put on the open sub-issues, as sync does; undefined when they stay. */
+  subBump?: Bump;
+  /** The answers the bot could not read: it comments on them and leaves their labels as they are. */
+  unreadable: string[];
+  /** What the bot did, for the log. */
+  notes: string[];
 }
 
-/** Checks Claude's parsed JSON against what the rest of the bot relies on, beyond what the schema enforces. */
-export function validateResult(raw: unknown): TriageResult {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) fail("not an object");
-  const r = raw as Record<string, unknown>;
-  if (r.decision !== "triage" && r.decision !== "needs_info") fail(`decision ${String(r.decision)}`);
-  if (!BUMP_ORDER.includes(r.bump as Bump)) fail(`bump ${String(r.bump)}`);
-  if (!ISSUE_TYPES.includes(r.issue_type as IssueType)) fail(`issue_type ${String(r.issue_type)}`);
-  if (!isString(r.reason) || !r.reason.trim()) fail("no reason");
-  if (!isString(r.order)) fail("order is not a string");
-  if (!Array.isArray(r.questions) || !r.questions.every(isString)) fail("questions is not a list of strings");
-  if (!Array.isArray(r.sub_issues)) fail("sub_issues is not a list");
-  const subs = r.sub_issues.map((s, i): ProposedSubIssue => {
-    if (typeof s !== "object" || s === null) fail(`sub_issues[${i}] is not an object`);
-    const o = s as Record<string, unknown>;
-    if (!isString(o.repo) || !REPO_NAMES.includes(o.repo)) fail(`sub_issues[${i}].repo ${String(o.repo)}`);
-    if (!isString(o.title) || !o.title.trim()) fail(`sub_issues[${i}] has no title`);
-    if (!isString(o.body) || !o.body.trim()) fail(`sub_issues[${i}] has no body`);
-    return { repo: o.repo, title: o.title, body: o.body };
-  });
-  if (r.decision === "needs_info" && (r.questions as string[]).length === 0) fail("needs_info without questions");
-  if (r.decision === "triage" && subs.length === 0) fail("triage without sub-issues");
-  return {
-    decision: r.decision,
-    bump: r.bump as Bump,
-    issue_type: r.issue_type as IssueType,
-    reason: r.reason.trim(),
-    questions: (r.questions as string[]).map((q) => q.trim()).filter(Boolean),
-    order: r.order.trim(),
-    sub_issues: subs,
-  };
-}
+/**
+ * What the bot does with an issue. It answers only the questions whose answer changed (all of them on a new issue), so
+ * that a title edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's
+ * bump:* (humanBump), `beta` and `ui-ux` (personMoved). The issue type follows the size whenever the size changes.
+ */
+export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
+  const now = readDeclaration(issue.body);
+  const before = trigger.kind === "edited" ? readDeclaration(trigger.before) : undefined;
+  const sizeChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.size !== before!.size);
+  const uiChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.ui !== before!.ui);
+  const plan: Plan = { unreadable: [], notes: [] };
+  let labels = [...issue.labels];
+  let changed = false;
 
-/** How a sub-issue names its parent: `#N` inside Gasho.Epic, `4rtofl/Gasho.Epic#N` elsewhere. */
-export function parentRef(repo: string, parent: number): string {
-  return repo === EPIC ? `#${parent}` : `${OWNER}/${EPIC}#${parent}`;
-}
+  if (sizeChanged && now.size === "unreadable") plan.unreadable.push(SIZE_FIELD);
+  if (uiChanged && now.ui === "unreadable") plan.unreadable.push(UI_FIELD);
 
-/** A sub-issue's body: the sentence that ties it to its parent (as the hand-made ones begin), then Claude's text. */
-export function subIssueBody(repo: string, parent: number, nth: number, body: string): string {
-  const text = `${parentRef(repo, parent)} の ${nth} つめの作業です。${body.trim()}\n`;
-  return text.length > MAX_BODY ? `${text.slice(0, MAX_BODY)}\n\n（長すぎたので、ここで切りました）\n` : text;
-}
-
-/** What the bot does with Claude's answer: the bump a person chose wins, one sub-issue per repository, none where one is. */
-export function buildPlan(result: TriageResult, ctx: { parent: number; fixedBump?: Bump; existing: ExistingSubIssue[] }): Plan {
-  const bump = ctx.fixedBump ?? result.bump;
-  const create: PlannedSubIssue[] = [];
-  const skipped: Plan["skipped"] = [];
-  if (result.decision === "triage") {
-    const seen = new Set<string>();
-    for (const s of result.sub_issues) {
-      const title = s.title.trim().slice(0, MAX_TITLE);
-      const had = ctx.existing.find((e) => e.repo === s.repo);
-      if (had) {
-        skipped.push({ repo: s.repo, title, why: `すでに ${OWNER}/${had.repo}#${had.number} がある` });
-      } else if (seen.has(s.repo)) {
-        skipped.push({ repo: s.repo, title, why: "同じリポジトリへの 2 つめ" });
-      } else if (create.length >= MAX_SUB_ISSUES) {
-        skipped.push({ repo: s.repo, title, why: `${MAX_SUB_ISSUES} を超えた` });
-      } else {
-        seen.add(s.repo);
-        const nth = ctx.existing.length + create.length + 1;
-        create.push({ repo: s.repo, title, body: subIssueBody(s.repo, ctx.parent, nth, s.body), labels: [BUMPS[bump].label] });
+  // The size: bump:*, the issue type and `beta`. A verdict label on a judge issue moves only `beta`.
+  const size = now.size === "unreadable" ? undefined : now.size;
+  if (size && (sizeChanged || trigger.kind === "verdict")) {
+    const bug = formField(issue.body, BUG_FIELD) !== undefined;
+    const c = classify(size, bug);
+    const v = verdictOf(labels);
+    const beta = issue.judge ? v.kind === "one" && v.verdict === "iterate" : c.beta;
+    if (trigger.kind !== "verdict") {
+      const fixed = humanBump(labels, issue.events);
+      const bump = fixed ?? c.bump;
+      if (!fixed) {
+        const change = bumpLabelChange(labels, bump);
+        labels = labels.filter((l) => !change.remove.includes(l));
+        if (change.add) labels.push(change.add);
+        changed ||= change.remove.length > 0 || change.add !== undefined;
       }
+      plan.subBump = bump;
+      plan.issueType = c.issueType;
+      plan.notes.push(`${SIZE_FIELD}：${size} → ${BUMPS[bump].label}${fixed ? "（人が付けたまま）" : ""}・${c.issueType}`);
+    }
+    if (!personMoved(BETA_LABEL, labels, issue.events) && labels.includes(BETA_LABEL) !== beta) {
+      labels = beta ? [...labels, BETA_LABEL] : labels.filter((l) => l !== BETA_LABEL);
+      changed = true;
+      plan.notes.push(`${BETA_LABEL}：${beta ? "付ける" : "外す"}`);
     }
   }
-  return {
-    decision: result.decision,
-    bump,
-    bumpFixed: ctx.fixedBump !== undefined,
-    issueType: result.issue_type,
-    reason: result.reason,
-    questions: result.questions,
-    order: result.order,
-    create,
-    skipped,
+
+  // The UI/UX: `ui-ux` on for あり, off for なし
+  if (uiChanged && typeof now.ui === "boolean") {
+    if (personMoved(UI_LABEL, labels, issue.events)) plan.notes.push(`${UI_LABEL}：人が付け外ししたまま`);
+    else if (labels.includes(UI_LABEL) !== now.ui) {
+      labels = now.ui ? [...labels, UI_LABEL] : labels.filter((l) => l !== UI_LABEL);
+      changed = true;
+      plan.notes.push(`${UI_LABEL}：${now.ui ? "付ける" : "外す"}`);
+    }
+  }
+
+  if (changed) plan.labels = labels;
+  return plan;
+}
+
+/** The bot's comment when it could not read an answer: it put no label for it. */
+export function renderUnreadableComment(fields: string[]): string {
+  const how: Record<string, string> = {
+    [SIZE_FIELD]: "`Feature`・`patch`・`nitpick` のどれか",
+    [UI_FIELD]: "`あり`・`なし` のどちらか",
   };
-}
-
-const FOOTER_EDIT =
-  "違っていれば、`bump:*` のラベルを付け替えてください（bot は人が付けたラベルを上書きしません）。sub-issue は、それぞれを直接直してください。";
-
-/** The bot's comment after a triage. `created` are the sub-issues opened in this run, in the plan's order. */
-export function renderComment(
-  plan: Plan,
-  created: { repo: string; number: number; title: string }[],
-  info: { model: string; runUrl?: string; typeFailed?: boolean },
-): string {
-  const lines = [MARKER, "## トリアージ", ""];
-  if (plan.decision === "needs_info") {
-    lines.push("決めるのに足りないことがあるので、教えてください。", "");
-    for (const q of plan.questions) lines.push(`- ${q}`);
-    lines.push("", plan.reason, "", "Issue を書き足すか、コメントで答えてから、`triage` のラベルを外して付け直すと、もう一度トリアージします。");
-  } else {
-    const bump = BUMPS[plan.bump];
-    lines.push(
-      `- 変更の大きさ：\`${bump.label}\`（${bump.what}）${plan.bumpFixed ? "。人が付けたラベルのまま" : ""}`,
-      `- Issue type：${plan.issueType}${info.typeFailed ? "（付けられませんでした。手で付けてください）" : ""}`,
-      `- 理由：${plan.reason}`,
-      "",
-      "### sub-issue",
-      "",
-    );
-    if (created.length === 0) lines.push("新しく立てたものはありません。");
-    created.forEach((c, i) => lines.push(`${i + 1}. ${OWNER}/${c.repo}#${c.number}：${c.title}`));
-    if (plan.skipped.length > 0) {
-      lines.push("", "立てなかったもの：", "");
-      for (const s of plan.skipped) lines.push(`- ${s.repo}「${s.title}」：${s.why}`);
-    }
-    if (plan.order) lines.push("", `順番：${plan.order}`);
-    lines.push("", FOOTER_EDIT);
-  }
-  const run = info.runUrl ? `（[実行](${info.runUrl})）` : "";
-  lines.push("", `<sub>Gasho Triage が ${info.model} で決めました${run}。</sub>`, "");
-  return lines.join("\n");
-}
-
-/** The bot's comment when someone without write or triage access started it: no call to Claude yet. */
-export function renderWaitingComment(): string {
   return [
     MARKER,
-    "## トリアージ",
+    "## ラベル",
     "",
-    "Issue をありがとうございます。トリアージは、メンテナーが `triage` のラベルを外して付け直したときに始めます。",
+    `本文の${fields.map((f) => `「${f}」`).join("・")}が読めなかったので、そのラベルは付けていません。見出し（\`### ${fields[0]}\` など）の下の行を、次の語で始めてください。本文を直すと、bot が読み直します。`,
+    "",
+    ...fields.map((f) => `- ${f}：${how[f]}`),
     "",
   ].join("\n");
-}
-
-/** The bot's comment when the run failed after it started. */
-export function renderErrorComment(runUrl: string | undefined): string {
-  const run = runUrl ? `[実行のログ](${runUrl})を見てください。` : "Actions のログを見てください。";
-  return [MARKER, "## トリアージ", "", `トリアージに失敗しました。${run}直したら、\`triage\` のラベルを外して付け直すと、やり直します。`, ""].join("\n");
-}
-
-/** Prices of Claude Opus 5.5 per million tokens (input, output, cache write for 5 minutes, cache read). */
-const PRICE = { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 };
-
-/** A rough cost in dollars: the model may hand a declined request to a fallback model with other prices. */
-export function estimateCost(usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): number {
-  const m = 1_000_000;
-  return (
-    (usage.input_tokens * PRICE.input) / m +
-    (usage.output_tokens * PRICE.output) / m +
-    ((usage.cache_creation_input_tokens ?? 0) * PRICE.cacheWrite) / m +
-    ((usage.cache_read_input_tokens ?? 0) * PRICE.cacheRead) / m
-  );
 }

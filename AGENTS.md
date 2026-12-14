@@ -6,7 +6,7 @@ Gasho.Epic で作業するエージェント（Claude Code・Codex など）が�
 
 ## Issue
 
-- Issue は、利用者に頼まれたときだけ、Gasho.Epic にテンプレートの形で立てます。各リポジトリには立てません。各リポジトリでの作業は、トリアージの bot が Gasho.Epic の Issue の sub-issue として立てます。作業は、その sub-issue で行います
+- Issue は、利用者に頼まれたときだけ、Gasho.Epic にテンプレートの形で立てます。各リポジトリには、Gasho.Epic の Issue につながない Issue を立てません。各リポジトリでの作業は、取りかかる人（エージェントも含む）が、そのリポジトリに sub-issue を立て、Gasho.Epic の親の Issue につなぎます。作業は、その sub-issue で行います
 - 取りかかるときは、作業を始める前に、作業する sub-issue に自分を Assign し、Status を「In progress」にします。親の Issue（Gasho.Epic の Issue）も、最初の sub-issue に取りかかるときに、同じようにします
 
 ```sh
@@ -25,3 +25,8 @@ gh api graphql \
 - PR の本文には、作業した sub-issue を `Closes 4rtofl/Gasho.Epic#<sub-issue の番号>` と書きます。マージで sub-issue が閉じます
 - コミットには、エージェントの trailer を付けます（Claude Code なら `Co-Authored-By:` と `Claude-Session:`）
 - 自分ではマージしません。マージは、自動マージか人が行います
+
+## 貢献の流れを変えるとき
+
+- 貢献の流れ（Issue のテンプレートとラベル、Status、ブランチと PR の書き方、自動マージ、Epic の PR のレビュー、リリース、ルールセットと必須のチェック、手元で確かめるコマンド）を変える作業では、Gasho.Epic の CONTRIBUTING.md も、同じ親の Issue の中で直します。直すのは、Gasho.Epic の sub-issue です。同じ親に、それを受け持つ Gasho.Epic の sub-issue が無ければ、利用者に知らせます
+- このリポジトリの必須のチェックや、手元で確かめるコマンドを変えたときは、このリポジトリの CONTRIBUTING.md を、同じ PR で直します

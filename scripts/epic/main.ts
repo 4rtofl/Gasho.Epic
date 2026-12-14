@@ -2,12 +2,13 @@
 //
 // For a parent issue in Gasho.Epic, the bot keeps one pull request on the branch epic/<parent>: one commit on top of
 // main that moves each submodule to the merge commit of its last done sub-issue. The pull request is where the parent's
-// work is reviewed, all at once (#175, #180): it opens as a draft when the parent is opened (an empty commit before
-// triage), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
+// work is reviewed, all at once (#175, #180): it opens as a draft when the parent is opened from an issue form (an empty
+// commit before it has sub-issues), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
 // one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only, and of a parent closed as
 // not planned. The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
-// and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved the head commit; the bot asks
-// them for the review. Each run works the state out again from GitHub, so running it twice changes nothing.
+// and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
+// bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
+// keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. Each run works the state out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
@@ -23,6 +24,12 @@
 // #216), worked out again only when the head changes, and keeps the route in the body. review:auto pull requests are
 // handed to the next job (`auto-review`, review.ts) through the step's output `reviews`. With EPIC_AUTO_REVIEW on,
 // review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
+// A parent with the label `ui-ux` (#610) is not routed (pair.ts; #611, #619): whatever its bump:*, its pull request gets
+// `review:ui-ux` (`review:two-approvals` until #711), the bot asks the people of the organization but the parent's
+// author for a review, and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of them to approve what it holds
+// (as above, #745). The pull requests with enough approvals go to the
+// steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
+// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in three groups (another Epic's work that waits for its approval,
 // work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval needs an
@@ -40,7 +47,7 @@
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan), EPIC_AUTO_REVIEW (`on`:
-// the automatic side is on), GITHUB_OUTPUT (where `reviews` goes).
+// the automatic side is on), GITHUB_OUTPUT (where `reviews` and `approved` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
@@ -61,6 +68,27 @@ import {
   type LaneState,
   type PullReview,
 } from "./lane.ts";
+import {
+  FORMER_PAIR_LABELS,
+  MEMBERS_FALLBACK_NOTICE,
+  PAIR_LABEL,
+  hasPairLabel,
+  isPairExempt,
+  isUiUx,
+  orgPeopleOf,
+  orgPeopleOfMembers,
+  pairApprovalOf,
+  pairExemptNote,
+  pairGate,
+  pairReviewersToRequest,
+  pairSection,
+  type Author,
+  type OrgPeople,
+  type PairApproval,
+  type PairReview,
+  type PairState,
+} from "./pair.ts";
+import { contentComment, parseContentKeys, sameContent, withHead } from "./content.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
 import {
   alreadyInMain,
@@ -85,6 +113,7 @@ import {
 } from "./carry.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
+import { declaresSize } from "../triage/plan.ts";
 import {
   CONTEXT,
   EPIC,
@@ -136,6 +165,11 @@ import {
 const app: GitHub = github(env("GH_TOKEN"));
 let statusClient: GitHub | undefined;
 const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
+// The token for the organization's members (#644): epic.yml makes it apart from GH_TOKEN with the Members permission
+// only, since a token that asks for a permission the App lacks is not made at all. Empty or missing: the members are not
+// read (GH_TOKEN, without the Members permission, may get the public members only, with 200, and miss the rest quietly).
+let membersClient: GitHub | undefined;
+const members = () => (process.env.MEMBERS_TOKEN ? (membersClient ??= github(process.env.MEMBERS_TOKEN)) : undefined);
 const REPO = `/repos/${OWNER}/${EPIC}`;
 
 interface Issue {
@@ -144,10 +178,12 @@ interface Issue {
   state: string;
   state_reason?: string | null;
   html_url: string;
+  body?: string | null;
   labels: { name: string }[];
   sub_issues_summary?: { total: number };
   pull_request?: unknown;
   type?: { name: string } | null;
+  user?: { login: string; type: string } | null;
 }
 interface Pull {
   number: number;
@@ -289,15 +325,15 @@ const reviewsOf = (number: number) => reviewsCache.get(number) ?? reviewsCache.s
 
 /**
  * For a parent that needs an approval (bump:minor, bump:major), once every sub-issue is on main: whether a code owner
- * approved the head commit, and a review request to the code owners not asked yet (#180) when ask says so (lane.ts:
+ * approved what the pull request holds now (current: the head, or a commit with the same content, #745), and a review request to the code owners not asked yet (#180) when ask says so (lane.ts:
  * not for review:auto with the automatic side on).
  */
-async function approval(pr: Pull, head: string, ask: boolean, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
+async function approval(pr: Pull, head: string, current: (commit: string) => boolean, ask: boolean, dryRun: boolean): Promise<{ approval: Approval; owners: string[] }> {
   const owners = await codeownersOnce();
   const reviews: Review[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id }));
-  const result = approvalOf(reviews, owners, head);
+  const result = approvalOf(reviews, owners, head, current);
   if (result.kind !== "approved" && !pr.draft && ask) {
-    const want = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head);
+    const want = reviewersToRequest(owners, (pr.requested_reviewers ?? []).map((u) => u.login), reviews, head, current);
     if (want.length > 0) {
       if (dryRun) console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
       else {
@@ -377,36 +413,147 @@ async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof 
 }
 
 let labelsMade: Promise<void> | undefined;
-/** Makes the labels review:auto and review:human when the repository has none yet. */
+/**
+ * Makes the labels review:auto, review:human and review:ui-ux when the repository has none yet. review:ui-ux is made by
+ * renaming a label it had been before (FORMER_PAIR_LABELS, #711), when there is one: GitHub renames it on every pull
+ * request at once, so the staging stage sees no pull request with neither name. A failure to rename fails as one to
+ * make does; a former label gone meanwhile is made anew, and review:ui-ux made meanwhile by another run is fine.
+ */
 const makeLabelsOnce = () =>
   (labelsMade ??= (async () => {
-    for (const l of Object.values(LANES)) {
-      try {
-        await app.rest("GET", `${REPO}/labels/${encodeURIComponent(l.name)}`);
-      } catch (e) {
-        if (!isStatus(e, 404)) throw e;
-        await app.rest("POST", `${REPO}/labels`, { name: l.name, color: l.color, description: l.description });
-        console.log(`made the label ${l.name}`);
-      }
+    for (const l of [...Object.values(LANES), PAIR_LABEL]) {
+      if (await labelExists(l.name)) continue;
+      if (l === PAIR_LABEL && (await renameFormerPairLabel())) continue;
+      await app.rest("POST", `${REPO}/labels`, { name: l.name, color: l.color, description: l.description });
+      console.log(`made the label ${l.name}`);
     }
   })());
 
-/** Puts the lane's label on the pull request and takes the other off. */
-async function setLane(pr: Pull, labels: string[], lane: Lane, dryRun: boolean) {
-  const want = LANES[lane].name;
-  const other = LANES[lane === "auto" ? "human" : "auto"].name;
-  if (labels.includes(want) && !labels.includes(other)) return;
+async function labelExists(name: string): Promise<boolean> {
+  try {
+    await app.rest("GET", `${REPO}/labels/${encodeURIComponent(name)}`);
+    return true;
+  } catch (e) {
+    if (!isStatus(e, 404)) throw e;
+    return false;
+  }
+}
+
+/** Renames the first former name of PAIR_LABEL the repository has to PAIR_LABEL (#711). Whether PAIR_LABEL is there now. */
+async function renameFormerPairLabel(): Promise<boolean> {
+  for (const old of FORMER_PAIR_LABELS) {
+    if (!(await labelExists(old))) continue;
+    try {
+      await app.rest("PATCH", `${REPO}/labels/${encodeURIComponent(old)}`, { new_name: PAIR_LABEL.name, color: PAIR_LABEL.color, description: PAIR_LABEL.description });
+    } catch (e) {
+      if (isStatus(e, 404)) continue; // gone meanwhile
+      if (isStatus(e, 422) && (await labelExists(PAIR_LABEL.name))) return true; // made meanwhile
+      throw e;
+    }
+    console.log(`renamed the label ${old} to ${PAIR_LABEL.name}`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Puts the lane's label on the pull request (review:auto, review:human or review:ui-ux) and takes the others off, and
+ * the former names of review:ui-ux (#711).
+ */
+async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: boolean) {
+  const all = [LANES.auto.name, LANES.human.name, PAIR_LABEL.name, ...FORMER_PAIR_LABELS];
+  const want = lane === "pair" ? PAIR_LABEL.name : LANES[lane].name;
+  const others = all.filter((l) => l !== want && labels.includes(l));
+  if (labels.includes(want) && others.length === 0) return;
   if (dryRun) return console.log(`would label #${pr.number} ${want}`);
   await makeLabelsOnce();
   if (!labels.includes(want)) await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [want] });
-  if (labels.includes(other)) {
-    try {
-      await app.rest("DELETE", `${REPO}/issues/${pr.number}/labels/${encodeURIComponent(other)}`);
-    } catch (e) {
-      if (!isStatus(e, 404)) throw e;
-    }
-  }
+  for (const other of others) await takeOff(pr, other);
   console.log(`labeled #${pr.number} ${want}`);
+}
+
+/** Takes a label off the pull request; one taken off already is fine. */
+async function takeOff(pr: Pull, label: string) {
+  try {
+    await app.rest("DELETE", `${REPO}/issues/${pr.number}/labels/${encodeURIComponent(label)}`);
+  } catch (e) {
+    if (!isStatus(e, 404)) throw e;
+  }
+}
+
+/**
+ * Takes review:ui-ux (and its former names, #711) off a pull request that does not wait for its approvals and got no
+ * lane (setLane takes it off otherwise): its parent is left out of them (#677) or has no `ui-ux` any more, and is
+ * bump:patch or not all on main.
+ */
+async function dropPairLabel(pr: Pull, dryRun: boolean) {
+  const names = (pr.labels ?? []).map((l) => l.name).filter((l) => hasPairLabel([l]));
+  for (const name of names) {
+    if (dryRun) {
+      console.log(`would take ${name} off #${pr.number}`);
+      continue;
+    }
+    await takeOff(pr, name);
+    console.log(`took ${name} off #${pr.number}`);
+  }
+}
+
+// ---- The approvals for a `ui-ux` parent (#619, #711; pair.ts) ----
+
+let orgPeople: Promise<OrgPeople> | undefined;
+/**
+ * The people of the organization, read once a run (#644): the organization's members but bots. When the Gasho Epic App
+ * may not read them (no MEMBERS_TOKEN, or 403 or 404), Gasho.Epic's collaborators but the outside ones and bots
+ * instead, with a notice; the run goes on. Any other failure (the rate limit, 5xx, the network) fails as the bot's other
+ * reads do.
+ */
+const orgPeopleOnce = () =>
+  (orgPeople ??= (async () => {
+    const client = members();
+    if (client) {
+      try {
+        return orgPeopleOfMembers(await client.all<{ login: string; type: string }>(`/orgs/${OWNER}/members`));
+      } catch (e) {
+        if (isRateLimited(e) || !isStatus(e, 403, 404)) throw e;
+        console.log(`could not read the members of ${OWNER} (${e instanceof Error ? e.message : e}): falling back on the collaborators`);
+      }
+    } else console.log(`no MEMBERS_TOKEN: falling back on the collaborators`);
+    console.log(`::notice::${MEMBERS_FALLBACK_NOTICE}`);
+    const all = await app.all<{ login: string; type: string }>(`${REPO}/collaborators?affiliation=all`);
+    const outside = await app.all<{ login: string }>(`${REPO}/collaborators?affiliation=outside`);
+    return orgPeopleOf(all, outside);
+  })());
+
+/** The Epic pull requests that NEEDED people approved, for the steps after this one (#614). */
+const approvedQueue: { pr: number; parent: number; head: string; by: string[] }[] = [];
+
+interface PairOutcome {
+  author: Author;
+  people: OrgPeople;
+  reviews: PairReview[];
+  current: (commit: string) => boolean;
+  approval: PairApproval;
+  state: PairState;
+}
+
+/** Reads the approvals of what the pull request holds now that count (current, #745), and puts review:ui-ux on. */
+async function pairOf(parent: Issue, pr: Pull, head: string, current: (commit: string) => boolean, dryRun: boolean): Promise<PairOutcome> {
+  const author: Author = { login: parent.user?.login ?? "", type: parent.user?.type ?? "" };
+  const people = await orgPeopleOnce();
+  const reviews: PairReview[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", userType: r.user?.type ?? "", state: r.state, commit: r.commit_id }));
+  const approval = pairApprovalOf(reviews, people, author, head, current);
+  await setLane(pr, (pr.labels ?? []).map((l) => l.name), "pair", dryRun);
+  return { author, people, reviews, current, approval, state: { head, approved: approval.kind === "approved", by: approval.kind === "changes_requested" ? [] : approval.by } };
+}
+
+/** Asks the people who count and were not asked yet for a review of what it holds now (out of draft, not approved yet). */
+async function askPair(pr: Pull, head: string, p: PairOutcome, dryRun: boolean) {
+  if (p.approval.kind === "approved" || pr.draft) return;
+  const want = pairReviewersToRequest(p.people, p.author, (pr.requested_reviewers ?? []).map((u) => u.login), p.reviews, head, p.current);
+  if (want.length === 0) return;
+  if (dryRun) return console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
+  await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: want });
+  console.log(`asked ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
 }
 
 interface LaneOutcome {
@@ -619,7 +766,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const subs = parent.state === "open" && total > 0 && !isEpicGames({ title: parent.title, labels }) ? await subIssues(parentNumber) : [];
   const stance = any
     ? ({ kind: "handled" } as const)
-    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: subs.map((s) => s.repo) });
+    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: subs.map((s) => s.repo), declared: declaresSize(parent.body) });
   if (stance.kind !== "handled") {
     console.log(`${tag} gets no pull request: ${stance.why}`);
     if (!open) return;
@@ -635,7 +782,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   const changes: Change[] = [];
   const kept: { path: string; why: string }[] = [];
-  const statuses: SubmoduleStatus[] = [];
+  const subStatuses: SubmoduleStatus[] = [];
   for (const t of targets(subs, submodules)) {
     const now = entries.find((e) => e.path === t.path && e.mode === "160000")?.sha;
     if (!now) {
@@ -643,7 +790,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
       continue;
     }
     if (now === t.commit) {
-      statuses.push({ path: t.path, repo: t.repo, status: "identical" });
+      subStatuses.push({ path: t.path, repo: t.repo, status: "identical" });
       continue;
     }
     // compare lists the commits of now...t.commit too (250 at most): what goes in with this pull request (carry.ts).
@@ -651,7 +798,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     const listed = (cmp.commits ?? []).map((c) => c.sha);
     const range: Range | undefined =
       cmp.status === "ahead" ? { path: t.path, repo: t.repo, from: now, to: t.commit, commits: listed, missing: Math.max(0, (cmp.total_commits ?? listed.length) - listed.length) } : undefined;
-    statuses.push({ path: t.path, repo: t.repo, status: cmp.status, range });
+    subStatuses.push({ path: t.path, repo: t.repo, status: cmp.status, range });
     if (cmp.status === "ahead") changes.push({ path: t.path, repo: t.repo, from: now, to: t.commit, pr: t.pr });
     else if (cmp.status === "diverged") kept.push({ path: t.path, why: `main の \`${now.slice(0, 7)}\` と \`${t.commit.slice(0, 7)}\` が分かれている` });
     // behind or identical: main already points at a later commit, which has this work too
@@ -695,17 +842,42 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     }
   }
 
-  // What goes into the gitlink with this pull request (#239): bump:patch needs an approval too when some of it waits for one.
-  const carry = headSha ? await carryOf(parentNumber, subs, statuses, headSha, open?.body) : undefined;
+  // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
+  // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: people approve it (#619), unless its
+  // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
+  // bump:patch that carries another Epic's work waiting for its approval needs an approval too, and is routed (#239).
+  const carry = headSha ? await carryOf(parentNumber, subs, subStatuses, headSha, open?.body) : undefined;
   const need = needsApproval(bump, carriesPending(carry));
-
-  // bump:minor and bump:major (and bump:patch that carries work waiting for an approval): the review lane, once every
-  // sub-issue is on main (#216). A pull request opened just now gets it on the next run (its CI starts one).
-  const lane = open && headSha && need && subsDone.state === "success" ? await reviewLane(parent, subs, bump, open, headSha, carry, dryRun) : undefined;
+  const subRepos = subs.map((s) => s.repo);
+  const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
+  const needsPair = isUiUx(labels) && !exempt;
+  const ripe = !!open && !!headSha && subsDone.state === "success";
+  // What the pull request holds (#745): the sub PRs on main and their merge commits. The bot keeps the key of every head
+  // it puts there in the body, so that an approval of an earlier commit with the same content still counts. The carried
+  // pull requests are left out of it: with the same own sub PRs, what it carries only gets fewer as main moves (#239).
+  const contentKey = reviewKey(donePulls(subs));
+  const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
+  const current = sameContent(headSha ?? "", contentKey, contentKeys);
+  const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, current, dryRun) : undefined;
+  const lane = ripe && !needsPair && need ? await reviewLane(parent, subs, bump, open!, headSha!, carry, dryRun) : undefined;
+  if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
   const title = prTitle(parent);
+  const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
   const carryText = carry && { section: changes.length > 0 ? carrySection(carry, bump) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
-  const body = prBody(parent, subs, changes, kept, series, bump, lane?.text, carryText);
+  const body = prBody(
+    parent,
+    subs,
+    changes,
+    kept,
+    series,
+    bump,
+    lane?.text,
+    pairText,
+    exempt ? pairExemptNote(subRepos) : undefined,
+    contentKeys.length ? contentComment(contentKeys) : undefined,
+    carryText,
+  );
   let pr = open;
   if (dryRun) {
     console.log(`would ${open ? `update ${open.html_url}` : "open a pull request"}: ${title}\n\n${body}`);
@@ -735,8 +907,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // bump:minor and bump:major (and bump:patch carrying work that waits, #239) wait for a code owner's approval of the
   // head commit (#180). review:auto with the automatic side on waits for the automatic review instead (#216).
   let a: Acceptance = subsDone;
-  if (need && subsDone.state === "success") {
-    const { approval: got, owners } = await approval(pr, headSha, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
+  if (pair) {
+    await askPair(pr, headSha, pair, dryRun);
+    a = pairGate(subsDone, pair.approval, pair.author);
+    if (pair.state.approved) approvedQueue.push({ pr: pr.number, parent: parentNumber, head: headSha, by: pair.state.by });
+  } else if (need && subsDone.state === "success") {
+    const { approval: got, owners } = await approval(pr, headSha, current, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
     a = gate(subsDone, true, got, owners);
     if (lane) {
       a = laneGate(subsDone, a, lane.decision, { active: ACTIVE, approval: got });
@@ -755,7 +931,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 async function allParents(): Promise<number[]> {
   const issues = await app.all<Issue>(`${REPO}/issues?state=open`);
   const handled = issues.filter(
-    (i) => !i.pull_request && isCandidate({ state: i.state, title: i.title, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0 }),
+    (i) => !i.pull_request && isCandidate({ state: i.state, title: i.title, labels: i.labels.map((l) => l.name), subIssues: i.sub_issues_summary?.total ?? 0, declared: declaresSize(i.body) }),
   );
   return [...new Set([...handled.map((i) => i.number), ...(await openPullParents())])].sort((a, b) => a - b);
 }
@@ -803,16 +979,20 @@ function summary(lines: string[]) {
   if (file) appendFileSync(file, lines.map((l) => `${l}\n`).join(""));
 }
 
-/** Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), as a JSON list. */
+/**
+ * Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), and those NEEDED people
+ * approved (`approved`, for #614), as JSON lists.
+ */
 function writeReviewQueue() {
   const file = process.env.GITHUB_OUTPUT;
-  if (file) appendFileSync(file, `reviews=${JSON.stringify(reviewQueue)}\n`);
+  if (file) appendFileSync(file, `reviews=${JSON.stringify(reviewQueue)}\napproved=${JSON.stringify(approvedQueue)}\n`);
   if (reviewQueue.length > 0) summary(["", "### 自動レビュー", "", ...reviewQueue.map((r) => `- #${r.pr}（親 #${r.parent}、\`${r.head.slice(0, 7)}\`）`)]);
 }
 
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
   if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
+  if (membersClient) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
   summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }
 

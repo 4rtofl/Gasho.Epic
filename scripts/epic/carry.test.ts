@@ -24,6 +24,8 @@ import {
 } from "./carry.ts";
 import { stateComment } from "./lane.ts";
 import { MARKER, needsApproval, prBody, type SubIssue } from "./plan.ts";
+import { pairComment } from "./pair.ts";
+import { contentComment } from "./content.ts";
 
 const sha = (c: string) => c.repeat(40);
 const OWNERS = ["4rna-y"];
@@ -154,7 +156,7 @@ describe("epicVerdict", () => {
 
   it("takes out one whose head commit a code owner approved, or the automatic review approved with the automatic side on", () => {
     const approved = epicVerdict(parent(["bump:minor"]), [epicPull({ number: 224, reviews: [{ user: "4rna-y", userType: "User", state: "APPROVED", commit: sha("a"), body: "", submittedAt: "" }] })], o);
-    assert.deepEqual([approved.kind, approved.why], ["free", "今のコミットを @4rna-y が Approve 済み"]);
+    assert.deepEqual([approved.kind, approved.why], ["free", "今の中身を @4rna-y が Approve 済み"]);
 
     const body = `${MARKER}\n${stateComment({ head: sha("a"), key: "abc", routing: { route: "auto", hard: [], score: [], total: 0, threshold: 5 } })}`;
     const review = { user: "gasho-epic", userType: "Bot", state: "COMMENTED", commit: sha("a"), body: '<!-- gasho-epic-auto-review {"kind":"approve","key":"abc","head":"x"} -->', submittedAt: "2026-12-09T00:00:00Z" };
@@ -163,6 +165,24 @@ describe("epicVerdict", () => {
     assert.equal(epicVerdict(parent(["bump:minor"]), [auto], { owners: OWNERS, active: false }).kind, "pending", "side by side only, the answer does not count");
     const forged = { ...auto, reviews: [{ ...review, user: "someone", userType: "User" }] };
     assert.equal(epicVerdict(parent(["bump:minor"]), [forged], { owners: OWNERS, active: true }).kind, "pending", "only the bot's own answer counts");
+  });
+
+  it("counts an approval of an earlier commit with the same content, as that pull request does (#745)", () => {
+    const ok = [{ user: "4rna-y", userType: "User", state: "APPROVED", commit: sha("b"), body: "", submittedAt: "" }];
+    const same = `${MARKER}\n${contentComment([{ commit: sha("b"), key: "k1" }, { commit: sha("a"), key: "k1" }])}`;
+    assert.equal(epicVerdict(parent(["bump:minor"]), [epicPull({ number: 224, body: same, reviews: ok })], o).kind, "free");
+    const changed = `${MARKER}\n${contentComment([{ commit: sha("b"), key: "k1" }, { commit: sha("a"), key: "k2" }])}`;
+    assert.equal(epicVerdict(parent(["bump:minor"]), [epicPull({ number: 224, body: changed, reviews: ok })], o).kind, "pending", "the content changed");
+  });
+
+  it("goes by the approvals the bot wrote down for the head with review:ui-ux, not by the code owners (#711)", () => {
+    const owner = [{ user: "4rna-y", userType: "User", state: "APPROVED", commit: sha("a"), body: "", submittedAt: "" }];
+    const pull = (approved: boolean, head = sha("a")) =>
+      epicPull({ number: 224, labels: ["review:ui-ux"], reviews: owner, body: `${MARKER}\n${pairComment({ head, approved, by: approved ? ["yu1sh"] : [] })}` });
+    const v = epicVerdict(parent(["bump:minor", "ui-ux"]), [pull(true)], o);
+    assert.deepEqual([v.kind, v.why], ["free", "今の中身を @yu1sh が Approve 済み"]);
+    assert.equal(epicVerdict(parent(["bump:minor", "ui-ux"]), [pull(false)], o).kind, "pending", "a code owner's Approve alone does not do");
+    assert.equal(epicVerdict(parent(["bump:minor", "ui-ux"]), [pull(true, sha("b"))], o).kind, "pending", "written down for an older head");
   });
 
   it("counts a draft, one with hold, a closed one and a missing one as waiting, approved or not", () => {
@@ -217,8 +237,8 @@ describe("the cases of #239", () => {
     assert.equal(needsApproval("patch", carriesPending(c)), false);
     const s = carrySection(c, "patch");
     assert.doesNotMatch(s, /承認前/);
-    assert.match(s, /\*\*承認の要らないもの\*\*[\s\S]*#224（#223 の Epic の PR、`bump:minor`、今のコミットを @4rna-y が Approve 済み）/);
-    assert.match(prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, { section: s, pending: false, earlier: [] }), /`bump:patch` なので、Draft が外れたあと/);
+    assert.match(s, /\*\*承認の要らないもの\*\*[\s\S]*#224（#223 の Epic の PR、`bump:minor`、今の中身を @4rna-y が Approve 済み）/);
+    assert.match(prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { section: s, pending: false, earlier: [] }), /`bump:patch` なので、Draft が外れたあと/);
   });
 
   it("carries only bump:patch work (and pull requests tied to no Epic): bump:patch merges on its own as before", () => {
@@ -253,12 +273,12 @@ describe("the state in the body", () => {
   it("goes under 「## submodule」 and before the review's section", () => {
     const sub: SubIssue = { repo: "Gasho.Plugins", number: 5, title: "x", state: "CLOSED", stateReason: "COMPLETED", defaultBranch: "main", closer: { kind: "pull_request", number: 280, merged: true, baseRefName: "main", mergeCommit: sha("8") } };
     const change = { path: "Gasho.Plugins", repo: "Gasho.Plugins", from: sha("0"), to: sha("8"), pr: 280 };
-    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { section: "## レビューの振り分け", lane: "human", active: false }, { section: "### 一緒に出るほかの変更", pending: true, earlier: [] });
+    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { section: "## レビューの振り分け", lane: "human", active: false }, undefined, undefined, undefined, { section: "### 一緒に出るほかの変更", pending: true, earlier: [] });
     assert.match(body, /## submodule[\s\S]*\| Gasho\.Plugins \|[\s\S]*### 一緒に出るほかの変更[\s\S]*## レビューの振り分け[\s\S]*## マージ/);
   });
 
   it("asks for an approval of bump:patch in the merge section when it carries work that waits", () => {
-    const body = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, { section: "", pending: true, earlier: [] });
+    const body = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { section: "", pending: true, earlier: [] });
     assert.match(body, /`bump:patch` ですが、承認前のほかの Epic の変更を運ぶ（上の「一緒に出るほかの変更」）ので、sub-issue がすべて main に入ると/);
     assert.doesNotMatch(body, /`bump:patch` なので、Draft が外れたあと/);
   });
@@ -270,7 +290,7 @@ describe("in main first (the carried side)", () => {
   ];
 
   it("says which Epic pull request put a sub PR in main's gitlink first", () => {
-    const body = prBody({ number: 223, title: "t" }, subs, [], [], undefined, "minor", undefined, { section: "", pending: false, earlier: [{ repo: "Gasho.Plugins", pr: 272, by: 233 }] });
+    const body = prBody({ number: 223, title: "t" }, subs, [], [], undefined, "minor", undefined, undefined, undefined, undefined, { section: "", pending: false, earlier: [{ repo: "Gasho.Plugins", pr: 272, by: 233 }] });
     assert.match(body, /- \[x\] 4rtofl\/Gasho\.Plugins#270：plugins（4rtofl\/Gasho\.Plugins#272 で main に入った。#233 で先に main の gitlink に入った）/);
   });
 

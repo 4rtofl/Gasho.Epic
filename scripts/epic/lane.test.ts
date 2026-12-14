@@ -135,7 +135,7 @@ describe("decideLane", () => {
 
 describe("laneGate", () => {
   const sub: Acceptance = { state: "success", description: "すべての sub-issue が main に入った（1/1）" };
-  const waiting: Acceptance = { state: "pending", description: "今のコミットへの CODEOWNERS（@4rna-y）の Approve を待つ" };
+  const waiting: Acceptance = { state: "pending", description: "今の中身への CODEOWNERS（@4rna-y）の Approve を待つ" };
   const auto = decideLane({ routing: autoRoute, labels: [], now: T2, active: true });
   const approved = { ...auto, verdict: { kind: "approve" as const, key: "k1", at: T1 } };
 
@@ -151,7 +151,7 @@ describe("laneGate", () => {
   it("waits for the code owners while it runs side by side, even with an approval of the automatic review", () => {
     const a = laneGate(sub, waiting, approved, { active: false, approval: { kind: "waiting" } });
     assert.equal(a.state, "pending");
-    assert.match(a.description, /^review:auto（試し）：今のコミットへの CODEOWNERS/);
+    assert.match(a.description, /^review:auto（試し）：今の中身への CODEOWNERS/);
   });
 
   it("waits for the code owners on review:human, and lets a request for changes stand on review:auto", () => {
@@ -204,6 +204,8 @@ describe("historyOf", () => {
       talk: {
         nodes: [
           { __typename: "IssueComment", author: { login: "gasho-epic", __typename: "Bot" } },
+          // the link of the staging stage (#664), written with GITHUB_TOKEN
+          { __typename: "IssueComment", author: { login: "github-actions", __typename: "Bot" } },
           { __typename: "IssueComment", author: { login: "reader", __typename: "User" } },
           { __typename: "PullRequestReview", state: "APPROVED", author: { login: "owner", __typename: "User" } },
           { __typename: "PullRequestReview", state: "CHANGES_REQUESTED", author: { login: "owner2", __typename: "User" } },

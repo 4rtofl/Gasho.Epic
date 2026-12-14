@@ -247,6 +247,8 @@ describe("route", () => {
     assert.deepEqual(ids(one("Gasho.Epic", file("scripts/epic/rules.ts", 1, 1)).hard), ["H2"]);
     assert.deepEqual(ids(one("Gasho.Epic", file("scripts/epic/route.test.ts", 1, 1)).hard), ["H2"]);
     assert.deepEqual(ids(one("Gasho.Epic", file("versions.json", 1, 1)).hard), ["H2"]);
+    assert.deepEqual(ids(one("Gasho.Epic", file("infra/staging/src/index.ts", 1, 1)).hard), ["H2"]);
+    assert.deepEqual(ids(one("Gasho.Epic", file("infra/staging/test/route.test.ts", 1, 1)).hard), ["H2"]);
     assert.deepEqual(ids(one("Gasho.Hub", file(".github/workflows/epic-notify.yml", 1, 1)).hard), ["H2"]);
     assert.deepEqual(ids(one("Gasho.Epic", file("README.md", 10, 1)).hard), []);
   });
