@@ -213,7 +213,7 @@ export function laneSection(state: LaneState, d: LaneDecision, o: { active: bool
   const lines = ["## レビューの振り分け", ""];
   const result = r.route === "human" ? "人のレビュー" : "自動レビュー";
   lines.push(
-    `決まった規則（[\`scripts/epic/rules.ts\`](https://github.com/4rtofl/Gasho.Epic/blob/main/scripts/epic/rules.ts)）で、sub PR の差分から振り分けました（コミット \`${state.head.slice(0, 7)}\` のとき。head が変わると決め直します）。規則の答えは**${result}**です。`,
+    `決まった規則（[\`scripts/epic/rules.ts\`](https://github.com/4rtofl/Gasho.Epic/blob/main/scripts/epic/rules.ts)）で、sub PR の差分（「一緒に出るほかの変更」の PR も含む）から振り分けました（コミット \`${state.head.slice(0, 7)}\` のとき。head が変わると決め直します）。規則の答えは**${result}**です。`,
     "",
   );
   if (r.hard.length > 0) {
