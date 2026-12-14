@@ -9,7 +9,10 @@
 #     リンクが出ていれば、「破棄した」と理由に書き換える
 #     `review:ui-ux`（#619・#711）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルに
 #     Webhook で、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送る（#706。
-#     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない
+#     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない。
+#     Org の人の Request changes が残っていて、そのあとに閉じた親の sub-issue があり、sub-issue が全部閉じ、上がった
+#     コミットがそのあとに作られていれば、その人に「直しが入りました。もう一度レビューをお願いします」を送る（#740）。
+#     1 つの Request changes に 1 回で、送ったレビューの id を同じ目印に残す
 #   コメントや Discord への知らせに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
 # - Epic（epic.yml）が終わったら：Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する

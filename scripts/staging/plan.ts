@@ -101,8 +101,14 @@ const COMMENT = "gasho-staging";
 /** Who writes it: staging.yml uses GITHUB_TOKEN. */
 export const COMMENT_AUTHOR = "github-actions[bot]";
 
-/** `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). Going down drops it. */
-export type CommentState = { state: "up"; sha: string; url: string; discord?: boolean } | { state: "down"; reason: string };
+/**
+ * `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). `rereviewed`: the ids of the
+ * requests for changes Discord was asked again of, once fixed (#740); written in the mark, so only with `discord`.
+ * Going down drops both.
+ */
+export type CommentState =
+  | { state: "up"; sha: string; url: string; discord?: boolean; rereviewed?: number[] }
+  | { state: "down"; reason: string };
 
 export interface Comment {
   id: number;
@@ -121,11 +127,38 @@ export function commentBody(s: CommentState): string {
 
 Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。
 
-入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${DISCORD_MARK}` : ""}`;
+入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${discordMarkLine(s.rereviewed)}` : ""}`;
 }
 
 /** The hidden last line of the comment with the link once Discord was told (#706). */
 export const DISCORD_MARK = `<!-- ${COMMENT} discord -->`;
+
+/**
+ * The mark, with the ids of the requests for changes asked again of (#740) when there are any:
+ * `<!-- gasho-staging discord {"rereviewed":[123,456]} -->`. With none it is DISCORD_MARK as before #740.
+ */
+export function discordMarkLine(rereviewed: number[] = []): string {
+  const ids = [...new Set(rereviewed)].sort((a, b) => a - b);
+  return ids.length ? `<!-- ${COMMENT} discord ${JSON.stringify({ rereviewed: ids })} -->` : DISCORD_MARK;
+}
+
+/**
+ * The mark in a comment: whether Discord was told while up, and of which requests for changes it was asked again. The
+ * mark with no value (#706, before #740) asked again of none. A value that does not read is taken as none.
+ */
+export function discordMarkOf(c: Comment | undefined): { told: boolean; rereviewed: number[] } {
+  if (!c || commentState(c) !== "up") return { told: false, rereviewed: [] };
+  const m = new RegExp(`\n<!-- ${COMMENT} discord(?: (\\{[^\n]*?\\}))? -->`).exec(c.body ?? "");
+  if (!m) return { told: false, rereviewed: [] };
+  let rereviewed: number[] = [];
+  try {
+    const v = m[1] ? JSON.parse(m[1]) : undefined;
+    if (Array.isArray(v?.rereviewed)) rereviewed = v.rereviewed.filter((n: unknown): n is number => Number.isSafeInteger(n));
+  } catch {
+    rereviewed = [];
+  }
+  return { told: true, rereviewed };
+}
 
 export const commentState = (c: Comment): CommentState["state"] | undefined =>
   new RegExp(`^<!-- ${COMMENT} (up|down) -->`).exec(c.body ?? "")?.[1] as CommentState["state"] | undefined;
