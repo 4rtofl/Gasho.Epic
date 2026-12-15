@@ -182,9 +182,15 @@ Closes 4rtofl/Gasho.Hub#115
 - 閉じる Issue が、すべてそのリポジトリの sub-issue のときだけ、自動マージの対象になります
 - sub-issue は、main に入った PR で閉じます。手で閉じた sub-issue があると、Epic の PR は通りません。やめた作業は、not planned で閉じます
 - 親の Issue に `ui-ux` があるときは、画面を変えた sub PR の本文にスクリーンショット（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR（Daemon・Hub の下回りなど）は、本文に `画面の変更：なし` の行を書きます。どちらも無い sub PR があると、Epic の PR は通りません（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)。下の「[Epic の PR](#epic-の-pr)」）。sub PR の必須のチェックは見ないので、sub PR はそのままマージされます。マージのあとでも本文を直せます。コードの中（`` ` `` や ```` ``` ````）と HTML のコメントの中に書いたものは数えません
+- 画像は、人は今までどおり、PR の本文の編集で落として user-attachments の URL を貼ってもかまいません。エージェントのセッションは user-attachments に上げられないので、Gasho.Epic のブランチ `screenshots` に `scripts/shots/push.ts` で置き、出た Markdown を本文に貼ります（[#839](https://github.com/4rtofl/Gasho.Epic/issues/839)。人も使えます）。置き場所は `<リポジトリ>/<PR の番号>/<名前>` で、URL は push したコミットに固定されます。`screenshots` は足すだけで、消す・書き換える・force push はしません。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
 
 ```text
 画面の変更：なし
+```
+
+```sh
+# Gasho.Epic の作業ツリーは要らない（Node 24 と、Gasho.Epic に push できる GH_TOKEN か gh のログイン）
+node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面 grant-dialog.png=画面を許すダイアログ
 ```
 
 ### コミット
