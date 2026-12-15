@@ -1,0 +1,14 @@
+version = 1
+
+# The screenshots of sub PRs (#839), and this branch's README.
+[[annotations]]
+path = [
+  "README.md",
+  "**/*.png",
+  "**/*.jpg",
+  "**/*.jpeg",
+  "**/*.gif",
+  "**/*.webp",
+]
+SPDX-FileCopyrightText = "2026 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"
