@@ -208,7 +208,7 @@ Gasho.Daemon・Gasho.GPUI（Rust）と Gasho.Mobile（Gradle・Xcode）のビル
 |---|---|---|---|---|
 | Gasho.Daemon | `build.yml`（`Build`） | `build-linux-x64` | `gasho-daemon`・`gasho-terminal-host`（linux-x64 の release ビルド。musl で静的にリンクする） | [バイナリを受け取る](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md#バイナリを受け取る) |
 | Gasho.GPUI | `build.yml`（`Build`） | `build-linux-x64` | `gasho-gpui`（linux-x64 の release ビルド） | [バイナリを受け取る](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md#バイナリを受け取る) |
-| Gasho.Mobile | `build.yml`（`Build`） | `build-android` | Android のデバッグ用の APK（`:app:android:assembleDebug`）。iOS のシミュレーター用のアプリは置かない | [APK を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#apk-を受け取る) |
+| Gasho.Mobile | `build.yml`（`Build`） | `build-android` | `android-debug.apk`（Android のデバッグ用の APK。`:app:android:assembleDebug`）。iOS のシミュレーター用のアプリは置かない | [APK を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#apk-を受け取る) |
 
 どれも、`workflow_dispatch` で、`--ref` に渡したブランチをビルドします。ブランチは先に push します。Gasho.Daemon と Gasho.GPUI は linux-x64 だけで、ほかの OS は選べません。Artifact は 7 日で消えます。受け取り方は、`-n` に渡す Artifact の名前のほかは、どのリポジトリでも同じです。
 
