@@ -136,6 +136,10 @@ function fake(o: {
   repoLabels?: string[];
   /** How PATCH labels/<name> (the rename, #711) answers: 200 by default. */
   rename?: Reply;
+  /** Who closed the pull request (its `closed_by`, read as an issue, #816): nobody known by default. */
+  closedBy?: string;
+  /** How PATCH pulls/9 with `state: open` (the reopening, #816) answers: 200 by default. */
+  reopen?: Reply;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -145,6 +149,7 @@ function fake(o: {
     const json = body ? JSON.parse(body) : undefined;
     if (req.method !== "GET" && path !== "/graphql") writes.push({ method: req.method ?? "", path, body: json });
     if (path.startsWith(`${EPIC}/issues?state=open`)) return { body: o.parents };
+    if (path === `${EPIC}/issues/9` && pull) return { body: { ...pull, closed_by: o.closedBy ? { login: o.closedBy, type: o.closedBy.endsWith("[bot]") ? "Bot" : "User" } : null } };
     const m = /^\/repos\/4rtofl\/Gasho\.Epic\/issues\/(\d+)$/.exec(path);
     if (m) return { body: o.parents.find((p) => p.number === Number(m[1])) };
     if (path.startsWith(`${EPIC}/pulls?head=`)) return { body: pull ? [pull] : [] };
@@ -193,6 +198,7 @@ function fake(o: {
     if (path === `${EPIC}/git/commits`) return { body: { sha: NEW } };
     if (path === `${EPIC}/git/refs` || path.startsWith(`${EPIC}/git/refs/heads/`)) return { body: {} };
     if (path === `${EPIC}/pulls` && req.method === "POST") return { body: { ...json, number: 9, state: "open", merged_at: null, html_url: "https://github.com/4rtofl/Gasho.Epic/pull/9", node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: json.head, repo: { full_name: "4rtofl/Gasho.Epic" } } } };
+    if (path === `${EPIC}/pulls/9` && req.method === "PATCH" && json?.state === "open") return o.reopen ?? { body: { ...pull, state: "open" } };
     if (path === `${EPIC}/pulls/9`) return { body: pull ?? {} };
     if (path.startsWith(`${EPIC}/pulls/9/reviews`)) return { body: o.reviews ?? [] };
     // #644: the people of the organization are its members; without the Members permission, the collaborators but the
@@ -310,13 +316,60 @@ describe("main.ts", () => {
     assert.doesNotMatch(r.stdout, /closed without merging/);
   });
 
-  it("does not open another after the bot's own pull request was closed without merging", async () => {
-    const gh = fake({ parents: [issue(68, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { state: "closed", body: `${MARKER}\nCloses #68` } });
-    const r = await run("workflow_dispatch", { inputs: { issue: "68" } }, gh.route);
+  it("does not open another after a person closed the bot's own pull request without merging (#68)", async () => {
+    for (const closedBy of ["4rna-y", undefined]) {
+      const gh = fake({ parents: [issue(68, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { state: "closed", body: `${MARKER}\nCloses #68` }, closedBy });
+      const r = await run("workflow_dispatch", { inputs: { issue: "68" } }, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(gh.posted("/pulls").length, 0);
+      assert.equal(gh.patched("/pulls/9").length, 0);
+      assert.equal(gh.posted("/git/commits").length, 0);
+      assert.match(r.stdout, /pull\/9 was closed without merging \(.+\); not opening another for #68/);
+    }
+  });
+
+  it("reopens the draft the bot closed itself, once a sub-issue in another repository is linked (#816)", async () => {
+    const gh = fake({ parents: [issue(782, ["bump:minor"], 2)], subs: [hubSub("OPEN")], pull: { state: "closed", draft: true, body: `${MARKER}\nCloses #782` }, closedBy: "gasho-epic[bot]" });
+    const r = await run("workflow_dispatch", { inputs: { issue: "782" } }, gh.route);
     assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.patched("/pulls/9")[0], { state: "open" });
     assert.equal(gh.posted("/pulls").length, 0);
-    assert.equal(gh.posted("/git/commits").length, 0);
-    assert.match(r.stdout, /pull\/9 was closed without merging; not opening another for #68/);
+    assert.match(r.stdout, /reopened https:\/\/github\.com\/4rtofl\/Gasho\.Epic\/pull\/9: the bot had closed it/);
+    // The branch moves after the reopening, and the pull request is worked out as an open one.
+    const reopened = gh.asked().findIndex((w) => w.method === "PATCH" && w.path.endsWith("/pulls/9"));
+    const moved = gh.asked().findIndex((w) => w.path.includes("/git/refs"));
+    assert.ok(reopened >= 0 && reopened < moved, JSON.stringify(gh.asked()));
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
+  });
+
+  it("opens a new draft when the bot's own closed pull request cannot be reopened (#816)", async () => {
+    const gh = fake({
+      parents: [issue(782, ["bump:minor"], 2)],
+      subs: [hubSub("OPEN")],
+      pull: { state: "closed", draft: true, body: `${MARKER}\nCloses #782` },
+      closedBy: "gasho-epic[bot]",
+      reopen: { status: 422, body: { message: "Validation Failed" } },
+    });
+    const r = await run("workflow_dispatch", { inputs: { issue: "782" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /could not reopen .*pull\/9/);
+    const [pr] = gh.posted("/pulls") as { draft: boolean; head: string }[];
+    assert.equal(pr.head, "epic/782");
+    assert.equal(pr.draft, true);
+  });
+
+  it("leaves the draft the bot closed while the sub-issues are still all in Gasho.Epic", async () => {
+    const gh = fake({
+      parents: [issue(782, ["bump:minor"], 1)],
+      subs: [{ ...hubSub("OPEN"), repository: { name: "Gasho.Epic", defaultBranchRef: { name: "main" } } }],
+      pull: { state: "closed", draft: true, body: `${MARKER}\nCloses #782` },
+      closedBy: "gasho-epic[bot]",
+    });
+    const r = await run("workflow_dispatch", { inputs: { issue: "782" } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(gh.patched("/pulls/9").length, 0);
+    assert.equal(gh.posted("/pulls").length, 0);
+    assert.match(r.stdout, /#782 gets no pull request: sub-issue がすべて Gasho.Epic の中にある/);
   });
 
   it("closes the draft of a parent whose sub-issues are all in Gasho.Epic", async () => {

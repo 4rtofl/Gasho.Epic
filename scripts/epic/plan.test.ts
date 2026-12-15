@@ -12,6 +12,7 @@ import {
   autoMergeStep,
   bumpOf,
   closedBotPull,
+  closedPullStep,
   mergeableNow,
   nextSeries,
   parseVersions,
@@ -108,6 +109,28 @@ describe("parentStance", () => {
     assert.equal(parentStance(p({ subRepos: [] })).kind, "skip");
     assert.equal(parentStance(p({ labels: ["triage"], subRepos: [] })).kind, "skip");
     assert.equal(parentStance(p({ declared: true, labels: ["EpicGames"], subRepos: [] })).kind, "close");
+  });
+});
+
+describe("closedPullStep", () => {
+  const bot = "gasho-epic[bot]";
+  const handled = { kind: "handled" } as const;
+  it("reopens the draft the bot closed itself, once the parent has a pull request again (#816)", () => {
+    assert.deepEqual(closedPullStep({ author: bot, closedBy: bot }, handled), { kind: "reopen" });
+    assert.deepEqual(closedPullStep({ author: bot, closedBy: "Gasho-Epic[bot]" }, handled), { kind: "reopen" });
+  });
+  it("leaves one a person or another bot closed (#68), and one whose closer is not known", () => {
+    assert.equal(closedPullStep({ author: bot, closedBy: "4rna-y" }, handled).kind, "leave");
+    assert.equal(closedPullStep({ author: bot, closedBy: "other[bot]" }, handled).kind, "leave");
+    assert.equal(closedPullStep({ author: bot, closedBy: null }, handled).kind, "leave");
+    assert.equal(closedPullStep({ author: bot, closedBy: undefined }, handled).kind, "leave");
+    assert.equal(closedPullStep({ author: "", closedBy: "" }, handled).kind, "leave");
+  });
+  it("leaves the bot's own when the parent gets no pull request (close, skip)", () => {
+    const close = parentStance({ state: "open", title: "t", labels: [], subRepos: ["Gasho.Epic"], declared: true });
+    assert.equal(close.kind, "close");
+    assert.equal(closedPullStep({ author: bot, closedBy: bot }, close).kind, "leave");
+    assert.equal(closedPullStep({ author: bot, closedBy: bot }, { kind: "skip", why: "親が閉じている" }).kind, "leave");
   });
 });
 

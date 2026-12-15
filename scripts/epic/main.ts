@@ -9,7 +9,8 @@
 // work is reviewed, all at once (#175, #180): it opens as a draft when the parent is opened from an issue form (an empty
 // commit before it has sub-issues), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
 // one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only, and of a parent closed as
-// not planned. The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
+// not planned, and reopens a draft it closed itself once the parent gets one again (#816; one a person closed stays
+// closed). The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
 // and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
 // bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
 // keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. Each run works the state out again from GitHub, so running it twice changes nothing.
@@ -130,6 +131,7 @@ import {
   bumpOf,
   classify,
   closedBotPull,
+  closedPullStep,
   commitMessage,
   epicIssueOfUrl,
   HOLD_LABEL,
@@ -306,6 +308,32 @@ async function closeDraft(pr: Pull, why: string, dryRun: boolean) {
   if (dryRun) return console.log(`would close ${pr.html_url} (${why})`);
   await app.rest("PATCH", `${REPO}/pulls/${pr.number}`, { state: "closed" });
   console.log(`closed ${pr.html_url}: ${why}`);
+}
+
+/** Who closed a pull request (#816): its `closed_by`, read as an issue. */
+async function closerOf(pr: Pull): Promise<string | undefined> {
+  const issue = await app.rest<{ closed_by?: { login: string } | null }>("GET", `${REPO}/issues/${pr.number}`);
+  return issue.closed_by?.login;
+}
+
+/**
+ * Reopens the bot's pull request that the bot closed itself (#816), before the branch moves: GitHub does not reopen one
+ * whose branch is gone (or was made again). Undefined when GitHub refuses: reconcile opens a new one.
+ */
+async function reopen(pr: Pull, dryRun: boolean): Promise<Pull | undefined> {
+  if (dryRun) {
+    console.log(`would reopen ${pr.html_url}: the bot had closed it`);
+    return { ...pr, state: "open" };
+  }
+  try {
+    const p = await app.rest<Pull>("PATCH", `${REPO}/pulls/${pr.number}`, { state: "open" });
+    console.log(`reopened ${pr.html_url}: the bot had closed it`);
+    return p;
+  } catch (e) {
+    if (!isStatus(e, 422)) throw e;
+    console.log(`could not reopen ${pr.html_url} (the branch is gone?); opening another`);
+    return undefined;
+  }
 }
 
 let codeowners: Promise<string[]> | undefined;
@@ -764,7 +792,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   if (parent.pull_request) return console.log(`${tag} is a pull request; nothing to do`);
   const labels = parent.labels.map((l) => l.name);
   const pulls = await pullsOf(parentNumber);
-  const open = pulls.find((p) => p.state === "open");
+  let open = pulls.find((p) => p.state === "open");
   // Where the sub-issues are decides whether the parent has a pull request (#180): read them only when that is open.
   const total = parent.sub_issues_summary?.total ?? 0;
   const subs = parent.state === "open" && total > 0 && !isEpicGames({ title: parent.title, labels }) ? await subIssues(parentNumber) : [];
@@ -779,8 +807,14 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     return setStatus(open.head.sha, { state: "failure", description: `親の ${tag} には PR を開かない：${stance.why}`.slice(0, 140) }, parent.html_url, dryRun);
   }
   // A closed pull request stops a new one only when it is the bot's: one a person opened and closed is left out (#68).
+  // The bot's own that the bot closed (a parent of Gasho.Epic only, until a sub-issue elsewhere is linked) is reopened
+  // (#816); one a person closed stays closed.
   const closed = open ? undefined : closedBotPull(pulls);
-  if (closed) return console.log(`${closed.html_url} was closed without merging; not opening another for ${tag}`);
+  if (closed) {
+    const step = closedPullStep({ author: closed.user?.login ?? "", closedBy: await closerOf(closed) }, stance);
+    if (step.kind === "leave") return console.log(`${closed.html_url} was closed without merging (${step.why}); not opening another for ${tag}`);
+    open = await reopen(closed, dryRun);
+  }
 
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
