@@ -43,7 +43,7 @@ bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分�
 | bot | ワークフロー | App | secret |
 |---|---|---|---|
 | Issue のラベル（label・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
@@ -103,7 +103,7 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 
 ## sub PR の自動マージ
 
-レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの submodule の更新の PR（`epic/<親の番号>`。下の「bot が更新する」）でまとめてします（#175）。sub PR は、必須のチェックが通ると、人が見ずにマージされます（#180）。中身は [`.github/workflows/sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。
+レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの submodule の更新の PR（`epic/<親の番号>`。下の「bot が更新する」）でまとめてします（#175）。sub PR は、必須のチェックが通ると、人が見ずにマージされます（#180）。中身は [`.github/workflows/sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。このリポジトリ（Gasho.Epic）では [`.github/workflows/sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が、自分の PR（bot の `epic/` のブランチのものを除く）で呼びます（#866）。
 
 - 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、このリポジトリの親につながった sub-issue のものです。`bump:*` は問いません。ほかの PR は、人が見てマージします
 - 対象なら、bot（Gasho Triage）が自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、下の submodule の更新に進みます。チェックが落ちればマージされません。チェックがもう通っていれば、すぐにマージします
@@ -195,7 +195,7 @@ submodule は、追加したときや最後に更新したときのコミット�
   - どの場合も、ほかの Epic の承認前の sub PR を一緒に運ぶあいだは、承認があっても、`bump:patch` でも、`epic-acceptance` は通りません。運ばれる側の Epic の PR が承認されるか、マージされるか、code owner がそれに `carry:ok` を付けるまで待ちます（#771・#863。下の「一緒に出るほかの変更」）
 - `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るとき（`review:human`、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto`）だけ、bot が出します（`scripts/epic/lane.ts` の `asksOwners`）。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません。承認前のものを運ぶ `bump:patch` にも、依頼は出しません（承認しても出せないので。#863）
 - GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（7 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
-- 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
+- 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。この bot が、人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけです。Gasho.Epic の sub PR は、上の「sub PR の自動マージ」でマージされます（#866）。ほかの PR は、今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
@@ -436,7 +436,7 @@ Publish は人が手で行います。いつ、どの組を出すかの基準や
 1. 格上げする Gasho.Epic の main のコミットを選ぶ。Beta で、その組を使って確かめたものにする
 2. そのコミットの時点で出ていた版を調べる。各リポジトリのリリースのうち、タグがそのコミットの gitlink の履歴にあり、下書きでも pre-release でもない一番新しいもののコミットに出た版を選ぶ。同じコミットにいくつか版があれば、どれでもよい（中身は同じ）。`stable.json` に書いて `node scripts/stable/main.ts` を走らせれば、違うときに正しいコミットとその版を教えてくれる
 3. `stable.json` を書き換える PR を出す。本文には、前の Stable から入る Epic の PR を書く（`git log --oneline <前の epic>..<新しい epic>` で、Gasho.Epic の main に入った PR が並ぶ）
-4. CI が通ったら、人がマージする。Gasho.Epic の PR は自動ではマージされない
+4. CI が通ったら、人がマージする。sub-issue を閉じない PR なので、自動ではマージされない
 
 前の組に戻す PR も出せます（新しく入れる人に前の組を配りたいとき）。CI はそれを止めません。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。
 
