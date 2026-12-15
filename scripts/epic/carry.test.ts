@@ -140,9 +140,34 @@ describe("epicVerdict", () => {
   const parent = (labels: string[], state = "OPEN") => ({ number: 223, state, labels });
   const o = { owners: OWNERS, active: false };
 
-  it("needs no approval for bump:patch, and for an Epic pull request merged already", () => {
-    assert.equal(epicVerdict(parent(["bump:patch"]), [epicPull({ number: 224, draft: true })], o).kind, "free");
+  it("needs no approval for bump:patch that is out of draft, with no hold and no review:ui-ux, and for one merged already", () => {
+    const v = epicVerdict(parent(["bump:patch"]), [epicPull({ number: 224, labels: ["review:human"] })], o);
+    assert.deepEqual([v.kind, v.why], ["free", "`bump:patch`"]);
     assert.equal(epicVerdict(parent(["bump:minor"]), [epicPull({ number: 224, state: "MERGED" })], o).kind, "free");
+    assert.equal(epicVerdict(parent(["bump:patch", "ui-ux"]), [epicPull({ number: 224, state: "MERGED", draft: true, labels: ["review:ui-ux"] })], o).kind, "free");
+  });
+
+  it("counts bump:patch as waiting too while it would not merge on its own: a draft, hold, closed or missing (#770)", () => {
+    const draft = epicVerdict(parent(["bump:patch"]), [epicPull({ number: 224, draft: true })], o);
+    assert.deepEqual([draft.kind, draft.why], ["pending", "Draft"]);
+    const held = epicVerdict(parent(["bump:patch"]), [epicPull({ number: 224, labels: ["hold"] })], o);
+    assert.deepEqual([held.kind, held.why, held.hold], ["pending", "`hold` が付いている", true]);
+    assert.equal(epicVerdict(parent(["bump:patch"]), [epicPull({ number: 224, state: "CLOSED" })], o).kind, "pending");
+    assert.equal(epicVerdict(parent(["bump:patch"], "CLOSED"), [epicPull({ number: 224 })], o).kind, "pending");
+    assert.equal(epicVerdict(parent(["bump:patch"]), [], o).kind, "pending");
+  });
+
+  it("goes by the approvals the bot wrote down for the head with review:ui-ux, bump:patch too (#770, as #751)", () => {
+    const pull = (approved: boolean, head = sha("a")) =>
+      epicPull({ number: 224, labels: ["review:ui-ux"], body: `${MARKER}\n${pairComment({ head, approved, by: approved ? ["yu1sh"] : [] })}` });
+    const waiting = epicVerdict(parent(["bump:patch", "ui-ux"]), [pull(false)], o);
+    assert.deepEqual([waiting.kind, waiting.why], ["pending", "承認待ち"]);
+    assert.equal(epicVerdict(parent(["bump:patch", "ui-ux"]), [pull(true, sha("b"))], o).kind, "pending", "written down for an older head");
+    assert.equal(epicVerdict(parent(["bump:patch", "ui-ux"]), [epicPull({ number: 224, labels: ["review:ui-ux"] })], o).kind, "pending", "nothing written down yet");
+    const ok = epicVerdict(parent(["bump:patch", "ui-ux"]), [pull(true)], o);
+    assert.deepEqual([ok.kind, ok.why], ["free", "今の中身を @yu1sh が Approve 済み"]);
+    // A parent only in Gasho.GPUI gets no review:ui-ux on its Epic pull request (#677): bump:patch then goes as before
+    assert.equal(epicVerdict(parent(["bump:patch", "ui-ux"]), [epicPull({ number: 224, labels: ["review:human"] })], o).kind, "free");
   });
 
   it("waits for bump:minor, bump:major and no bump:* until the head commit is approved", () => {
@@ -204,13 +229,14 @@ describe("epicVerdict", () => {
 
 describe("the cases of #239", () => {
   it("patch carries another Epic's bump:minor work waiting for its approval: it needs an approval itself", () => {
-    const c = carryFrom(["bump:minor"], ["bump:patch"], { 223: [epicPull({ number: 224 })], 222: [epicPull({ number: 226, draft: true })] });
+    const c = carryFrom(["bump:minor"], ["bump:patch"], { 223: [epicPull({ number: 224 })], 222: [epicPull({ number: 226 })] });
     assert.equal(carriesPending(c), true);
     assert.equal(needsApproval("patch", carriesPending(c)), true);
     const s = carrySection(c, "patch");
     assert.match(s, /\*\*承認前\*\*[\s\S]*- #224（#223 の Epic の PR、`bump:minor`、承認待ち）：4rtofl\/Gasho\.Plugins#272/);
     assert.match(s, /承認前のものを運ぶので、`bump:patch` でも、この PR は承認が要ります/);
-    assert.match(s, /\*\*承認の要らないもの\*\*[\s\S]*- #226（#222 の Epic の PR、`bump:patch`、`bump:patch`）：4rtofl\/Gasho\.Plugins#273/);
+    assert.match(s, /\*\*承認の要らないもの\*\*[\s\S]*- #226（#222 の Epic の PR、`bump:patch`）：4rtofl\/Gasho\.Plugins#273/);
+    assert.doesNotMatch(s, /`bump:patch`、`bump:patch`/);
     assert.match(s, /\*\*Epic につながらない PR\*\*[\s\S]*- 4rtofl\/Gasho\.Plugins#274\n- 4rtofl\/Gasho\.Plugins@4444444（PR を通らずに main に入ったコミット）/);
   });
 
@@ -242,12 +268,47 @@ describe("the cases of #239", () => {
   });
 
   it("carries only bump:patch work (and pull requests tied to no Epic): bump:patch merges on its own as before", () => {
-    const c = carryFrom(["bump:patch"], ["bump:patch"], { 223: [epicPull({ number: 224, draft: true })], 222: [] });
+    const c = carryFrom(["bump:patch"], ["bump:patch"], { 223: [epicPull({ number: 224 })], 222: [epicPull({ number: 226 })] });
     assert.equal(carriesPending(c), false);
+    assert.doesNotMatch(carrySection(c, "patch"), /承認前|`bump:patch`、`bump:patch`/);
     assert.equal(needsApproval("patch", carriesPending(c)), false);
     assert.equal(needsApproval("patch"), false);
     assert.equal(needsApproval("minor"), true);
     assert.equal(needsApproval(undefined), true);
+  });
+
+  it("patch carries the sub PR of a bump:patch,ui-ux Epic waiting for its Approve (#770, as #186 carried #751's): it needs an approval", () => {
+    const body = `${MARKER}\n${pairComment({ head: sha("a"), approved: false, by: [] })}`;
+    const c = carryFrom(["bump:patch", "ui-ux"], ["bump:patch"], { 223: [epicPull({ number: 751, labels: ["review:ui-ux"], body })], 222: [epicPull({ number: 226 })] });
+    assert.deepEqual(
+      c.epics.map((e) => [e.parent, e.kind]),
+      [
+        [223, "pending"],
+        [222, "free"],
+      ],
+    );
+    assert.equal(needsApproval("patch", carriesPending(c)), true);
+    const s = carrySection(c, "patch");
+    assert.match(s, /\*\*承認前\*\*[\s\S]*- #751（#223 の Epic の PR、`bump:patch`、承認待ち）：4rtofl\/Gasho\.Plugins#272[\s\S]*\*\*承認の要らないもの\*\*/);
+    assert.match(s, /承認前のものを運ぶので、`bump:patch` でも、この PR は承認が要ります/);
+    assert.match(prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { section: s, pending: carriesPending(c), earlier: [] }), /`bump:patch` ですが、承認前のほかの Epic の変更を運ぶ/);
+  });
+
+  it("patch carries the sub PRs of bump:patch Epics in draft or held (#770): it needs an approval", () => {
+    const c = carryFrom(["bump:patch"], ["bump:patch"], { 223: [epicPull({ number: 225, draft: true })], 222: [epicPull({ number: 226, labels: ["hold"] })] });
+    assert.deepEqual(c.epics.map((e) => e.kind), ["pending", "pending"]);
+    assert.equal(needsApproval("patch", carriesPending(c)), true);
+    const s = carrySection(c, "patch");
+    assert.match(s, /- #225（#223 の Epic の PR、`bump:patch`、Draft）：4rtofl\/Gasho\.Plugins#272/);
+    assert.match(s, /- \*\*⚠️ `hold`\*\* #226（#222 の Epic の PR、`bump:patch`、`hold` が付いている）：4rtofl\/Gasho\.Plugins#273/);
+  });
+
+  it("patch carries the sub PR of a bump:patch,ui-ux Epic approved for its head: it merges on its own", () => {
+    const body = `${MARKER}\n${pairComment({ head: sha("a"), approved: true, by: ["yu1sh"] })}`;
+    const c = carryFrom(["bump:patch", "ui-ux"], ["bump:patch"], { 223: [epicPull({ number: 751, labels: ["review:ui-ux"], body })], 222: [epicPull({ number: 226 })] });
+    assert.equal(carriesPending(c), false);
+    assert.equal(needsApproval("patch", carriesPending(c)), false);
+    assert.match(carrySection(c, "patch"), /- #751（#223 の Epic の PR、`bump:patch`、今の中身を @yu1sh が Approve 済み）：4rtofl\/Gasho\.Plugins#272/);
   });
 
   it("counts commits compare left out as waiting: they could not be looked at", () => {
