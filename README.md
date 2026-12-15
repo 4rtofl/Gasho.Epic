@@ -196,7 +196,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
-- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。Issue を親につないだとき（取りかかる人が sub-issue を立ててつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
+- GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。Issue を親につないだとき（取りかかる人が sub-issue を立ててつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。[`infra/release-trigger`](infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します
 
 ### UI/UX の変更がある Epic の PR
@@ -375,7 +375,7 @@ git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
 1. sub PR が、各リポジトリの main に入る。この時点では、リリースに出ない
 2. bot が、Epic の PR（`epic/<親の番号>`）で submodule を sub PR のマージのコミットに進める
 3. Epic の PR が、`bump:*` とレビューの振り分けに従ってマージされ、main の gitlink が進む
-4. Cloudflare の Worker（4rtofl/Gasho の [`infra/release-trigger`](https://github.com/4rtofl/Gasho/tree/main/infra/release-trigger)）が、15 分ごとに、リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` を起動する。Gasho.Mobile は、まだリリースを出していない
+4. Cloudflare の Worker（[`infra/release-trigger`](infra/release-trigger)）が、15 分ごとに、リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` を起動する。Gasho.Mobile は、まだリリースを出していない
 5. 各リポジトリの `scripts/release.ts` が、`https://api.github.com/repos/4rtofl/Gasho.Epic/contents/<submodule のパス>` から gitlink を読み、前のタグから gitlink のコミットまでを見て、上の「版」の決まりで次の版があれば、gitlink のコミットにタグを打ってタグだけを push し、リリースを出す。各リポジトリの main にはコミットを push しない
 
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink のコミットの祖先でないときは、何も出さずに成功で終わり、gitlink が進むのを待ちます
