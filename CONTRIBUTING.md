@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Gasho に貢献する
 
 Gasho の 8 つのリポジトリ（Gasho.Epic・Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Senju）に変更を入れるときの決まりです。決まりの元はこのファイル 1 つで、各リポジトリの CONTRIBUTING.md と AGENTS.md は、ここを指します（[#257](https://github.com/4rtofl/Gasho.Epic/issues/257)）。
@@ -269,16 +275,27 @@ main のルールセットが求めるチェックです。手元で確かめる
 
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
-| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。検証ステージの `infra/staging/` の型と試験も） | このファイル。手元では `npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/staging/` でも `npm ci`・`npm run typecheck`・`npm test` |
-| Gasho.Daemon | `fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
-| Gasho.Hub | `go`・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
-| Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
-| Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト` | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md) |
-| Gasho.GPUI | `fmt`・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md) |
-| Gasho.Plugins | `plugins`・`UI/UX review` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
+| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。検証ステージの `infra/staging/` の型と試験も。`reuse lint` も） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/staging/` でも `npm ci`・`npm run typecheck`・`npm test` |
+| Gasho.Daemon | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
+| Gasho.Hub | `go`（`reuse lint` も）・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
+| Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`（`reuse lint` も）・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
+| Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト`（`reuse lint` も） | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md) |
+| Gasho.GPUI | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md) |
+| Gasho.Plugins | `plugins`（`reuse lint` も）・`UI/UX review` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
 | Gasho.Senju | まだ無い。CI を足す sub-issue で置く | [Gasho.Senju](https://github.com/4rtofl/Gasho.Senju/blob/main/CONTRIBUTING.md) |
 
+`reuse lint` は、全てのファイルに著作権とライセンスの表示があるかを、[REUSE](https://reuse.software/) の決まりで確かめます（[#766](https://github.com/4rtofl/Gasho.Epic/issues/766)）。ルールセットを変えずに済むように、表の必須のチェックの job の中で流します。書き方は、下の「[著作権とライセンスの表示](#著作権とライセンスの表示)」と、各リポジトリの CONTRIBUTING.md の同じ名前の節にあります。
+
 Gasho.Epic の `epic-acceptance` は、`epic/` のブランチの PR では上の「Epic の PR」の条件で、ほかの PR では CI が終わったあとに bot が success で付けます。
+
+## 著作権とライセンスの表示
+
+Gasho.Senju を除く 7 つのリポジトリは、全てのファイルに、[REUSE](https://reuse.software/) の形で著作権とライセンスを書きます。Gasho.Epic では CI の `scripts` が `reuse lint` で確かめ、表示の無いファイルがあると落ちます。submodule の中は、それぞれのリポジトリが確かめます。
+
+- ファイルを足したら、先頭に表示を入れます: `pipx run reuse==6.3.0 annotate --copyright 4rtofl --year <今年> --license MPL-2.0 <ファイル>`
+- コメントを書けないファイル（JSON・画像・lock ファイルなど）と、作ったまま置くファイル（生成物・テストの fixture）は、`REUSE.toml` に書きます
+- 第三者が作ったもの（フォント・音・絵・取り込んだ部品のコード）は、元の著作者とライセンスで書き、そのライセンスの本文を `LICENSES/` に置きます（`pipx run reuse==6.3.0 download <SPDX の ID>`）
+- `reuse` は libmagic でファイルの文字コードを読みます。macOS では、先に `brew install libmagic` を入れます
 
 ## この決まりを変えるとき
 

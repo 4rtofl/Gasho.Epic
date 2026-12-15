@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The GitHub side of the staging stage (#614, #623): what .github/workflows/staging-build.yml and staging.yml ask.
 // What to do is in plan.ts; the R2 and the front desk are called by the workflow (curl and the AWS CLI).
 //

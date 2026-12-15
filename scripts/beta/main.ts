@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The judge bot of the Beta flow (4rtofl/Gasho.Epic#263, #264), run by .github/workflows/beta.yml.
 //
 // When a `beta` issue of Gasho.Epic is closed by the merge of its Epic pull request (it went out on the Beta channel),

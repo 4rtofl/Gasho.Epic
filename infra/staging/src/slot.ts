@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // One pull request's container (#614, #623): a Durable Object per pull request (named pr-<number>), running
 // container/entrypoint.sh. The front desk (reception.ts) alone decides when it starts and stops: a request that comes
 // while it is not running gets 503, and does not start it (the Container class would, with no pull request to run).

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What stable.json (the versions the Stable channel hands out, 4rtofl/Gasho.Epic#261) must be (#265): the shape, a
 // commit of Gasho.Epic's main, and for each app a release of what the Beta channel handed out from that commit.
 //

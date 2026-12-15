@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # sub PR の自動マージ（#180。親は #175）。中身は scripts/sub-pr/。各リポジトリの .github/workflows/sub-pr-auto-merge.yml
 # が、自分の PR で、これを呼ぶ（README の「sub PR の自動マージ」）。前の patch-review.yml に代わった。
 #

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What an Epic pull request carries along (#238, #239), against small fixtures shaped like #233: no network.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # The slot's container (#614, #623). The image holds no Gasho program: entrypoint.sh takes the pull request's build at
 # each start (from R2, through the slot's Durable Object), so one image serves every pull request and a new build
 # needs no new image.

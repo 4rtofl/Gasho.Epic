@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Builds what an Epic pull request's stage runs (#614, #623): gasho-daemon (with its mock agents), gasho-hub and gasho-web
 # with the screen, and the plugins (#760), from the commits the pull request's submodules point to, and packs them into
 # one tarball for R2 (pr/<number>/<sha>/bundle.tar.gz). infra/staging/container/entrypoint.sh unpacks it.

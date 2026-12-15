@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Beta 機能の判定の Issue を立てる bot（#263・#264）。中身は scripts/beta/。
 #
 # `beta` の付いた Issue が、Epic の PR（bot の epic/<n>）の main へのマージで閉じたら（Beta チャネルに出たら）、Gasho.Epic に

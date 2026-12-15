@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Which review a bump:minor or bump:major Epic pull request waits for (#215, #216): `review:auto` (the bot's automatic
 // review with Claude) or `review:human` (a CODEOWNERS approval, as before). route.ts works out the route from the sub
 // PRs; this file keeps it in the pull request's body, reads a person's change of the label and the automatic review's

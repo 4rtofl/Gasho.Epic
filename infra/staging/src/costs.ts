@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // This billing period's cost of the staging stage, for the dashboard (#615, #631), with no Cloudflare in it, so
 // node --test can test it with a fake of the GraphQL Analytics API.
 //

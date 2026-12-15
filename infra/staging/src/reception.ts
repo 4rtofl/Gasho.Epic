@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The front desk (#614, #623): one Durable Object (named "main") that keeps the slots, the queue and each pull
 // request's deployment, and starts and stops the containers (slot.ts). What it decides is in schedule.ts; this file
 // keeps the state and does the effects. The dashboard (#615) reads list() and calls setN(), sleep() and remove().

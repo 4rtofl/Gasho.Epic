@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Runs main.ts against a fake GitHub API (#91): which parents each event reads, and how a run ends when the rate limit
 // runs out.
 import assert from "node:assert/strict";

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Issue のラベルの bot（#618。#12 のトリアージの bot を置き換えた）。中身は scripts/triage/。AI は呼ばない。
 #
 # - label：Issue が立った・本文が直された・Beta の判定の Issue で判定のラベル（beta:*）を付け外しした、のどれかで、本文の

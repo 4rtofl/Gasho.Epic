@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The way in to the staging stage of Epic pull requests (#614, #623). README.md tells the whole.
 //
 // - /<number>/: after the Discord login (only the IDs in ALLOWED_DISCORD_IDS), puts the pull request in a cookie and

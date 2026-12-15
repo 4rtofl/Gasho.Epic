@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The sub PR auto-merge (4rtofl/Gasho.Epic#180), run by .github/workflows/sub-pr-auto-merge.yml, which each repository
 // calls from its own pull requests. It replaced the patch review (#6, work 7): no Claude reads the pull request; the
 // review is on the Epic pull request that moves the submodules (#175).

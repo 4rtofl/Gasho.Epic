@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # submodule の更新の bot（#13）。中身は scripts/epic/。
 #
 # Gasho.Epic の親の Issue ごとに、ブランチ epic/<親の番号> に「main の上で、submodule を、終わった sub-issue のマージの

@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Takes a pull request's stage down (#614, #623): from the front desk (the entry Worker), and its builds from R2
 # (pr/<number>/). Run by .github/workflows/staging.yml, which has the keys. Doing it twice does nothing more: the
 # status `staging` changes only when something was up, and the bot's comment (#664) only while it shows the link (so a

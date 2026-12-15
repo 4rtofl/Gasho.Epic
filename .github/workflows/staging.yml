@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # 検証ステージ（#614・#623）に上げる・破棄する。中身は scripts/staging/ と infra/staging/。
 #
 # - Staging build（staging-build.yml）が終わったら（workflow_run）：その PR を判定し直し（scripts/staging/plan.ts）、

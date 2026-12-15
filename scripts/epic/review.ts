@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The automatic review of a `review:auto` Epic pull request (#215, #216), run by the `auto-review` job of
 // .github/workflows/epic.yml after the Epic bot (main.ts) asked for it. It reads the parent, the sub-issues and the sub
 // PRs' diffs (and those of the pull requests it carries along into the gitlink, #239, as the bot keeps them in the body),

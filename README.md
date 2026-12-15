@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # Gasho.Epic
 
 Gasho のポリレポを submodule として 1 か所にまとめ、複数のリポジトリにまたがる変更を、このリポジトリの Issue で管理します。

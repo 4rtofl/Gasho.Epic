@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The submodule-update bot (4rtofl/Gasho.Epic#13), run by .github/workflows/epic.yml.
 //
 // For a parent issue in Gasho.Epic, the bot keeps one pull request on the branch epic/<parent>: one commit on top of

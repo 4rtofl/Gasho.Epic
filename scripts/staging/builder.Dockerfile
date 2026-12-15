@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # The tools scripts/staging/build.sh needs, for building on a machine without them (README の「手元で試す」):
 #
 #   docker build -t gasho-staging-builder -f scripts/staging/builder.Dockerfile scripts/staging

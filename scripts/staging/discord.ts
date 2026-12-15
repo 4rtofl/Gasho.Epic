@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The message to Discord when a `review:ui-ux` Epic pull request goes up on the stage (#706), with no GitHub or
 // Discord in it: main.ts reads, writes the comment and posts.
 //

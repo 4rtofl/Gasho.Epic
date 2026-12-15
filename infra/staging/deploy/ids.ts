@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Looks up the IDs the dashboard's cost is narrowed to (#631): the Durable Object namespaces of the stage's classes
 // (Reception, Slot) and Slot's Containers application. staging-deploy.yml runs it before and after `wrangler deploy`,
 // with the deploy's own token (it can read Workers scripts and Containers already), and puts what it finds in the

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The automatic review of a `review:auto` Epic pull request (#215, #216), without GitHub and without Claude: what Claude
 // reads, the shape of its answer, how the answer is checked, and the review the bot writes. review.ts does the rest.
 //

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What the staging stage (#614, #623) does with an Epic pull request, with no GitHub in it: main.ts reads and writes.
 //
 // - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub, Gasho.Daemon or

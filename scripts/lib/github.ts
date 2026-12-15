@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // A small GitHub client shared by the bots in scripts/: REST, every page of a list, raw file text, and GraphQL. It counts
 // the requests it makes and keeps what the last responses said about the rate limit (4rtofl/Gasho.Epic#91).
 

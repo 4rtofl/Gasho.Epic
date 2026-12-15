@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The Worker's own pages: the list of stages, the one that wakes a stage or shows its place in the queue, and the ones
 // that say no. Small, with no script but the waiting page's.
 

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Checks stable.json (#265), run by the scripts job of .github/workflows/ci.yml on every pull request and push, so a
 // wrong stable.json fails a required check.
 //

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Who may open the staging stage (#614, #615): a person who logs in with Discord and whose Discord user ID is in the
 // allow list (the Worker's setting ALLOWED_DISCORD_IDS). The dashboard (#615) shares this. No Discord server is used.
 //
