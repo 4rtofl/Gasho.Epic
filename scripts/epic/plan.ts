@@ -74,6 +74,12 @@ export function parentOfBranch(ref: string): number | undefined {
 /** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
 export const HOLD_LABEL = "hold";
 
+/**
+ * The label a code owner puts on an Epic pull request to let its sub PRs on main go out before it merges (#863): the
+ * Epic pull requests that carry them then do not wait for it (epicVerdict in carry.ts).
+ */
+export const CARRY_OK_LABEL = "carry:ok";
+
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
 
@@ -230,7 +236,7 @@ export function acceptance(subs: SubIssue[]): Acceptance {
   return { state: "success", description: `すべての sub-issue が main に入った（${done}/${counted.length}）` };
 }
 
-function clip(text: string, max = 140): string {
+export function clip(text: string, max = 140): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -285,7 +291,8 @@ export interface LaneText {
 
 /**
  * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
- * whether any of it waits for another Epic's approval, and the own sub PRs another Epic pull request put in main first.
+ * whether any of it waits for another Epic's approval (then it does not merge until that is approved, #863), and the
+ * own sub PRs another Epic pull request put in main first.
  */
 export interface CarryText {
   section: string;
@@ -348,14 +355,13 @@ export function prBody(
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   if (pairExempt) lines.push(pairExempt);
-  const asBump =
-    bump === "patch" ? "`bump:patch` ですが、承認前のほかの Epic の変更を運ぶ（上の「一緒に出るほかの変更」）" : bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
+  const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(
       `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今の中身にその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
       SAME_CONTENT,
     );
-  } else if (!needsApproval(bump, carry?.pending)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
       `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
@@ -369,6 +375,11 @@ export function prBody(
     lines.push(
       `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
       SAME_CONTENT,
+    );
+  }
+  if (carry?.pending) {
+    lines.push(
+      `ほかの Epic の承認前のものを運ぶので（上の「一緒に出るほかの変更」）、それらが承認されるまでマージしません。この PR の承認があっても、\`bump:patch\` でも、\`${CONTEXT}\` は通りません。その Epic の PR に承認が付くか、マージされるか、code owner が \`${CARRY_OK_LABEL}\` を付けると、bot が次に動いたとき（10 分ごとの見直しでも）に待つのをやめます。`,
     );
   }
   if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
@@ -409,10 +420,11 @@ export function autoMergeStep(pr: { draft: boolean; hold?: boolean; headSha: str
 export const markReady = (pr: { draft: boolean; hold: boolean }, subs: Acceptance) => pr.draft && !pr.hold && subs.state === "success";
 
 /**
- * Whether the parent's pull request waits for an approval: all but bump:patch (one with no bump:* too), and bump:patch
- * too when it carries another Epic's work that still waits for its approval (carry.ts, #239).
+ * Whether the parent's pull request waits for an approval of its own: all but bump:patch (one with no bump:* too). What
+ * it carries does not change that (#863): one that carries another Epic's work waiting for its approval waits for that
+ * Epic instead (carryGate in carry.ts), as an approval of this one would not let it out either.
  */
-export const needsApproval = (bump: string | undefined, carriesPending = false) => bump !== "patch" || carriesPending;
+export const needsApproval = (bump: string | undefined) => bump !== "patch";
 
 /** The users the CODEOWNERS on main gives every file: the last rule for `*`. Teams are left out. */
 export function parseCodeowners(text: string): string[] {

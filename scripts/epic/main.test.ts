@@ -503,29 +503,84 @@ describe("main.ts", () => {
     epics: { repository: { e80: { nodes: [{ number: 81, state: "OPEN", isDraft: false, headRefOid: "b".repeat(40), body: MARKER, author: { login: "gasho-epic" }, labels: { nodes: [] }, reviews: { nodes: [] }, ...epic }] } } },
   });
 
-  it("bump:patch that carries another Epic's bump:minor work waiting for its approval waits for an approval itself (#239)", async () => {
+  it("bump:patch that carries another Epic's bump:minor work waiting for its approval waits for that Epic, with no route and no review request (#863)", async () => {
     const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /## submodule[\s\S]*### 一緒に出るほかの変更[\s\S]*\*\*承認前\*\*[\s\S]*- #81（#80 の Epic の PR、`bump:minor`、承認待ち）：4rtofl\/Gasho\.Hub#7/);
-    assert.match(body, /## レビューの振り分け/);
-    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    assert.match(body, /承認前のものを運ぶので、それらが承認されるまでマージしません/);
+    assert.doesNotMatch(body, /## レビューの振り分け/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [], "approving this one would not let it out: no one is asked");
+    assert.ok(!r.asked.some((a) => a.includes("/reviews") || a.includes("/files")), r.asked.join("\n"));
     const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
-    assert.equal(status.state, "pending");
-    assert.match(status.description, /Approve を待つ/);
+    assert.deepEqual(status, { ...status, state: "pending", description: "#81 の承認を待つ（承認前の sub PR を運ぶ）" });
     assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge stays on while it waits");
-    // The carried sub PR's diff is read for the route, as the own one's is
-    assert.ok(r.asked.includes("GET /repos/4rtofl/Gasho.Hub/pulls/7/files?per_page=100&page=1"), r.asked.join("\n"));
     assert.match(r.stdout, /#73: carries 1 pull request\(s\) and 0 bare commit\(s\); waiting for an approval: #80/);
 
-    // Same head next time: nothing is looked up again, and it still waits
-    const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [{ login: "4rna-y" }], body }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
+    // Same head next time: the commits are not looked up again, the Epic pull request is read again, and it still waits
+    const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
     const a = await run("workflow_run", ciDone, again.route);
     assert.equal(a.code, 0, a.stderr);
-    assert.ok(!again.queries.some((q) => (q.includes("associatedPullRequests") && !q.includes("subIssues")) || q.includes("headRefName")), "worked out only when the head changes");
-    assert.ok(!a.asked.some((x) => x.includes("/files")), "the route is kept too");
+    assert.ok(!again.queries.some((q) => q.includes("associatedPullRequests") && !q.includes("subIssues")), "the commits only when the head changes");
+    assert.equal(again.queries.filter((q) => q.includes("headRefName")).length, 1, "the Epic pull requests every run");
     assert.equal((again.posted("/statuses/") as { state: string }[])[0].state, "pending");
+
+    // #81 is approved now: with the same head, it passes on the next run, and the body moves it out of 承認前
+    const ok = { reviews: { nodes: [{ author: { login: "4rna-y", __typename: "User" }, state: "APPROVED", commit: { oid: "b".repeat(40) }, body: "", submittedAt: "2026-12-09T00:00:00Z" }] } };
+    const approved = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, carried: carriedFrom(["bump:minor"], ok) });
+    const b = await run("workflow_run", ciDone, approved.route);
+    assert.equal(b.code, 0, b.stderr);
+    assert.ok(!approved.queries.some((q) => q.includes("associatedPullRequests") && !q.includes("subIssues")));
+    assert.equal((approved.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const [{ body: after }] = approved.patched("/pulls/9") as { body: string }[];
+    assert.match(after, /\*\*承認の要らないもの\*\*[\s\S]*- #81（#80 の Epic の PR、`bump:minor`、今の中身を @4rna-y が Approve 済み）/);
+    assert.doesNotMatch(after, /承認前/);
+
+    // So does a merge of #81, and a code owner's carry:ok on it (a draft too), with the same head
+    const merged = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, carried: carriedFrom(["bump:minor"], { state: "MERGED" }) });
+    assert.equal((await run("workflow_run", ciDone, merged.route)).code, 0);
+    assert.equal((merged.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const carryOk = (login: string) => ({
+      isDraft: true,
+      labels: { nodes: [{ name: "carry:ok" }, { name: "review:ui-ux" }] },
+      labeledEvents: { nodes: [{ label: { name: "carry:ok" }, actor: { login } }] },
+    });
+    const owner = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, carried: carriedFrom(["bump:minor", "ui-ux"], carryOk("4rna-y")) });
+    assert.equal((await run("workflow_run", ciDone, owner.route)).code, 0);
+    assert.equal((owner.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.match((owner.patched("/pulls/9") as { body: string }[])[0].body, /- #81（#80 の Epic の PR、`bump:minor`、`carry:ok`（@4rna-y が先に出してよいとした））/);
+    const other = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, carried: carriedFrom(["bump:minor", "ui-ux"], carryOk("guest")) });
+    assert.equal((await run("workflow_run", ciDone, other.route)).code, 0);
+    assert.equal((other.posted("/statuses/") as { state: string }[])[0].state, "pending");
+    assert.match((other.patched("/pulls/9") as { body: string }[])[0].body, /- #81（#80 の Epic の PR、`bump:minor`、Draft、`carry:ok` は code owner が付けたものでない）/);
+  });
+
+  it("bump:minor approved by a code owner still waits while it carries another Epic's work waiting for its approval (#863)", async () => {
+    const gh = fake({
+      parents: [issue(73, ["bump:minor"], 1)],
+      subs: [hubSub("CLOSED")],
+      pull: { draft: false, requested_reviewers: [] },
+      files: SMALL,
+      reviews: [{ user: { login: "4rna-y" }, state: "APPROVED", commit_id: NEW }],
+      carried: carriedFrom(["bump:minor"], {}),
+    });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.equal(status.state, "pending");
+    assert.equal(status.description, "#81 の承認を待つ（承認前の sub PR を運ぶ）");
+    assert.match((gh.patched("/pulls/9") as { body: string }[])[0].body, /承認前のものを運ぶので、それらが承認されるまでマージしません[\s\S]*## レビューの振り分け[\s\S]*## マージ[\s\S]*それらが承認されるまでマージしません/);
+  });
+
+  it("reads the carried Epic's parent again every run: one closed since waits, whatever its Epic pull request says (#863)", async () => {
+    const closed = { i80: { number: 80, state: "CLOSED", labels: { nodes: [{ name: "bump:patch" }] } } };
+    const carried = carriedFrom(["bump:patch"], {});
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: { ...carried, epics: { repository: { ...(carried.epics as { repository: object }).repository, ...closed } } } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match((gh.patched("/pulls/9") as { body: string }[])[0].body, /- #81（#80 の Epic の PR、`bump:patch`、親の Issue が閉じている）/);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
   });
 
   it("bump:patch that carries only bump:patch work merges on its own as before (#239)", async () => {
@@ -540,14 +595,15 @@ describe("main.ts", () => {
     assert.ok(!r.asked.some((a) => a.includes("/reviews") || a.includes("/files")), r.asked.join("\n"));
   });
 
-  it("bump:patch carrying work of a bump:patch,ui-ux Epic waiting for its Approve waits for an approval itself (#770)", async () => {
+  it("bump:patch carrying work of a bump:patch,ui-ux Epic waiting for its Approve waits for that Epic (#770, #863)", async () => {
     const epic = { isDraft: false, labels: { nodes: [{ name: "review:ui-ux" }] } };
     const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, files: SMALL, carried: carriedFrom(["bump:patch", "ui-ux"], epic) });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /\*\*承認前\*\*[\s\S]*- #81（#80 の Epic の PR、`bump:patch`、承認待ち）：4rtofl\/Gasho\.Hub#7/);
-    assert.doesNotMatch(body, /`bump:patch` なので、Draft が外れたあと/);
+    assert.match(body, /それらが承認されるまでマージしません/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), []);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
   });
 

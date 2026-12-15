@@ -40,9 +40,11 @@
 // in the body; it reads again when the head changes, and every run for the sub PRs that had neither.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in three groups (another Epic's work that waits for its approval,
-// work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval needs an
-// approval itself, even with bump:patch, and goes through the same review lanes; the carried sub PRs' diffs count in
-// the route and the automatic review as the own ones do. Worked out only when the head changes, and kept in the body.
+// work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval does not pass
+// `epic-acceptance` until that Epic is free (approved, merged, or a code owner's `carry:ok`), approved itself or not,
+// bump:patch or not (#771, #863); bump:patch is not routed for it. The carried sub PRs' diffs count in the route and the
+// automatic review of bump:minor and bump:major as the own ones do. The pull requests are worked out only when the head
+// changes and kept in the body; where the other Epics stand is read again every run.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -108,6 +110,7 @@ import {
   carriedParents,
   carriesPending,
   carryComment,
+  carryGate,
   carrySection,
   commitsQuery,
   commitsToLookUp,
@@ -117,6 +120,7 @@ import {
   parseCarry,
   parseCommits,
   parseEpics,
+  parseParents,
   type Carry,
   type OwnPull,
   type Range,
@@ -679,34 +683,44 @@ async function earlierOf(parentNumber: number, own: OwnPull[], statuses: Submodu
 }
 
 /**
- * What the pull request carries along (carry.ts): kept in the body and worked out again only when the head or the own
- * sub PRs change (#90, #91). The commits come from the compares reconcile makes anyway; then one GraphQL request for
- * their pull requests and parents, one for those parents' Epic pull requests, and for the own sub PRs main has already,
- * the commits on main that moved their submodule.
+ * What the pull request carries along (carry.ts). The pull requests are kept in the body and worked out again only when
+ * the head or the own sub PRs change (#90, #91): the commits come from the compares reconcile makes anyway, then one
+ * GraphQL request for their pull requests and parents, and for the own sub PRs main has already, the commits on main
+ * that moved their submodule. Where those parents' Epics stand (epicVerdict) is read again every run, with one GraphQL
+ * request (#863): an Epic approved, merged or given `carry:ok` since lets this one go at once, with no new head.
  */
 async function carryOf(parentNumber: number, subs: SubIssue[], statuses: SubmoduleStatus[], head: string, body: string | null | undefined): Promise<Carry> {
   const own = donePulls(subs);
   const key = reviewKey(own);
   const prev = parseCarry(body);
-  if (prev && prev.head === head && prev.key === key) return prev;
-  const carry = emptyCarry(head, key);
-  const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
-  carry.unchecked = ranges.filter((r) => r.missing > 0).map((r) => ({ path: r.path, repo: r.repo, count: r.missing }));
-  const look = commitsToLookUp(ranges, own);
-  if (look.length > 0) {
-    const infos = parseCommits(await app.graphql<any>(commitsQuery(look)), look);
-    const { pulls, commits } = carriedOf(infos, own, parentNumber);
-    carry.pulls = pulls;
-    carry.commits = commits;
-    const parents = carriedParents(infos, pulls);
-    if (parents.length > 0) {
-      const numbers = parents.map((p) => p.number);
-      const epics = parseEpics(await app.graphql<any>(epicsQuery(numbers)), numbers);
-      const owners = await codeownersOnce();
-      carry.epics = parents.map((p) => epicVerdict(p, epics.get(p.number) ?? [], { owners, active: ACTIVE }));
+  let carry: Carry;
+  let parents: { number: number; state: string; labels: string[] }[] = [];
+  if (prev && prev.head === head && prev.key === key) {
+    carry = { ...prev };
+    // What the commits query read before; epicsQuery reads the parents again below
+    parents = prev.epics.map((e) => ({ number: e.parent, state: "OPEN", labels: e.bump ? [`bump:${e.bump}`] : [] }));
+  } else {
+    carry = emptyCarry(head, key);
+    const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
+    carry.unchecked = ranges.filter((r) => r.missing > 0).map((r) => ({ path: r.path, repo: r.repo, count: r.missing }));
+    const look = commitsToLookUp(ranges, own);
+    if (look.length > 0) {
+      const infos = parseCommits(await app.graphql<any>(commitsQuery(look)), look);
+      const { pulls, commits } = carriedOf(infos, own, parentNumber);
+      carry.pulls = pulls;
+      carry.commits = commits;
+      parents = carriedParents(infos, pulls);
     }
+    carry.earlier = await earlierOf(parentNumber, own, statuses, prev?.earlier ?? []);
   }
-  carry.earlier = await earlierOf(parentNumber, own, statuses, prev?.earlier ?? []);
+  if (parents.length > 0) {
+    const numbers = parents.map((p) => p.number);
+    const data = await app.graphql<any>(epicsQuery(numbers));
+    const epics = parseEpics(data, numbers);
+    const now = parseParents(data, numbers);
+    const owners = await codeownersOnce();
+    carry.epics = parents.map((p) => epicVerdict(now.get(p.number) ?? p, epics.get(p.number) ?? [], { owners, active: ACTIVE }));
+  }
   const pending = carry.epics.filter((e) => e.kind === "pending").map((e) => `#${e.parent}`);
   console.log(
     `#${parentNumber}: carries ${carry.pulls.length} pull request(s) and ${carry.commits.length} bare commit(s)${pending.length ? `; waiting for an approval: ${pending.join(" ")}` : ""}${carry.unchecked.length ? `; not looked at: ${carry.unchecked.map((u) => u.path).join(" ")}` : ""}${carry.earlier.some((e) => e.by) ? `; in main first: ${carry.earlier.filter((e) => e.by).map((e) => `${e.repo}#${e.pr} by #${e.by}`).join(" ")}` : ""}`,
@@ -896,9 +910,10 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
   // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: people approve it (#619), unless its
   // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
-  // bump:patch that carries another Epic's work waiting for its approval needs an approval too, and is routed (#239).
+  // What it carries does not route bump:patch: one carrying another Epic's work waiting for its approval waits for that
+  // Epic instead (carryGate below, #863).
   const carry = headSha ? await carryOf(parentNumber, subs, subStatuses, headSha, open?.body) : undefined;
-  const need = needsApproval(bump, carriesPending(carry));
+  const need = needsApproval(bump);
   const subRepos = subs.map((s) => s.repo);
   const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
   const needsPair = isUiUx(labels) && !exempt;
@@ -917,7 +932,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   const title = prTitle(parent);
   const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
-  const carryText = carry && { section: changes.length > 0 ? carrySection(carry, bump) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
+  const carryText = carry && { section: changes.length > 0 ? carrySection(carry) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
   const body = prBody(
     parent,
     subs,
@@ -958,8 +973,9 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     pr = { ...pr, draft: false };
   } else if (draft) console.log(`#${pr.number} stays a draft${hold ? ` (\`${HOLD_LABEL}\`)` : ""}`);
 
-  // bump:minor and bump:major (and bump:patch carrying work that waits, #239) wait for a code owner's approval of the
-  // head commit (#180). review:auto with the automatic side on waits for the automatic review instead (#216).
+  // bump:minor and bump:major wait for a code owner's approval of the head commit (#180). review:auto with the automatic
+  // side on waits for the automatic review instead (#216). Whatever the approvals, it waits while it carries another
+  // Epic's work that waits for that Epic's approval (#771, #863).
   let a: Acceptance = subsDone;
   if (pair) {
     await askPair(pr, headSha, pair, dryRun);
@@ -976,6 +992,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
       }
     }
   }
+  a = carryGate(subsDone, a, carry);
   a = shotsGate(subsDone, a, shots?.state);
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).

@@ -5,14 +5,18 @@
 // What an Epic pull request carries along (#238, #239). The pull request moves each submodule to the merge commit of its
 // last sub PR (targets() in plan.ts), and each repository's main is one line of history: everything merged there before
 // that commit goes into the gitlink too, and out with the next release (#232). Some of it is another Epic's sub PRs,
-// still waiting for that Epic's approval. The bot does not stop the gitlink short of them (a patch would wait on another
-// Epic's approval); it lists them in the body, in three groups, and a pull request that carries another Epic's work
-// still waiting for its approval waits for an approval itself, even with bump:patch.
+// still waiting for that Epic's approval. The bot lists them in the body, in three groups. A pull request that carries
+// another Epic's work still waiting for its approval does not merge until that Epic is free (approved, merged, or let go
+// by a code owner's `carry:ok`), approved itself or not, bump:patch or not (#771, #863: carryGate): what goes out is
+// approved, by its own Epic. It waits for the approval, not the merge: two Epics whose sub PRs went into main in turn
+// would otherwise wait for each other. The gitlink is not stopped short of them: targets() in plan.ts moves a submodule
+// to the parent's own last sub PR, so the other Epic's sub PR is before it.
 //
 // How they are found, with few API requests (#90, #91): the bot compares main's gitlink (from) with where it moves it
 // (to) anyway, and that answer lists the commits in between. One GraphQL request turns them into pull requests, the
-// sub-issues those closed and their parents in Gasho.Epic; one more reads those parents' Epic pull requests. All of it
-// is worked out only when the head changes, and kept in the body between runs, as the route is (lane.ts).
+// sub-issues those closed and their parents in Gasho.Epic; that is worked out only when the head changes, and kept in
+// the body between runs, as the route is (lane.ts). One more reads those parents and their Epic pull requests, every
+// run: the pull request waiting learns at once that the other Epic was approved, merged or got `carry:ok` (#863).
 //
 // The other way round, a pull request whose sub PR another Epic carried says which Epic pull request put it in main's
 // gitlink first: the commits on main that changed that submodule, and a compare to find the first that took it.
@@ -20,7 +24,7 @@
 // No GitHub here: main.ts reads and writes. Tested in carry.test.ts.
 
 import { LANES, laneOf, parseState, verdictOf, type PullReview } from "./lane.ts";
-import { EPIC, HOLD_LABEL, MARKER, OWNER, approvalOf, bumpOf, type Review } from "./plan.ts";
+import { CARRY_OK_LABEL, EPIC, HOLD_LABEL, MARKER, OWNER, approvalOf, bumpOf, clip, type Acceptance, type Review } from "./plan.ts";
 import { hasPairLabel, parsePairState } from "./pair.ts";
 import { parseContentKeys, sameContent } from "./content.ts";
 
@@ -58,13 +62,13 @@ export interface CarriedEpic {
   /** Its Epic pull request (the bot's on epic/<parent>), when there is one. */
   pr?: number;
   bump?: "major" | "minor" | "patch";
-  /** pending: still waits for its approval (this pull request then needs one too); free: needs none, or has it. */
+  /** pending: still waits for its approval (this pull request then waits too, carryGate); free: needs none, has it, or `carry:ok`. */
   kind: "pending" | "free";
   why: string;
   hold: boolean;
 }
 
-/** What the bot keeps in the body between runs (worked out again when the head or the sub PRs change). */
+/** What the bot keeps in the body between runs (the pull requests worked out again when the head or the sub PRs change, epics every run). */
 export interface Carry {
   head: string;
   /** The parent's own sub PRs (reviewKey of lane.ts): a change of them works it out again. */
@@ -81,8 +85,28 @@ export interface Carry {
 
 export const emptyCarry = (head: string, key: string): Carry => ({ head, key, pulls: [], commits: [], epics: [], unchecked: [], earlier: [] });
 
-/** Whether the pull request carries anything that still waits for an approval: then it needs one itself. */
+/** Whether the pull request carries anything that still waits for an approval: then it waits too (carryGate). */
 export const carriesPending = (c: Carry | undefined) => !!c && (c.epics.some((e) => e.kind === "pending") || c.unchecked.length > 0);
+
+/** What the pull request waits for, for `epic-acceptance`: the Epic pull requests (the parent, with none) and the submodules not looked at. */
+export function waitingFor(c: Carry): string {
+  const refs = c.epics.filter((e) => e.kind === "pending").map((e) => `#${e.pr ?? e.parent}`);
+  const parts: string[] = [];
+  if (refs.length > 0) parts.push(`${refs.join("・")} の承認を待つ（承認前の sub PR を運ぶ）`);
+  if (c.unchecked.length > 0) parts.push(`${c.unchecked.map((u) => u.path).join("・")} のコミットを確かめられない（承認前として扱う）`);
+  return parts.join("。");
+}
+
+/**
+ * `epic-acceptance` with what the pull request carries (#771, #863): while it carries another Epic's work that waits for
+ * that Epic's approval (or commits not looked at), it stays pending, whatever the approvals of its own and its bump:*.
+ * A failure (the screenshots, shots.ts; a parent that gets no pull request) stays as it is.
+ */
+export function carryGate(subs: Acceptance, a: Acceptance, c: Carry | undefined): Acceptance {
+  if (!c || subs.state !== "success" || a.state === "failure" || !carriesPending(c)) return a;
+  const wait = waitingFor(c);
+  return { state: "pending", description: clip(a.state === "pending" ? `${a.description}。${wait}` : wait) };
+}
 
 /** The carried pull requests that the route and the automatic review read, as donePulls in main.ts gives the own ones. */
 export const carriedForReview = (c: Carry | undefined) => (c?.pulls ?? []).map((p) => ({ repo: p.repo, number: p.number, commit: p.commit }));
@@ -205,13 +229,18 @@ export function carriedParents(infos: CommitInfo[], pulls: CarriedPull[]): { num
   return out;
 }
 
-/** One GraphQL query for the Epic pull requests of those parents (the bot's branch epic/<n>), with their reviews. */
+/**
+ * One GraphQL query, every run (#863), for those parents (their state and labels now) and their Epic pull requests (the
+ * bot's branch epic/<n>), with their reviews and who put labels on them (for `carry:ok`).
+ */
 export function epicsQuery(parents: number[]): string {
   const parts = parents.map(
-    (n) => `e${n}: pullRequests(headRefName: "epic/${n}", first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
+    (n) => `i${n}: issue(number: ${n}) { number state labels(first: 30) { nodes { name } } }
+    e${n}: pullRequests(headRefName: "epic/${n}", first: 5, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {
       number state isDraft headRefOid body author { login }
       labels(first: 30) { nodes { name } }
       reviews(last: 100) { nodes { author { login __typename } state commit { oid } body submittedAt url } }
+      labeledEvents: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { label { name } actor { login } } } }
     } }`,
   );
   return `query {\n  repository(owner: "${OWNER}", name: "${EPIC}") {\n    ${parts.join("\n    ")}\n  }\n}`;
@@ -227,6 +256,18 @@ export interface EpicPull {
   author: string;
   labels: string[];
   reviews: { user: string; userType: string; state: string; commit: string; body: string; submittedAt: string; url?: string }[];
+  /** Who put `carry:ok` on last (its last LabeledEvent), when epicsQuery read one. */
+  carryOkBy?: string;
+}
+
+/** The parents as epicsQuery read them now; one it did not read is left out (the caller keeps what it had). */
+export function parseParents(data: any, parents: number[]): Map<number, { number: number; state: string; labels: string[] }> {
+  const out = new Map<number, { number: number; state: string; labels: string[] }>();
+  for (const n of parents) {
+    const i = data?.repository?.[`i${n}`];
+    if (i && typeof i.state === "string") out.set(n, { number: n, state: i.state, labels: ((i.labels?.nodes ?? []) as any[]).map((l) => l.name) });
+  }
+  return out;
 }
 
 export function parseEpics(data: any, parents: number[]): Map<number, EpicPull[]> {
@@ -252,6 +293,7 @@ export function parseEpics(data: any, parents: number[]): Map<number, EpicPull[]
           submittedAt: r.submittedAt ?? "",
           url: r.url ?? undefined,
         })),
+        carryOkBy: ((p.labeledEvents?.nodes ?? []) as any[]).filter((e) => e?.label?.name === CARRY_OK_LABEL && e?.actor?.login).at(-1)?.actor.login,
       })),
     );
   }
@@ -259,13 +301,17 @@ export function parseEpics(data: any, parents: number[]): Map<number, EpicPull[]
 }
 
 /**
- * Where another Epic stands (#239, #770), in this order:
+ * Where another Epic stands (#239, #770, #863), in this order:
  * 1. Its Epic pull request merged already: needs no approval (free).
- * 2. A missing one, a closed one (or a closed parent), one with `hold` and a draft: waits (pending), bump:patch or not,
- *    as it would not merge on its own either.
- * 3. One with `review:ui-ux` (pair.ts, #711): the approvals the bot last wrote down for its head, bump:patch or not.
- * 4. bump:patch: needs no approval.
- * 5. bump:minor, bump:major or no bump:* yet: an approval of what it holds now, as that pull request counts it: a code
+ * 2. A missing one, a closed one (or a closed parent) and one with `hold`: waits (pending), bump:patch or not, as it
+ *    would not merge on its own either. `carry:ok` does not change that.
+ * 3. An open one with `carry:ok` that a code owner (CODEOWNERS' `*` line) put on last: its sub PRs on main may go out
+ *    before it merges (free), a draft or `review:ui-ux` too. Put on by anyone else, or by someone epicsQuery could not
+ *    read, it counts for nothing: the steps below decide, and a pending one says why it did not count.
+ * 4. A draft: waits (pending).
+ * 5. One with `review:ui-ux` (pair.ts, #711): the approvals the bot last wrote down for its head, bump:patch or not.
+ * 6. bump:patch: needs no approval.
+ * 7. bump:minor, bump:major or no bump:* yet: an approval of what it holds now, as that pull request counts it: a code
  *    owner's Approve of its head or of a commit with the same content (content.ts, #745), or with the automatic side on
  *    (EPIC_AUTO_REVIEW), the automatic review's approve of `review:auto` (as laneGate in lane.ts).
  */
@@ -274,12 +320,19 @@ export function epicVerdict(parent: { number: number; state: string; labels: str
   const pr = pulls.find((p) => p.body.includes(MARKER)) ?? pulls[0];
   const base = { parent: parent.number, pr: pr?.number, bump, hold: !!pr && pr.state === "OPEN" && pr.labels.includes(HOLD_LABEL) };
   const free = (why: string): CarriedEpic => ({ ...base, kind: "free", why });
-  const pending = (why: string): CarriedEpic => ({ ...base, kind: "pending", why });
+  let note: string | undefined;
+  const pending = (why: string): CarriedEpic => ({ ...base, kind: "pending", why: note ? `${why}、${note}` : why });
   if (pr?.state === "MERGED") return free("Epic の PR はマージ済み");
   if (!pr) return pending("Epic の PR が無い");
   if (pr.state === "CLOSED") return pending("Epic の PR が閉じている");
   if (String(parent.state).toUpperCase() === "CLOSED") return pending("親の Issue が閉じている");
   if (base.hold) return pending(`\`${HOLD_LABEL}\` が付いている`);
+  // `carry:ok` (#863): only a code owner's lets the Epic's sub PRs go out before it merges
+  if (pr.labels.includes(CARRY_OK_LABEL)) {
+    const by = pr.carryOkBy;
+    if (by && o.owners.some((x) => x.toLowerCase() === by.toLowerCase())) return free(`\`${CARRY_OK_LABEL}\`（@${by} が先に出してよいとした）`);
+    note = by ? `\`${CARRY_OK_LABEL}\` は code owner が付けたものでない` : `\`${CARRY_OK_LABEL}\` を付けた人を確かめられない`;
+  }
   if (pr.draft) return pending("Draft");
   // `review:ui-ux` (pair.ts, #711): what the bot last wrote about the head in that pull request's body
   if (hasPairLabel(pr.labels)) {
@@ -360,9 +413,9 @@ function epicLine(e: CarriedEpic, pulls: CarriedPull[]): string {
 
 /**
  * The section 「一緒に出るほかの変更」 under 「## submodule」: what goes into the gitlink with this pull request, in three
- * groups, and why it needs an approval when it carries work that waits for one.
+ * groups, and that it does not merge while it carries work that waits for an approval (carryGate).
  */
-export function carrySection(c: Carry, bump: string | undefined): string {
+export function carrySection(c: Carry): string {
   const lines = ["### 一緒に出るほかの変更", ""];
   const of = (e: CarriedEpic) => c.pulls.filter((p) => p.parent === e.parent);
   const pending = c.epics.filter((e) => e.kind === "pending");
@@ -372,7 +425,7 @@ export function carrySection(c: Carry, bump: string | undefined): string {
   if (nothing) lines.push("submodule を進めても、ほかの Epic の sub PR や、Epic につながらない PR は一緒に入りません。");
   else {
     lines.push(
-      `submodule を進めると、各リポジトリの main で更新後のコミットより前に入った、次の変更も gitlink に入り、次のリリースで一緒に出ます（コミット \`${c.head.slice(0, 7)}\` のときに調べました。head が変わると調べ直します）。`,
+      `submodule を進めると、各リポジトリの main で更新後のコミットより前に入った、次の変更も gitlink に入り、次のリリースで一緒に出ます（どの PR が入るかは、コミット \`${c.head.slice(0, 7)}\` のときに調べました。head が変わると調べ直します。ほかの Epic の PR の承認やマージは、bot が動くたびに読み直します）。`,
     );
     if (pending.length > 0 || c.unchecked.length > 0) {
       lines.push("", "**承認前**（その Epic の PR がまだ承認されていない）", "");
@@ -380,13 +433,11 @@ export function carrySection(c: Carry, bump: string | undefined): string {
       for (const u of c.unchecked) lines.push(`- ${u.path}：コミットが多く、${u.count} 個を確かめられなかった（承認前として扱う）`);
       lines.push(
         "",
-        bump === "patch"
-          ? "承認前のものを運ぶので、`bump:patch` でも、この PR は承認が要ります（下の「マージ」）。"
-          : "承認するときは、これらも一緒に出ることを確かめてください。",
+        `承認前のものを運ぶので、それらが承認されるまでマージしません（下の「マージ」）。その Epic の PR に承認が付くか、マージされるか、code owner が \`${CARRY_OK_LABEL}\` を付けると、「承認の要らないもの」に移ります。`,
       );
     }
     if (free.length > 0) {
-      lines.push("", "**承認の要らないもの**（`bump:patch`、または承認済み）", "");
+      lines.push("", `**承認の要らないもの**（\`bump:patch\`、承認済み、マージ済み、または code owner が \`${CARRY_OK_LABEL}\` を付けた）`, "");
       for (const e of free) lines.push(epicLine(e, of(e)));
     }
     if (loose.length > 0 || c.commits.length > 0) {
