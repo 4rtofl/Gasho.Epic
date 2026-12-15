@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # The stage's gh (#760): the container has no way out and holds no key, so this answers in place of the GitHub CLI.
 # gasho-hub and gasho-daemon run it as GASHO_GH_BIN (entrypoint.sh). It is not on PATH.
 #

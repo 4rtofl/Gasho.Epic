@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The dashboard (#615, #631) at /admin: who has the slots, the queue, the deployments, and this billing period's cost;
 // and the forms that change n and put a deployment to sleep or take it down. No Cloudflare here, so node --test can
 // render it. index.ts checks the login (the same Discord allow list as the stage) and does what the forms ask.

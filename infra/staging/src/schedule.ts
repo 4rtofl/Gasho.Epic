@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What the front desk (the Reception Durable Object) decides, with no Cloudflare in it, so node --test can test it:
 // which pull requests are awake in a slot, which wait in the queue, and when one goes to sleep (#614, #623).
 //

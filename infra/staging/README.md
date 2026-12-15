@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 4rtofl
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
 # 検証ステージ（infra/staging）
 
 Epic の PR の検証ステージの入口の Worker・受付の Durable Object・枠のコンテナと、管理ダッシュボード（`/admin`）です（#614・#623・#615・#631）。流れと、利用者が用意するものは、Gasho.Epic の [README の「検証ステージ」](../../README.md#検証ステージ)にあります。

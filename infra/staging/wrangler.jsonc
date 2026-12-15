@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	// Epic の PR の検証ステージ（#614・#623）。入口の Worker（src/index.ts）、受付の DO（src/reception.ts）、

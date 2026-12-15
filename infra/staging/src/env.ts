@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The Worker's bindings and settings (wrangler.jsonc, and the secrets the person who runs it puts in: README.md).
 
 import type { Reception } from "./reception.ts";

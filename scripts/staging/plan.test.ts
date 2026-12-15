@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { approvedHead, autoTarget, buildPrefix, commentBody, commentWrite, parentOf, parsePairState, plan, stageUrl, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";

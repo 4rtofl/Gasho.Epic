@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The parts of the Beta flow (4rtofl/Gasho.Epic#263, #264) that decide things without touching GitHub: the labels,
 // which closed issue gets a judge issue, and what that issue says. main.ts does the rest; the labeling bot
 // (scripts/triage/) uses the labels and the marker to put `beta` on Feature issues and on judge issues that say beta:iterate. Tested in plan.test.ts.

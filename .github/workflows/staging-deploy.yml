@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # 検証ステージ（#614・#623）の入口の Worker（infra/staging/）を、main への push で CF にデプロイする。PR では動かさない
 # （PR の型と試験は ci.yml の job scripts）。
 #

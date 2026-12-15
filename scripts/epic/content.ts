@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What an Epic pull request holds, apart from its commit (#743, #745). The bot builds the pull request again on top of
 // main whenever main moves (main.ts), so the head changes even when the parent's work in it is the same: an approval of
 // the earlier commit would no longer count. The key of the content is the sub PRs that are on main and the commits they

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 {
   // 型を確かめるだけ（tsc --noEmit）。スクリプトは Node が .ts のまま動かす。
   "compilerOptions": {

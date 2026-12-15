@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The parts of the labeling bot (4rtofl/Gasho.Epic#618) that decide things without touching GitHub: what the issue
 // form declares (the size of the change and whether the UI/UX changes), which labels and issue type that leads to, and
 // which of them a person already chose. No AI: the person who opens the issue declares, and this reads it. The bot opens

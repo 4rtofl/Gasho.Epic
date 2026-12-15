@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Runs `main.ts comment` and teardown.sh against a fake GitHub API (#664) and a fake Discord webhook (#706); curl, aws and
 // jq are stand-ins on the PATH.
 import assert from "node:assert/strict";

@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # The slot's container (#614, #623): takes the pull request's build (bundle.tar.gz, made by scripts/staging/build.sh)
 # and runs gasho-hub, gasho-web and gasho-daemon with its mock agents, behind one port (Caddy, :8080).
 #

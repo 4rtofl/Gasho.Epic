@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Which part of the Worker answers a path (no Cloudflare here, for node --test).
 //
 // The screen runs at the origin's / (Gasho.Web's screen and gasho-hub's /api, /ws/client, … are at fixed paths), so a

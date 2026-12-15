@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The rules that route a bump:minor or bump:major Epic pull request to the automatic review or to a person (#215, #216):
 // the paths, the words, the weights and the threshold, all in this one file. route.ts applies them; route.test.ts tests
 // them. A change here changes which pull requests merge with no one looking, so this file is itself one of the

@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # 検証ステージ（#614・#623）のビルド。Epic の PR（このリポジトリの epic/<n>）の submodule が指すコミットから、daemon・hub・web
 # をビルドし、artifact `staging-build` に置く。R2 に上げて受付に知らせるのは、この実行のあとに workflow_run で動く staging.yml。
 #

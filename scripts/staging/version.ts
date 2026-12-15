@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The versions the stage's programs say (#686, #688): those gasho-daemon, gasho-hub and gasho-web get when the Epic pull
 // request is released. On main their sources stay at an older version (a release writes the version as it builds,
 // without committing it), and gasho-hub enables a Beta feature by the versions, so a build as the source is would have

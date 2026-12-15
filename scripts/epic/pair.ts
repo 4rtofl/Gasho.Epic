@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The review of an Epic pull request whose parent changes the UI/UX (#611, #619): the parent has the label `ui-ux`
 // (the issue templates put it on, #610), and `epic-acceptance` waits for NEEDED people of the organization (one since
 // #711), not the one who opened the parent, to approve the head commit. Whatever the bump:* (bump:patch too). Such a

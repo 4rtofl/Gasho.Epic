@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // What an Epic pull request carries along (#238, #239). The pull request moves each submodule to the merge commit of its
 // last sub PR (targets() in plan.ts), and each repository's main is one line of history: everything merged there before
 // that commit goes into the gitlink too, and out with the next release (#232). Some of it is another Epic's sub PRs,

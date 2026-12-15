@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type FullReview, type SubIssue } from "./discord.ts";

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 {
   // 型を確かめるだけ（tsc --noEmit）。Worker は wrangler が、試験は Node が .ts のまま動かす。
   // src は Workers の型で、test（と、それが読む Cloudflare に依らない src のファイル）は Node の型で確かめる。

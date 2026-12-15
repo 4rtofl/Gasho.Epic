@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # Installs Gasho.Plugins' dependencies for the stage's build (#760), the one step that is given a token: the SDK
 # (@4rtofl/gasho-plugin-sdk) is a private package of GitHub Packages, not on npmjs.
 #

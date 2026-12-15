@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # 機能を足す・変える・直す Issue。立てる人が変更の大きさと UI/UX の変更を選び、bot（scripts/triage/。AI は呼ばない）が、
 # それでラベル（bump:*・beta・ui-ux）と Issue type を付ける（#618）。sub-issue は、取りかかる人が、変更が要るリポジトリに
 # 立てて、この Issue につなぐ。ここで聞くのは、その判断に要ることだけ。

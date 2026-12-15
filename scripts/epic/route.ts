@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Routes a bump:minor or bump:major Epic pull request to the automatic review (`review:auto`) or to a person
 // (`review:human`) from the sub PRs that closed its sub-issues (#215, #216). The rules are in rules.ts; this file applies
 // them, with no GitHub and no Claude: main.ts reads what it needs and hands it over. Claude never decides the route. What

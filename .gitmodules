@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 [submodule "Gasho.Daemon"]
 	path = Gasho.Daemon
 	url = https://github.com/4rtofl/Gasho.Daemon.git

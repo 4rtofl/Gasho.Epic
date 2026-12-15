@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
 # scripts/ の型と試験と、stable.json（#265）と、検証ステージの入口の Worker（infra/staging/。#623）の型と試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
 name: CI
 

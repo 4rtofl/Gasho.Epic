@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // Stand-ins to try the Worker by hand with wrangler dev, with nothing of Cloudflare's or Discord's (README.md「手元で試す」).
 // Never deployed.
 //

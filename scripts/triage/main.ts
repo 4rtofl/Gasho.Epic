@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The labeling bot (4rtofl/Gasho.Epic#618; the triage bot of #12 before it), run by .github/workflows/triage.yml. It
 // calls no AI: the person who opens an issue declares the size of the change and whether the UI/UX changes in the
 // issue form, and the bot reads it (plan.ts).

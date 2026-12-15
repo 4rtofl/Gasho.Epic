@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The parts of the submodule-update bot (#13) that decide things without touching GitHub: which sub-issues are done,
 // where each submodule should point, whether `epic-acceptance` passes, and what the bot writes. main.ts does the rest.
 // Tested in plan.test.ts.

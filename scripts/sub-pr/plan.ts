@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
 // The parts of the sub PR auto-merge (4rtofl/Gasho.Epic#180) that decide things without touching GitHub: which pull
 // requests get auto-merge, and what the bot does about it. main.ts does the rest. Tested in plan.test.ts.
 //
