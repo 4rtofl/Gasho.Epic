@@ -83,6 +83,7 @@ body:
         - Gasho.Mobile（iOS・Android のアプリ）
         - Gasho.GPUI（GPUI のネイティブアプリ）
         - Gasho.Plugins（プラグイン）
+        - Gasho.Senju（GUI の機械に常駐する gasho-senju）
   - type: textarea
     id: constraints
     attributes:

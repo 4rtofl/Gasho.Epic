@@ -20,3 +20,6 @@
 [submodule "Gasho.Plugins"]
 	path = Gasho.Plugins
 	url = https://github.com/4rtofl/Gasho.Plugins.git
+[submodule "Gasho.Senju"]
+	path = Gasho.Senju
+	url = https://github.com/4rtofl/Gasho.Senju.git
