@@ -12,6 +12,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 | `Gasho.Mobile` | [4rtofl/Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile) | Kotlin Multiplatform の iOS・Android アプリ |
 | `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
 | `Gasho.Plugins` | [4rtofl/Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins) | Gasho のプラグイン |
+| `Gasho.Senju` | [4rtofl/Gasho.Senju](https://github.com/4rtofl/Gasho.Senju) | GUI の機械に常駐する gasho-senju（画面を撮り、入力を送る） |
 
 旧モノレポの [4rtofl/Gasho](https://github.com/4rtofl/Gasho) は、最後にアーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
@@ -25,7 +26,7 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 ## 貢献する
 
-Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。7 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
+Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。8 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
 bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
 
@@ -184,7 +185,7 @@ submodule は、追加したときや最後に更新したときのコミット�
     - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今の中身に CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前の Approve を数えます。中身が変わったら、Approve し直します（#745）。Changes requested を付けると、その人が Approve し直すまで通りません
     - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
 - `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るとき（`review:human`、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto`）だけ、bot が出します（`scripts/epic/lane.ts` の `asksOwners`）。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません。#238 で承認が要る `bump:patch` は、`bump:minor`・`bump:major` と同じく扱います
-- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（6 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
+- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（7 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけで、ほかの PR は今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
@@ -317,7 +318,7 @@ bot には、次を用意します。
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みは、App がマージした PR の `Closes #<親の番号>` で親の Issue を閉じるために要ります（GitHub は、マージした App に Issues の書き込みが無いと閉じません。#102）
    - Organization permissions：Members は Read-only。`ui-ux` の Epic の PR の「Org の人」を、公開していないメンバーも含めて Org のメンバーの一覧から決めるために要ります（#644。上の「UI/UX の変更がある Epic の PR」）。あとから足したときは、Org 4rtofl の設定の GitHub Apps で、Gasho Epic のインストールの権限の更新を承認するまで効きません。無いあいだは、collaborators の読み方に戻り、そう知らせます。`epic.yml` は、Members の読み取りだけのトークンを、ほかのトークンと分けて作ります（権限の無いトークンは作られないので、その段は失敗しても止めません）
-   - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins
+   - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Senju
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
