@@ -16,7 +16,7 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 2. 立てる人がテンプレートで選んだ「変更の大きさ」と「UI/UX の変更」から、bot が `bump:*`・Issue type・`beta`・`ui-ux` を付ける（AI は呼ばない）
 3. 取りかかる人が、変更が要るリポジトリに sub-issue を立てて親の Issue につなぎ、取りかかる。自分を Assign し、Status を「In progress」にする
 4. そのリポジトリにブランチを作り、PR（sub PR）を出す。必須のチェックが通ると、自動でマージされる
-5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。sub-issue がすべて閉じると、`bump:*` とレビューの振り分けに従ってマージされる
+5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。sub-issue がすべて閉じると、`bump:*` とレビューの振り分けに従ってマージされる。ほかの Epic の承認前の sub PR を一緒に運ぶあいだは、その Epic の承認を待つ
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
 7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
@@ -37,6 +37,7 @@ flowchart TD
   routeReview["決まった規則で振り分ける"]:::bot
   autoReview["Claude の自動レビューが approve する"]:::bot
   humanReview["CODEOWNERS の人が Approve する"]:::person
+  carryWait["一緒に運ぶほかの Epic の承認前の sub PR が、<br>その Epic の承認・マージ・code owner の carry:ok で出してよくなるまで待つ"]:::bot
   epicMerge["Epic の PR をマージする"]:::bot
   releaseBeta["リリースを出し、Beta に届ける<br>15 分ごとの起動で、各リポジトリから出る"]:::bot
   judgeIssue["「Beta の判定」の Issue を立てる"]:::bot
@@ -51,15 +52,16 @@ flowchart TD
   shots --> undraft
   autoMerge -->|"ui-ux なし"| undraft
   undraft -->|"ui-ux あり（Gasho.GPUI だけの親を除く）"| askReview
-  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:patch（承認前のほかの Epic の sub PR を運ばない。bump:patch の Epic の分も、Draft・hold・review:ui-ux の Approve 待ちなら承認前）"| checkOnly
-  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:minor・bump:major、承認前を運ぶ bump:patch"| routeReview
+  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:patch"| checkOnly
+  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:minor・bump:major"| routeReview
   askReview --> approveTwo
   routeReview -->|"review:auto"| autoReview
   routeReview -->|"review:human"| humanReview
-  approveTwo --> epicMerge
-  checkOnly --> epicMerge
-  autoReview --> epicMerge
-  humanReview --> epicMerge
+  approveTwo --> carryWait
+  checkOnly --> carryWait
+  autoReview --> carryWait
+  humanReview --> carryWait
+  carryWait -->|"運ぶものに承認前が無い"| epicMerge
   epicMerge --> releaseBeta
   releaseBeta -->|"Feature のとき"| judgeIssue
   judgeIssue --> decideBeta
@@ -212,16 +214,19 @@ Closes 4rtofl/Gasho.Hub#115
 - 親の Issue に `ui-ux` があれば（下の Gasho.GPUI だけの親も）、bot が、sub-issue を閉じて main に入った sub PR の本文を読み、Epic の PR の本文の「スクリーンショット」の節に、sub PR ごとの画像を並べます（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)）。画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあれば、Approve などほかの条件がそろっても `epic-acceptance` は通らず、その sub PR の名前と直し方が節に出ます。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。bot は、読んだ中身を本文（隠しコメント）に残し、足りない sub PR があるあいだは、作り直すたびに（10 分ごとの見直しでも）その本文を読み直します。そろったら、head が変わったときだけ読み直します。画像の中身（本当にその画面か）は bot は見ず、レビューする人が見ます。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
 - 一時的な扱いとして、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `review:ui-ux` の Approve を待たず、下の `ui-ux` の無い PR と同じに進みます（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。`bump:patch` なら、人が見ずにマージされます。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、`review:ui-ux` の Approve を待ちます。元に戻すには、`scripts/epic/pair.ts` の `PAIR_EXEMPT_REPOS` から `"Gasho.GPUI"` の行を消し、この扱いを書いた文と図を直します
 - `ui-ux` が無ければ、親の `bump:*` で分かれます
-  - `bump:patch`：必須のチェックが通ると、人が見ずにマージされます。ただし、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:minor`・`bump:major` と同じに扱います（下の段落）
+  - `bump:patch`：必須のチェックが通ると、人が見ずにマージされます
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で、自動レビュー（`review:auto`）か人のレビュー（`review:human`）に振り分けます。`review:human` では、[`.github/CODEOWNERS`](.github/CODEOWNERS) の人の、今の中身への Approve が要ります。`review:auto` では、Claude の自動レビューが approve すると通ります（自動の側を有効にするまでは、`review:human` と同じく Approve を待ちます）
+- どの場合も、ほかの Epic の承認前の sub PR を一緒に運ぶあいだは、承認があっても、`bump:patch` でも、`epic-acceptance` は通りません（下の段落）
 - Approve の数え方（`review:ui-ux`・`review:human`。[#745](https://github.com/4rtofl/Gasho.Epic/issues/745)）：PR の中身は、main に入った sub PR と、それぞれのマージのコミットの組です。bot は、置いた head ごとに中身のキーを PR の本文（隠しコメント）に残します。main が進んで bot が PR を作り直し、head が変わっても、Approve したコミットのキーが今のキーと同じなら、その Approve を数えます。新しい sub PR が main に入るなどしてキーが変わると、数えず、Approve し直しを求めます。本文にキーが無いコミット（#745 より前のものや、手で push したもの）への Approve は、今の head のときだけ数えます。Changes requested は、今までどおり、その人が Approve し直すまで残ります。Gasho.Epic の main のルールセットは push で Approve を外さない（[#743](https://github.com/4rtofl/Gasho.Epic/issues/743)）ので、作り直しても Approve は残り、キーで数えられます
-- `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るときだけ、bot が CODEOWNERS の `*` の行の人に出します。`review:human` のとき、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto` のときです。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません（ほかの Epic の承認前の sub PR を運んで承認が要る `bump:patch` は、`bump:minor`・`bump:major` と同じく扱います）
+- `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るときだけ、bot が CODEOWNERS の `*` の行の人に出します。`review:human` のとき、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto` のときです。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません（ほかの Epic の承認前の sub PR を運ぶ `bump:patch` にも出しません。承認しても出せないので）
 - GitHub は、Draft が外れた PR で、変わったファイルの CODEOWNERS の owner に、自動でレビューを依頼します。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（7 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（[#301](https://github.com/4rtofl/Gasho.Epic/issues/301)）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が依頼先と承認する人を読むのは `*` の行だけなので、この行を足しても変わりません
 - 振り分けを変えるときは、ラベル `review:auto`・`review:human` を付け替えます
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
 - エージェントが取りかかった親で `review:ui-ux` が付いたときは、エージェントが、Approve が付いて Epic の PR がマージされるまで見張り、止まったら利用者に知らせます（[#748](https://github.com/4rtofl/Gasho.Epic/issues/748)。決まりは各リポジトリの `AGENTS.md` の「UI/UX の Epic の PR を見張る」）
 
-Epic の PR が、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:patch` でも承認が要ります。`bump:minor`・`bump:major` と同じく振り分けられ、承認が付くまで通りません（[#238](https://github.com/4rtofl/Gasho.Epic/issues/238)）。運ばれる Epic の PR がまだマージされておらず、それ自身でもまだマージされないもの（Draft・`hold` が付いた・閉じた・Epic の PR が無い・`review:ui-ux` の Approve を待つ・`bump:minor` か `bump:major` で承認を待つ）を、承認前と数えます。運ばれる側が `bump:patch` でも、Draft・`hold`・`review:ui-ux` の Approve 待ちなら承認前です（[#770](https://github.com/4rtofl/Gasho.Epic/issues/770)）。`ui-ux` のある親の PR は、もともと `bump:*` によらず Approve を待つので変わりません。中身のキー（上の「Approve の数え方」）は自分の sub PR だけで決め、運ぶ PR は入れません。運ぶものは、Epic の PR の本文の「一緒に出るほかの変更」に並びます。詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
+承認前の Epic の sub PR は、リリースに出しません（[#771](https://github.com/4rtofl/Gasho.Epic/issues/771)）。各リポジトリの main は一本の履歴なので、Epic の PR が submodule を自分の sub PR まで進めると、それより前に main に入ったほかの Epic の sub PR も一緒に入ります。Epic の PR が、ほかの Epic の承認前の sub PR を一緒に運ぶときは、自分に承認があっても、`bump:patch` でも、`ui-ux` の親でも、`epic-acceptance` は pending のままで、説明に待っている Epic の PR が出ます（例：「#831・#783 の承認を待つ（承認前の sub PR を運ぶ）」。[#863](https://github.com/4rtofl/Gasho.Epic/issues/863)）。運ばれる側の Epic の PR が承認されるか、マージされるか、code owner がそれに `carry:ok` を付けると、次に bot が動いたとき（10 分ごとの見直しでも）に待つのをやめます。待つのは承認までで、マージまでは待たないので、たがいの sub PR を運び合う 2 つの Epic の PR も、両方に承認が付けばマージできます。自分の承認の決まりは変わらず、承認前のものを運ぶ `bump:patch` にも承認は求めません（[#238](https://github.com/4rtofl/Gasho.Epic/issues/238) の決まりはやめました）。
+
+運ばれる Epic の PR がまだマージされておらず、それ自身でもまだマージされないもの（Draft・`hold` が付いた・閉じた・Epic の PR が無い・`review:ui-ux` の Approve を待つ・`bump:minor` か `bump:major` で承認を待つ）を、承認前と数えます。運ばれる側が `bump:patch` でも、Draft・`hold`・`review:ui-ux` の Approve 待ちなら承認前です（[#770](https://github.com/4rtofl/Gasho.Epic/issues/770)）。ただし、開いている Epic の PR に、CODEOWNERS の `*` の行の人が付けたラベル `carry:ok` があれば、Draft でも `review:ui-ux` でも承認前と数えません。長く続く Draft の Epic が、同じリポジトリのほかの Epic をすべて止めるときに、その Epic のマージ済みの sub PR を先に出してよいと決めた code owner が付けます（Beta 機能のフラグの裏に隠れている変更など）。`hold` が付いた・閉じた Epic の PR には効かず、ほかの人が付けた `carry:ok` も数えません。中身のキー（上の「Approve の数え方」）は自分の sub PR だけで決め、運ぶ PR は入れません。運ぶものは、Epic の PR の本文の「一緒に出るほかの変更」に並びます。詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
 
 振り分けの規則（必須の条件 H1〜H13、点数 S1〜S18、閾値）と、自動レビューが見る観点は、README の「[Epic の PR のレビューの振り分け](README.md#epic-の-pr-のレビューの振り分け)」にあります。
 

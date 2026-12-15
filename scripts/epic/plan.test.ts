@@ -264,6 +264,17 @@ describe("texts", () => {
     assert.match(lane("auto", false), /bot が CODEOWNERS にレビューを依頼します/);
     assert.match(prBody(parent, [], [], []), /sub-issue はまだありません/);
   });
+  it("says it waits for the other Epics' work it carries, whatever the bump:* and ui-ux, without asking bump:patch for an approval (#863)", () => {
+    const carry = { section: "### 一緒に出るほかの変更", pending: true, earlier: [] };
+    const wait = /それらが承認されるまでマージしません。この PR の承認があっても、`bump:patch` でも、`epic-acceptance` は通りません。その Epic の PR に承認が付くか、マージされるか、code owner が `carry:ok` を付けると/;
+    const patch = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, carry);
+    assert.match(patch, /## マージ[\s\S]*`bump:patch` なので、Draft が外れたあと[\s\S]*ほかの Epic の承認前のものを運ぶので/);
+    assert.match(patch, wait);
+    assert.doesNotMatch(patch, /CODEOWNERS にレビューを依頼|自動レビュー/);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "minor", undefined, undefined, undefined, undefined, carry), wait);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "Y" }, undefined, undefined, carry), wait);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { ...carry, pending: false }), /承認前のものを運ぶので/);
+  });
 });
 
 describe("versions.json", () => {
