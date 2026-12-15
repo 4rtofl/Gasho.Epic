@@ -247,7 +247,7 @@ Gasho.Epic の PR は、bot の `epic/` のブランチのもののほかは、�
 リリースは、Gasho.Epic の main の submodule が指すコミット（gitlink）からだけ出ます（[#232](https://github.com/4rtofl/Gasho.Epic/issues/232)）。
 
 - sub PR が各リポジトリの main に入っても、それだけではリリースに出ません。gitlink を進める Epic の PR がマージされるまで待ちます
-- リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` は、Cloudflare の Worker が 15 分ごとに起動します。gitlink が前のリリースから進んでいれば、gitlink のコミットにタグを打って出します。各リポジトリの main にはコミットを push しません
+- リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` は、Cloudflare の Worker（[`infra/release-trigger`](infra/release-trigger)）が 15 分ごとに起動します。gitlink が前のリリースから進んでいれば、gitlink のコミットにタグを打って出します。各リポジトリの main にはコミットを push しません
 - 版の上げ方（x.y.z と、x.y を揃える系列）は、README の「[版](README.md#版)」にあります。リリースの細かい動きは、各リポジトリの README の「リリース」の節にあります
 
 ### チャネル（Beta と Stable）
@@ -275,7 +275,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
-| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。検証ステージの `infra/staging/` の型と試験も。`reuse lint` も） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/staging/` でも `npm ci`・`npm run typecheck`・`npm test` |
+| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。検証ステージの `infra/staging/` の型と試験と、定期実行の Worker の `infra/release-trigger/` の試験も。`reuse lint` も） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/staging/` でも `npm ci`・`npm run typecheck`・`npm test`。`infra/release-trigger/` でも `npm ci`・`npm test` |
 | Gasho.Daemon | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
 | Gasho.Hub | `go`（`reuse lint` も）・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`（`reuse lint` も）・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |

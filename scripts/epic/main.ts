@@ -16,7 +16,7 @@
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
-// Worker (4rtofl/Gasho's infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
+// Worker (infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
 // sub-issue to a parent, and the workflow runs one at a time and drops all but the newest waiting run, so it also picks
 // up what the dropped runs left. When the App's rate limit runs out, a run stops there and ends without failing: it logs
 // the parents it did not get to, and the next 10-minute run does them. Every run logs the API requests it made.
