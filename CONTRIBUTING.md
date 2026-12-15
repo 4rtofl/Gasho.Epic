@@ -254,7 +254,14 @@ gap があって「approve と追いかけの Issue」になると、Epic の PR
 
 ### Gasho.Epic の PR
 
-Gasho.Epic の PR は、bot の `epic/` のブランチのもののほかは、自動ではマージされません。必須のチェックが通ったあと、人がマージします。
+Gasho.Epic の sub PR（Gasho.Epic の親につながった Gasho.Epic の sub-issue を閉じる PR）も、ほかのリポジトリの sub PR と同じ決まり（README の「[sub PR の自動マージ](README.md#sub-pr-の自動マージ)」）で、必須のチェック（`epic-acceptance`・`scripts`）が通ると自動でマージされます（[#866](https://github.com/4rtofl/Gasho.Epic/issues/866)）。ただし、次のどれかを変える PR は対象にせず、人がマージします。理由は、Actions の「Sub PR auto-merge (Gasho.Epic)」の job の summary に「`<ファイル>` を変えるので、人がマージする」と出ます。
+
+- 誰が承認するか：`.github/CODEOWNERS`（GitHub が読むほかの場所の `CODEOWNERS`・`docs/CODEOWNERS` も）
+- 自動マージそのものの決まり：`scripts/sub-pr/` の下、それが使う `scripts/lib/` の下とルートの `package.json`・`package-lock.json`、それを呼ぶ workflow（`.github/workflows/sub-pr-auto-merge*.yml`）
+
+変えたファイルが多くて読み切れない PR も、人がマージします。判定は Gasho.Epic の main の `scripts/` で動くので、この決まりを書き換える PR にも、その PR の中の書き換えは効きません。
+
+ほかの PR（sub-issue を閉じない PR。`stable.json` を書き換える Stable の格上げなど）は、bot の `epic/` のブランチのもののほかは、今までどおり、必須のチェックが通ったあと人がマージします。Gasho.Epic の中だけで終わる親には Epic の PR が無い（bot が Draft を閉じる）ので、あとで人がまとめて見る場所はありません。
 
 ## リリース
 
