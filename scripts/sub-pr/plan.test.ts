@@ -59,6 +59,9 @@ describe("eligibility in Gasho.Epic (#866)", () => {
     assert.equal(why(["CODEOWNERS"]), "`CODEOWNERS` を変えるので、人がマージする");
     assert.equal(why(["docs/CODEOWNERS"]), "`docs/CODEOWNERS` を変えるので、人がマージする");
     assert.equal(why(["scripts/sub-pr/plan.ts"]), "`scripts/sub-pr/plan.ts` を変えるので、人がマージする");
+    assert.equal(why(["scripts/lib/github.ts"]), "`scripts/lib/github.ts` を変えるので、人がマージする");
+    assert.equal(why(["package.json"]), "`package.json` を変えるので、人がマージする");
+    assert.equal(why(["package-lock.json"]), "`package-lock.json` を変えるので、人がマージする");
     assert.equal(why([".github/workflows/sub-pr-auto-merge.yml"]), "`.github/workflows/sub-pr-auto-merge.yml` を変えるので、人がマージする");
     assert.equal(why([".github/workflows/sub-pr-auto-merge-epic.yml"]), "`.github/workflows/sub-pr-auto-merge-epic.yml` を変えるので、人がマージする");
   });
@@ -77,7 +80,7 @@ describe("eligibility in Gasho.Epic (#866)", () => {
     assert.equal((eligibility({ ...epic, draft: true }, [sub], 2, files(".github/CODEOWNERS")) as { why: string }).why, "Draft である");
   });
   it("keeps files of the same names in other repositories", () => {
-    const hub = files(".github/CODEOWNERS", "scripts/sub-pr/plan.ts", ".github/workflows/sub-pr-auto-merge.yml");
+    const hub = files(".github/CODEOWNERS", "scripts/sub-pr/plan.ts", "scripts/lib/github.ts", "package.json", "package-lock.json", ".github/workflows/sub-pr-auto-merge.yml");
     assert.deepEqual(eligibility(pr(), [issue()], 2, hub), { ok: true });
     assert.deepEqual(eligibility(pr(), [issue()], 2, { paths: [], complete: false }), { ok: true });
     assert.deepEqual(eligibility(pr(), [issue()], 2), { ok: true });
@@ -93,10 +96,10 @@ describe("eligibility in Gasho.Epic (#866)", () => {
 
 describe("guarded", () => {
   it("knows the guarded paths and nothing next to them", () => {
-    for (const p of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", "scripts/sub-pr/main.ts", ".github/workflows/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge-epic.yaml"]) {
+    for (const p of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", "scripts/sub-pr/main.ts", "scripts/lib/github.ts", "package.json", "package-lock.json", ".github/workflows/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge-epic.yaml"]) {
       assert.equal(guarded(p), true, p);
     }
-    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
+    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "scripts/libs/x.ts", "infra/staging/package.json", "infra/release-trigger/package-lock.json", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
       assert.equal(guarded(p), false, p);
     }
   });

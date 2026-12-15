@@ -10,7 +10,8 @@
 // pass, whatever its bump.
 //
 // Gasho.Epic's own pull requests go the same way (#866), except those that change who approves (CODEOWNERS) or the
-// auto-merge itself (scripts/sub-pr/ and the workflows that run it): a person merges those. The bot runs on the main
+// auto-merge itself (scripts/sub-pr/, the scripts/lib/ and the npm packages it runs on, and the workflows that run it): a
+// person merges those. The bot runs on the main
 // branch's scripts/, never on the pull request's code, so a pull request that rewrites this rule is still judged by the
 // old one.
 
@@ -50,13 +51,15 @@ export interface ChangedFiles {
 
 /**
  * Paths of Gasho.Epic that a pull request must not change to merge with no one looking (#866): who approves (CODEOWNERS,
- * in any of the places GitHub reads it from) and the auto-merge itself (this folder and the workflows that run it, the
- * reusable one and Gasho.Epic's own caller alike).
+ * in any of the places GitHub reads it from) and the auto-merge itself (this folder, the shared scripts/lib/ and the root's
+ * package.json and package-lock.json it runs on, and the workflows that run it, the reusable one and Gasho.Epic's own caller
+ * alike).
  */
 export function guarded(path: string): boolean {
   return (
-    ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"].includes(path) ||
+    ["CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS", "package.json", "package-lock.json"].includes(path) ||
     path.startsWith("scripts/sub-pr/") ||
+    path.startsWith("scripts/lib/") ||
     /^\.github\/workflows\/sub-pr-auto-merge[^/]*\.ya?ml$/.test(path)
   );
 }
