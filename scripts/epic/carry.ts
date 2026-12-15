@@ -259,12 +259,15 @@ export function parseEpics(data: any, parents: number[]): Map<number, EpicPull[]
 }
 
 /**
- * Where another Epic stands (#239). Needs no approval: bump:patch, or its Epic pull request merged already. Waits for
- * one (pending): bump:minor, bump:major or no bump:* yet, with its Epic pull request not merged; a draft, one with
- * `hold`, a closed one (or a closed parent) and a missing one always count as waiting. An approval of what it holds now
- * takes it out, as that pull request counts it: with `review:ui-ux`, the approvals the bot last wrote down for its head
- * (pair.ts); otherwise a code owner's Approve of its head or of a commit with the same content (content.ts, #745), or
- * with the automatic side on (EPIC_AUTO_REVIEW), the automatic review's approve of `review:auto` (as laneGate in lane.ts).
+ * Where another Epic stands (#239, #770), in this order:
+ * 1. Its Epic pull request merged already: needs no approval (free).
+ * 2. A missing one, a closed one (or a closed parent), one with `hold` and a draft: waits (pending), bump:patch or not,
+ *    as it would not merge on its own either.
+ * 3. One with `review:ui-ux` (pair.ts, #711): the approvals the bot last wrote down for its head, bump:patch or not.
+ * 4. bump:patch: needs no approval.
+ * 5. bump:minor, bump:major or no bump:* yet: an approval of what it holds now, as that pull request counts it: a code
+ *    owner's Approve of its head or of a commit with the same content (content.ts, #745), or with the automatic side on
+ *    (EPIC_AUTO_REVIEW), the automatic review's approve of `review:auto` (as laneGate in lane.ts).
  */
 export function epicVerdict(parent: { number: number; state: string; labels: string[] }, pulls: EpicPull[], o: { owners: string[]; active: boolean }): CarriedEpic {
   const bump = bumpOf(parent.labels);
@@ -273,7 +276,6 @@ export function epicVerdict(parent: { number: number; state: string; labels: str
   const free = (why: string): CarriedEpic => ({ ...base, kind: "free", why });
   const pending = (why: string): CarriedEpic => ({ ...base, kind: "pending", why });
   if (pr?.state === "MERGED") return free("Epic の PR はマージ済み");
-  if (bump === "patch") return free("`bump:patch`");
   if (!pr) return pending("Epic の PR が無い");
   if (pr.state === "CLOSED") return pending("Epic の PR が閉じている");
   if (String(parent.state).toUpperCase() === "CLOSED") return pending("親の Issue が閉じている");
@@ -285,6 +287,7 @@ export function epicVerdict(parent: { number: number; state: string; labels: str
     if (st && st.head === pr.head && st.approved) return free(`今の中身を ${st.by.map((u) => `@${u}`).join("・")} が Approve 済み`);
     return pending("承認待ち");
   }
+  if (bump === "patch") return free("`bump:patch`");
   // An approval of an earlier commit with the same content counts (content.ts, #745), as in that pull request itself
   const keys = parseContentKeys(pr.body);
   const headKey = keys.find((k) => k.commit === pr.head)?.key;
@@ -349,7 +352,9 @@ const bumpText = (b: CarriedEpic["bump"]) => (b ? `\`bump:${b}\`` : "`bump:*` �
 
 function epicLine(e: CarriedEpic, pulls: CarriedPull[]): string {
   const mark = e.hold ? `**⚠️ \`${HOLD_LABEL}\`** ` : "";
-  const who = e.pr ? `#${e.pr}（#${e.parent} の Epic の PR、${bumpText(e.bump)}、${e.why}）` : `#${e.parent}（${bumpText(e.bump)}、${e.why}）`;
+  // The reason bump:patch needs none is the label itself: said once, not 「`bump:patch`、`bump:patch`」 (#770)
+  const about = [...new Set([bumpText(e.bump), e.why])].join("、");
+  const who = e.pr ? `#${e.pr}（#${e.parent} の Epic の PR、${about}）` : `#${e.parent}（${about}）`;
   return `- ${mark}${who}：${pulls.map((p) => repoRef(p.repo, p.number)).join("・")}`;
 }
 

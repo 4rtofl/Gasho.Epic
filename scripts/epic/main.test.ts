@@ -540,6 +540,17 @@ describe("main.ts", () => {
     assert.ok(!r.asked.some((a) => a.includes("/reviews") || a.includes("/files")), r.asked.join("\n"));
   });
 
+  it("bump:patch carrying work of a bump:patch,ui-ux Epic waiting for its Approve waits for an approval itself (#770)", async () => {
+    const epic = { isDraft: false, labels: { nodes: [{ name: "review:ui-ux" }] } };
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, files: SMALL, carried: carriedFrom(["bump:patch", "ui-ux"], epic) });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /\*\*承認前\*\*[\s\S]*- #81（#80 の Epic の PR、`bump:patch`、承認待ち）：4rtofl\/Gasho\.Hub#7/);
+    assert.doesNotMatch(body, /`bump:patch` なので、Draft が外れたあと/);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "pending");
+  });
+
   it("bump:patch carrying work of an Epic whose head commit is approved merges on its own (#239)", async () => {
     const approved = { reviews: { nodes: [{ author: { login: "4rna-y", __typename: "User" }, state: "APPROVED", commit: { oid: "b".repeat(40) }, body: "", submittedAt: "2026-12-09T00:00:00Z" }] } };
     const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(["bump:minor"], approved) });

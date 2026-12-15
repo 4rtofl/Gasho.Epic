@@ -51,7 +51,7 @@ flowchart TD
   shots --> undraft
   autoMerge -->|"ui-ux なし"| undraft
   undraft -->|"ui-ux あり（Gasho.GPUI だけの親を除く）"| askReview
-  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:patch（承認前のほかの Epic の sub PR を運ばない）"| checkOnly
+  undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:patch（承認前のほかの Epic の sub PR を運ばない。bump:patch の Epic の分も、Draft・hold・review:ui-ux の Approve 待ちなら承認前）"| checkOnly
   undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:minor・bump:major、承認前を運ぶ bump:patch"| routeReview
   askReview --> approveTwo
   routeReview -->|"review:auto"| autoReview
@@ -221,7 +221,7 @@ Closes 4rtofl/Gasho.Hub#115
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
 - エージェントが取りかかった親で `review:ui-ux` が付いたときは、エージェントが、Approve が付いて Epic の PR がマージされるまで見張り、止まったら利用者に知らせます（[#748](https://github.com/4rtofl/Gasho.Epic/issues/748)。決まりは各リポジトリの `AGENTS.md` の「UI/UX の Epic の PR を見張る」）
 
-Epic の PR が、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:patch` でも承認が要ります。`bump:minor`・`bump:major` と同じく振り分けられ、承認が付くまで通りません（[#238](https://github.com/4rtofl/Gasho.Epic/issues/238)）。`ui-ux` のある親の PR は、もともと `bump:*` によらず Approve を待つので変わりません。中身のキー（上の「Approve の数え方」）は自分の sub PR だけで決め、運ぶ PR は入れません。運ぶものは、Epic の PR の本文の「一緒に出るほかの変更」に並びます。詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
+Epic の PR が、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:patch` でも承認が要ります。`bump:minor`・`bump:major` と同じく振り分けられ、承認が付くまで通りません（[#238](https://github.com/4rtofl/Gasho.Epic/issues/238)）。運ばれる Epic の PR がまだマージされておらず、それ自身でもまだマージされないもの（Draft・`hold` が付いた・閉じた・Epic の PR が無い・`review:ui-ux` の Approve を待つ・`bump:minor` か `bump:major` で承認を待つ）を、承認前と数えます。運ばれる側が `bump:patch` でも、Draft・`hold`・`review:ui-ux` の Approve 待ちなら承認前です（[#770](https://github.com/4rtofl/Gasho.Epic/issues/770)）。`ui-ux` のある親の PR は、もともと `bump:*` によらず Approve を待つので変わりません。中身のキー（上の「Approve の数え方」）は自分の sub PR だけで決め、運ぶ PR は入れません。運ぶものは、Epic の PR の本文の「一緒に出るほかの変更」に並びます。詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
 
 振り分けの規則（必須の条件 H1〜H13、点数 S1〜S18、閾値）と、自動レビューが見る観点は、README の「[Epic の PR のレビューの振り分け](README.md#epic-の-pr-のレビューの振り分け)」にあります。
 

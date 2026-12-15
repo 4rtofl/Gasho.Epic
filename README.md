@@ -287,8 +287,15 @@ sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`r
 
 Epic の PR は、submodule を自分の sub PR のマージのコミットまで進めます。各リポジトリの main は一本の履歴なので、それより前に main に入った PR も、一緒に gitlink に入り、次のリリースで出ます。その中には、ほかの Epic の、まだ承認されていない sub PR もあります（#238。#233 が #224・#225・#226・#187 の sub PR を運んだ）。bot は gitlink をその手前で止めず（`bump:patch` が、ほかの Epic の承認待ちで詰まらないように）、本文の「## submodule」の下の「### 一緒に出るほかの変更」に、次の 3 つに分けて並べます（#239）。
 
-- **承認前**：sub-issue の親（ほかの Epic の Issue）が `bump:minor`・`bump:major`、または `bump:*` が無く、その Epic の PR がまだマージされていないもの。その Epic の PR の今の中身に、その PR が数えるのと同じ承認があれば外します。`review:ui-ux` の PR は、bot がその PR の本文に書いた、今の head への Approve で見ます。ほかは、CODEOWNERS の Approve（中身が同じなら前のコミットへのものも数えます。#745）、または `EPIC_AUTO_REVIEW` が on のときの `review:auto` の自動レビューの approve で見ます。Draft・`hold` が付いた（⚠️ で目立たせます）・閉じた・Epic の PR が無いものは、承認があっても承認前に入れます。compare が並べきれなかったコミット（250 を超える分）も、確かめられないので承認前として扱います
-- **承認の要らないもの**：親が `bump:patch`、Epic の PR がマージ済み、または承認済みのもの
+- **承認前**：sub-issue の親（ほかの Epic の Issue）の Epic の PR がまだマージされておらず、それ自身でもまだマージされないもの。bot は次の順に見ます（#770）
+  1. Epic の PR がマージ済みなら、承認の要らないものに入れます
+  2. Draft・`hold` が付いた（⚠️ で目立たせます）・閉じた（親の Issue が閉じたものも）・Epic の PR が無いものは、`bump:patch` でも、承認があっても承認前に入れます
+  3. `review:ui-ux` の PR は、`bump:patch` でも、bot がその PR の本文に書いた、今の head への Approve で見ます。Approve が無ければ承認前です（Gasho.GPUI だけの親の PR には `review:ui-ux` が付かないので、ここには当たりません。#677）
+  4. 親が `bump:patch` なら、承認の要らないものに入れます
+  5. 親が `bump:minor`・`bump:major`、または `bump:*` が無いものは、その Epic の PR の今の中身に、その PR が数えるのと同じ承認があれば外します。CODEOWNERS の Approve（中身が同じなら前のコミットへのものも数えます。#745）、または `EPIC_AUTO_REVIEW` が on のときの `review:auto` の自動レビューの approve で見ます
+
+  compare が並べきれなかったコミット（250 を超える分）も、確かめられないので承認前として扱います
+- **承認の要らないもの**：Epic の PR がマージ済みのもの、承認済みのもの、または親が `bump:patch` で、Epic の PR が Draft でなく、`hold` も `review:ui-ux` も付いていないもの
 - **Epic につながらない PR**：Epic の sub-issue を閉じていない PR（人が直接マージしたものなど）と、PR を通らずに main に入ったコミット
 
 承認前のものを運ぶ Epic の PR は、`bump:patch` でも承認が要ります。bot は `bump:minor`・`bump:major` と同じく、振り分け（`review:auto`・`review:human`）をし、CODEOWNERS にレビューを依頼し（自動の側が有効な `review:auto` を除く）、`epic-acceptance` は今の中身に承認が付くまで通りません。自動マージは有効のままです。親の Issue に `ui-ux` のある Epic の PR は、もともと `bump:*` によらず Approve を待つので、運ぶものがあっても変わりません。中身のキー（#745）は自分の sub PR だけで決め、運ぶ PR は入れません。自分の sub PR が同じなら、main が進むほど運ぶものは減るだけなので、前の Approve は、今運ぶものをすべて見たうえでのものです。運ばれた側の Epic の PR は、先に出ても、今までどおり自分の承認を待ちます。その PR の sub-issue の行には、どの Epic の PR で先に main の gitlink に入ったかが出ます（例：「#233 で先に main の gitlink に入った」）。
