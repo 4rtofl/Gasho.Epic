@@ -8,13 +8,17 @@
 # - 対象：同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの。無ければ、有効にしたとたんに
 #   CI を待たずにマージされるので。#33）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、Gasho.Epic
 #   の親につながった sub-issue のもの。bump:* は問わない。ほかの PR は、人が見てマージする
+# - Gasho.Epic の PR だけは、変えたファイルも見る（#866）。.github/CODEOWNERS（と CODEOWNERS・docs/CODEOWNERS）・
+#   scripts/sub-pr/ の下・.github/workflows/sub-pr-auto-merge*.yml のどれかを変える PR と、変えたファイルを読み切れない PR
+#   は対象にせず、人がマージする。理由は job の summary に出る。ほかのリポジトリでは、同じ名前のファイルでも外さない
 # - 対象なら、Gasho Triage の App が自動マージを有効にする。必須のチェックがもう通っていれば、すぐにマージする。App の
 #   トークンでマージするので、マージで動くほかのワークフロー（epic-notify など）も動く
 # - 本文の書き換えなどで対象でなくなれば、bot が有効にした自動マージを外す。人が有効にした自動マージには触らない
 # - Claude は呼ばない。レビューは、Gasho.Epic の submodule の更新の PR（epic/<親の番号>）でまとめてする（#175）
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。呼ぶ側は pull_request で呼ぶ。fork からの PR
-# には secret が渡らないので、動かない。PR のコードは取ってこず、Gasho.Epic の main の scripts/ だけを動かす。
+# には secret が渡らないので、動かない。PR のコードは取ってこず、Gasho.Epic の main の scripts/ だけを動かす。対象かどうかを
+# 決めるコードを PR が書き換えても、その PR の判定には効かない。
 name: Sub PR auto-merge
 
 on:
@@ -62,9 +66,10 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.app-private-key }}
           owner: 4rtofl
-          # 閉じる Issue の親（Gasho.Epic の Issue）を読むので、Gasho.Epic も入れる
+          # 閉じる Issue の親（Gasho.Epic の Issue）を読むので、Gasho.Epic も入れる。Gasho.Epic 自身の PR では 1 つだけにする
+          # （空の行は action が飛ばす）
           repositories: |
-            ${{ github.event.repository.name }}
+            ${{ github.event.repository.name != 'Gasho.Epic' && github.event.repository.name || '' }}
             Gasho.Epic
           # 閉じる Issue と親を読み、自動マージを有効にしてマージする
           permission-contents: write
