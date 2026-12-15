@@ -27,8 +27,9 @@ flowchart TD
   parentIssue["Gasho.Epic に親の Issue を立てる<br>テンプレートで「変更の大きさ」と「UI/UX の変更」を選ぶ"]:::person
   addLabels["選んだ答えからラベルを付ける<br>Feature は bump:minor と beta、patch・nitpick は bump:patch<br>UI/UX の変更が「あり」なら ui-ux も付ける"]:::bot
   subIssue["変更が要るリポジトリに sub-issue を立てる<br>親の Issue につなぎ、自分を Assign、Status を In progress にする"]:::person
-  subPr["ブランチを作り、sub PR を出す"]:::person
+  subPr["ブランチを作り、sub PR を出す<br>ui-ux の親なら、本文にスクリーンショットか「画面の変更：なし」を書く"]:::person
   autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進める"]:::bot
+  shots["sub PR の本文のスクリーンショットを Epic の PR に並べる<br>画像も「画面の変更：なし」も無い sub PR があると、Epic の PR を通さない"]:::bot
   undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき"]:::bot
   askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon・Plugins の sub-issue があれば、検証ステージにも上げる"]:::bot
   approveTwo["触って確かめ、起票者以外の 1 人が Approve する"]:::person
@@ -46,7 +47,9 @@ flowchart TD
   addLabels --> subIssue
   subIssue --> subPr
   subPr --> autoMerge
-  autoMerge --> undraft
+  autoMerge -->|"ui-ux あり（Gasho.GPUI だけの親も）"| shots
+  shots --> undraft
+  autoMerge -->|"ui-ux なし"| undraft
   undraft -->|"ui-ux あり（Gasho.GPUI だけの親を除く）"| askReview
   undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:patch（承認前のほかの Epic の sub PR を運ばない）"| checkOnly
   undraft -->|"ui-ux なしか Gasho.GPUI だけ、bump:minor・bump:major、承認前を運ぶ bump:patch"| routeReview
@@ -178,6 +181,11 @@ Closes 4rtofl/Gasho.Hub#115
 
 - 閉じる Issue が、すべてそのリポジトリの sub-issue のときだけ、自動マージの対象になります
 - sub-issue は、main に入った PR で閉じます。手で閉じた sub-issue があると、Epic の PR は通りません。やめた作業は、not planned で閉じます
+- 親の Issue に `ui-ux` があるときは、画面を変えた sub PR の本文にスクリーンショット（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR（Daemon・Hub の下回りなど）は、本文に `画面の変更：なし` の行を書きます。どちらも無い sub PR があると、Epic の PR は通りません（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)。下の「[Epic の PR](#epic-の-pr)」）。sub PR の必須のチェックは見ないので、sub PR はそのままマージされます。マージのあとでも本文を直せます。コードの中（`` ` `` や ```` ``` ````）と HTML のコメントの中に書いたものは数えません
+
+```text
+画面の変更：なし
+```
 
 ### コミット
 
@@ -202,6 +210,7 @@ Closes 4rtofl/Gasho.Hub#115
 - sub-issue がすべて Gasho.Epic の中にある親、`[EpicGames]` の親、not planned で閉じた親の Draft は、bot が閉じます（[#180](https://github.com/4rtofl/Gasho.Epic/issues/180)）。bot が自分で閉じた Draft は、ほかのリポジトリの sub-issue をつなぐと、次に bot が動いたときに開き直され、今までどおり submodule が進みます。開き直せないとき（ブランチ `epic/<親の番号>` が消えたときなど）は、新しい PR が開きます（[#816](https://github.com/4rtofl/Gasho.Epic/issues/816)）。人が閉じた Epic の PR は、bot は開き直さず、新しい PR も開きません（[#68](https://github.com/4rtofl/Gasho.Epic/issues/68)）
 - ステータス `epic-acceptance` は、sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります
 - sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:ui-ux` を付けます（#711 までの名前は `review:two-approvals` で、bot が名前を変えます）。`epic-acceptance` は、親の Issue を立てた人以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります（中身は下の「Approve の数え方」）。bot は、起票者以外の Org の人にレビューを依頼します。起票者の Approve は数えません（起票者が bot なら、誰の Approve も数えます）。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
+- 親の Issue に `ui-ux` があれば（下の Gasho.GPUI だけの親も）、bot が、sub-issue を閉じて main に入った sub PR の本文を読み、Epic の PR の本文の「スクリーンショット」の節に、sub PR ごとの画像を並べます（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)）。画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあれば、Approve などほかの条件がそろっても `epic-acceptance` は通らず、その sub PR の名前と直し方が節に出ます。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。bot は、読んだ中身を本文（隠しコメント）に残し、足りない sub PR があるあいだは、作り直すたびに（10 分ごとの見直しでも）その本文を読み直します。そろったら、head が変わったときだけ読み直します。画像の中身（本当にその画面か）は bot は見ず、レビューする人が見ます。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
 - 一時的な扱いとして、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `review:ui-ux` の Approve を待たず、下の `ui-ux` の無い PR と同じに進みます（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。`bump:patch` なら、人が見ずにマージされます。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、`review:ui-ux` の Approve を待ちます。元に戻すには、`scripts/epic/pair.ts` の `PAIR_EXEMPT_REPOS` から `"Gasho.GPUI"` の行を消し、この扱いを書いた文と図を直します
 - `ui-ux` が無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェックが通ると、人が見ずにマージされます。ただし、ほかの Epic の承認前の sub PR を一緒に運ぶときは、`bump:minor`・`bump:major` と同じに扱います（下の段落）

@@ -35,6 +35,10 @@
 // (as above, #745). The pull requests with enough approvals go to the
 // steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
 // sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
+// For every `ui-ux` parent (those of #677 too), the bot reads the bodies of the sub PRs on main and puts their screenshots
+// in the body (shots.ts, #811): while one has neither an image nor the line `画面の変更：なし`, `epic-acceptance` does
+// not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count. What it read is kept
+// in the body; it reads again when the head changes, and every run for the sub PRs that had neither.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in three groups (another Epic's work that waits for its approval,
 // work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval needs an
@@ -48,7 +52,8 @@
 //
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
-//                                        (--any: also for a parent that gets no pull request, to look at it)
+//                                        (--any: also for a parent that gets no pull request, to look at it;
+//                                        --shots-since=<ISO time>: when the screenshot rule came in, shots.ts)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan), EPIC_AUTO_REVIEW (`on`:
@@ -94,6 +99,7 @@ import {
   type PairState,
 } from "./pair.ts";
 import { contentComment, parseContentKeys, sameContent, withHead } from "./content.ts";
+import { SHOTS_FILE, bodiesQuery, merged, missingOf, parseBodies, parseShotsState, shotsGate, shotsSection, splitBySince, toRead, type ShotsState } from "./shots.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
 import {
   alreadyInMain,
@@ -736,6 +742,47 @@ async function carryOf(parentNumber: number, subs: SubIssue[], statuses: Submodu
   return carry;
 }
 
+// ---- The screenshots of a `ui-ux` parent's sub PRs (#811; shots.ts) ----
+
+/** `plan N --shots-since=<ISO time>`: when the rule came in, for a look before it is on main. */
+const SHOTS_SINCE_ARG = process.argv.find((a) => a.startsWith("--shots-since="))?.slice("--shots-since=".length);
+
+let shotsSince: Promise<string | undefined> | undefined;
+/**
+ * When the rule came into main: the date of the oldest commit on main that has SHOTS_FILE (of the last 100 that
+ * changed it; past that, a later date, which counts fewer). Undefined while main does not have it. Read once a run, and
+ * only for a `ui-ux` parent.
+ */
+const shotsSinceOnce = () =>
+  (shotsSince ??= SHOTS_SINCE_ARG
+    ? Promise.resolve(SHOTS_SINCE_ARG)
+    : mainOnce().then(async ({ sha }) => {
+        const commits = await app.rest<{ commit: { committer: { date: string } | null } }[]>("GET", `${REPO}/commits?sha=${sha}&path=${encodeURIComponent(SHOTS_FILE)}&per_page=100`);
+        return commits.at(-1)?.commit.committer?.date;
+      }));
+
+/**
+ * What the counted sub PRs of a `ui-ux` parent have in their bodies (shots.ts): kept in the body, and read again only
+ * for what may have changed (toRead; #90). Undefined while the rule is not on main.
+ */
+async function shotsOf(tag: string, subs: SubIssue[], head: string, body: string | null | undefined): Promise<{ state: ShotsState; before: OwnPull[] } | undefined> {
+  const since = await shotsSinceOnce();
+  if (!since) {
+    console.log(`${tag}: ${SHOTS_FILE} is not on main yet; the screenshots are not looked at`);
+    return undefined;
+  }
+  const { counted, before } = splitBySince(donePulls(subs), since);
+  const key = reviewKey(counted);
+  const { read, kept } = toRead(parseShotsState(body), head, key, counted);
+  const got = read.length > 0 ? parseBodies(await app.graphql<any>(bodiesQuery(read)), read) : [];
+  const state: ShotsState = { head, key, pulls: merged(counted, got, kept) };
+  const missing = missingOf(state);
+  console.log(
+    `${tag}: screenshots of ${counted.length} sub PR(s)${read.length ? ` (read ${read.length})` : ""}${missing.length ? `; neither an image nor 画面の変更：なし: ${missing.map((p) => `${p.repo}#${p.number}`).join(" ")}` : ""}${before.length ? `; before the rule: ${before.length}` : ""}`,
+  );
+  return { state, before };
+}
+
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
   if (dryRun) return console.log(`would set ${CONTEXT} on ${sha.slice(0, 7)}: ${a.state} ${a.description}`);
   const current = await statuses().rest<{ context: string; state: string; description: string | null }[]>(
@@ -898,6 +945,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const current = sameContent(headSha ?? "", contentKey, contentKeys);
   const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, current, dryRun) : undefined;
   const lane = ripe && !needsPair && need ? await reviewLane(parent, subs, bump, open!, headSha!, carry, dryRun) : undefined;
+  // A `ui-ux` parent (one left out by #677 too): the screenshots of its sub PRs on main (#811).
+  const shots = headSha && isUiUx(labels) ? await shotsOf(tag, subs, headSha, open?.body) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
   const title = prTitle(parent);
@@ -915,6 +964,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     exempt ? pairExemptNote(subRepos) : undefined,
     contentKeys.length ? contentComment(contentKeys) : undefined,
     carryText,
+    shots && { section: shotsSection(shots.state, shots.before) },
   );
   let pr = open;
   if (dryRun) {
@@ -960,6 +1010,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
       }
     }
   }
+  a = shotsGate(subsDone, a, shots?.state);
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
   await autoMerge(pr.number, headSha, hold, dryRun);
