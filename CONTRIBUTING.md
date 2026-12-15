@@ -194,6 +194,37 @@ Closes 4rtofl/Gasho.Hub#115
 - エージェントが書いたコミットには、そのエージェントの trailer を付けます。Claude Code なら `Co-Authored-By:` と `Claude-Session:` です
 - マージは squash だけです。PR のコミットは、1 つにまとめて main に入ります
 
+## ビルドと試験
+
+Gasho.Daemon・Gasho.GPUI（Rust）と Gasho.Mobile（Gradle・Xcode）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon と Gasho.GPUI では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。
+
+- 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon と Gasho.GPUI では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep` です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
+- `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
+- Gasho.Daemon で `protocol/schema/` を変えたときの `protocol/generate.sh` は、手元で流します。作り直したファイルを commit するためで、動かすのは小さな `protogen` だけです
+- 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走ります
+- できたバイナリが要るとき（画面を撮る、動きを確かめる）は、手元でビルドせず、ビルドの workflow を流して、Artifact を `gh run download` で受け取ります。Gasho.Mobile の Android のデバッグ用の APK も同じです。手順は、下の表と、各リポジトリの CONTRIBUTING.md にあります
+- Gasho.Mobile の画面のテストの正しい画像も、手元では描かず、CI（`ci.yml`）を `record-screenshots` を付けて流し、Artifact `screenshots` を受け取ります（Gasho.Mobile の CONTRIBUTING.md の「[画面のテストの正しい画像を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#画面のテストの正しい画像を受け取る)」）
+- 利用者が手元でのビルドを頼んだときと、GitHub Actions が使えないときだけ、手元でビルドします
+
+| リポジトリ | ビルドの workflow | Artifact | 中身 | 手順 |
+|---|---|---|---|---|
+| Gasho.Daemon | `build.yml`（`Build`） | `build-linux-x64` | `gasho-daemon`・`gasho-terminal-host`（linux-x64 の release ビルド。musl で静的にリンクする） | [バイナリを受け取る](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md#バイナリを受け取る) |
+| Gasho.GPUI | `build.yml`（`Build`） | `build-linux-x64` | `gasho-gpui`（linux-x64 の release ビルド） | [バイナリを受け取る](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md#バイナリを受け取る) |
+| Gasho.Mobile | `build.yml`（`Build`） | `build-android` | `android-debug.apk`（Android のデバッグ用の APK。`:app:android:assembleDebug`）。iOS のシミュレーター用のアプリは置かない | [APK を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#apk-を受け取る) |
+
+どれも、`workflow_dispatch` で、`--ref` に渡したブランチをビルドします。ブランチは先に push します。Gasho.Daemon と Gasho.GPUI は linux-x64 だけで、ほかの OS は選べません。Artifact は 7 日で消えます。受け取り方は、`-n` に渡す Artifact の名前のほかは、どのリポジトリでも同じです。
+
+```sh
+# 例：Gasho.GPUI のブランチ feat/123-example をビルドして受け取る
+branch=feat/123-example
+gh workflow run build.yml -R 4rtofl/Gasho.GPUI --ref "$branch"
+# run が一覧に出るまで数秒かかる。空なら、おいてから流し直す
+run=$(gh run list -R 4rtofl/Gasho.GPUI --workflow build.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$run" -R 4rtofl/Gasho.GPUI --exit-status
+gh run download "$run" -R 4rtofl/Gasho.GPUI -n build-linux-x64 -D build-linux-x64
+chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ちる
+```
+
 ## レビューとマージ
 
 レビューは、各リポジトリの PR（sub PR）ではなく、Gasho.Epic の Epic の PR でまとめてします（[#175](https://github.com/4rtofl/Gasho.Epic/issues/175)）。
@@ -297,11 +328,11 @@ main のルールセットが求めるチェックです。手元で確かめる
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
 | Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。検証ステージの `infra/staging/` の型と試験と、定期実行の Worker の `infra/release-trigger/` の試験も。`reuse lint` も） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/staging/` でも `npm ci`・`npm run typecheck`・`npm test`。`infra/release-trigger/` でも `npm ci`・`npm test` |
-| Gasho.Daemon | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md) |
+| Gasho.Daemon | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint` だけ（`protocol/schema/` を変えたときは `protocol/generate.sh` も）。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Hub | `go`（`reuse lint` も）・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (darwin-arm64)`・`install.sh (linux-x64)`・`test`・`typecheck`（`reuse lint` も）・`update (darwin-arm64)`・`update (linux-x64)`・`web:build` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
-| Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト`（`reuse lint` も） | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md) |
-| Gasho.GPUI | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md) |
+| Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト`（`reuse lint` も） | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep` だけ。`./gradlew` のテストとビルドと `xcodebuild` は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
+| Gasho.GPUI | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint` だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Plugins | `plugins`（`reuse lint` も）・`UI/UX review` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
 | Gasho.Senju | まだ無い。CI を足す sub-issue で置く | [Gasho.Senju](https://github.com/4rtofl/Gasho.Senju/blob/main/CONTRIBUTING.md) |
 
