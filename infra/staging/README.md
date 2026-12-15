@@ -21,7 +21,7 @@ Epic の PR の検証ステージの入口の Worker・受付の Durable Object�
 | `src/auth.ts` | Discord OAuth（`identify` だけ）、許可の一覧、署名した cookie |
 | `src/reception.ts`・`src/schedule.ts` | 受付の DO（名前 `main` の 1 つ）。枠・待ち行列・PR ごとの状態・起きていた時間。決めることは `schedule.ts`（Cloudflare に依らない）にある。alarm で 1 分ごとに、起きている枠の gasho-hub に `GET /staging/idle` を聞き、15 分触られていなければ休ませる |
 | `src/slot.ts` | 枠のコンテナ（PR ごとの DO `pr-<番号>`）。受付が起こす・休ませる。コンテナは外に出られず、`builds.internal` だけを、自分の PR と sha のビルドで R2 から答える |
-| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック。AI は呼ばず、入力欄の「/」でシナリオを選べる。書き方は Gasho.Daemon の `docs/mock-agents.md`）を起動し、Caddy で 1 つの口（8080）にまとめる。`GET /web/update` は Caddy が答える（下の「[版](#版)」）。プラグインは下の「[プラグイン](#プラグイン)」 |
+| `container/` | コンテナ。起動のたびに R2 のビルド（`bundle.tar.gz`）を取り、gasho-hub・gasho-web・gasho-daemon（モック。AI は呼ばず、入力欄の「/」でシナリオを選べる。書き方は Gasho.Daemon の `docs/mock-agents.md`）を起動し、Caddy で 1 つの口（8080）にまとめる。起動のはじめに、裏で `node` を一度読み込む（下の「[プラグイン](#プラグイン)」の daemon の部分）。gasho-hub・gasho-web・gasho-daemon・Caddy のどれかが止まるとコンテナを止める（次の要求で枠が起動し直す）が、読み込みが終わっても失敗しても止めない。`GET /web/update` は Caddy が答える（下の「[版](#版)」）。プラグインは下の「[プラグイン](#プラグイン)」 |
 
 受付の DO の口（管理ダッシュボードが使う）：`list()`、`setN(n)`（1 から `max_instances` までの整数。超える値は断る。デプロイし直さずに変わる）、`sleep(pr)`、`remove(pr)`。
 
@@ -47,6 +47,7 @@ gasho-hub は、gasho-web と gasho-daemon の版を見て Beta 機能を有効�
 - 代わりの gh（`container/gh`）：コンテナは外に出られないので、gasho-hub の `gh release download <リリース> --repo <…> --pattern <ファイル> --output <出力>` に、`/opt/gasho/plugins/<リリース>/<ファイル>` を写して答える（ステージのプラグインの出どころは 1 つなので、`--repo` は見ない）。無いファイルには、gh と同じく `release not found` で失敗する（gasho-hub が「リリースが見つかりません。」と出す）。ほかのコマンドには「検証ステージでは GitHub につながりません」と答えて失敗する（`gh --version` だけは答える）。PATH には置かず、`GASHO_GH_BIN` で gasho-hub と gasho-daemon に渡す
   - gasho-daemon にも渡すのは、gasho-daemon が gh を、セットアップの確かめ（`gh --version`・`gh auth status`）、「GitHub から clone」、プラグインの `ctx.github`、自動処理の GitHub の読み取りに使うため。渡さないと「gh が見つかりません」になるが、渡すと、どれも「検証ステージでは GitHub につながりません」と分かる文で失敗し、セットアップは「GitHub CLI：ログインしていません」の注意になる
 - daemon の部分：イメージに Node.js 24 を入れ（`node` だけ。npm は入れない）、gasho-daemon を `GASHO_PLUGINS=none` なしで起動する。gasho-daemon は、プラグインの daemon の部分を PATH の `node` で動かす（`node daemon.js`）
+  - gasho-daemon は、daemon の部分の起動を 10 秒しか待たない（Gasho.Daemon の `plugin_host.rs` の `READY`）。起きたばかりのコンテナでは、初めての `node`（約 120 MB）をまだ読んでいないディスクから読むので、一度目の起動が間に合わないことがある（#824 の見立て）。そのため、`entrypoint.sh` は起動のはじめに、裏で `/usr/local/bin/node` を最後まで読み、`node -e 0` を一度動かす。待たないのでステージが上がるのは遅らせず、かかった秒数はコンテナのログの `staging: node read in <秒>s` の行に出る（失敗したら `staging: could not read node` の行）
 - 外には出ないまま（`src/slot.ts` の `enableInternet = false`）。コンテナに鍵は置かない
 - メモリー：コンテナは `lite`（256 MiB）。daemon の部分は 1 つごとに Node.js のプロセスが 1 つ増える。手元で測った値は #760 の PR にある
 
