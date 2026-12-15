@@ -136,6 +136,10 @@ function fake(o: {
   repoLabels?: string[];
   /** How PATCH labels/<name> (the rename, #711) answers: 200 by default. */
   rename?: Reply;
+  /** When the screenshot rule (scripts/epic/shots.ts) came into main (#811): not on main by default. */
+  shotsSince?: string;
+  /** The bodies of the sub PRs, by `<repo>#<number>` (#811): none by default. */
+  subBodies?: Record<string, string | null>;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -155,6 +159,19 @@ function fake(o: {
       if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
       if (q.includes("headRefName")) return { body: { data: o.carried?.epics ?? {} } };
+      if (q.includes("number title body")) {
+        // shots.ts bodiesQuery: r<i>: repository(... name: "<repo>") { p<n>: pullRequest(number: <n>) ... }
+        const data: Record<string, Record<string, unknown>> = {};
+        for (const part of q.split(/(?=r\d+: repository)/).slice(1)) {
+          const [, alias, repo] = /^(r\d+): repository\(owner: "4rtofl", name: "([^"]+)"\)/.exec(part)!;
+          data[alias] = {};
+          for (const [, n] of part.matchAll(/p(\d+): pullRequest/g)) {
+            const body = o.subBodies?.[`${repo}#${n}`];
+            data[alias][`p${n}`] = body === undefined ? null : { number: Number(n), title: `sub ${n}`, body };
+          }
+        }
+        return { body: { data } };
+      }
       if (q.includes("labels: timelineItems")) return { body: { data: { repository: { pullRequest: { labels: { nodes: [] }, pushes: { nodes: [] }, talk: { nodes: [] } } } } } };
       if (q.trim().startsWith("mutation")) {
         mutations.push(q);
@@ -169,6 +186,11 @@ function fake(o: {
     if (path === `${EPIC}/commits?sha=${MAIN}&path=Gasho.Hub&per_page=100`) {
       const message = "submodule を更新する: Gasho.Hub（#232） (#233)\n\n- Gasho.Hub: aaaaaaa → 1111111（4rtofl/Gasho.Hub#6）\n";
       return { body: [{ sha: "c".repeat(40), commit: { message, committer: { date: "2026-12-09T00:05:00Z" } } }] };
+    }
+    if (path === `${EPIC}/commits?sha=${MAIN}&path=scripts%2Fepic%2Fshots.ts&per_page=100`) {
+      // newest first: the rule came in with the oldest
+      const commit = (date: string) => ({ sha: "9".repeat(40), commit: { message: "shots", committer: { date } } });
+      return { body: o.shotsSince ? [commit("2026-12-20T00:00:00Z"), commit(o.shotsSince)] : [] };
     }
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${"1".repeat(40)}...1111111`) return { body: { status: "identical" } };
     if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
@@ -874,6 +896,108 @@ describe("main.ts", () => {
     assert.equal(gh.deleted("/issues/9/labels/").length, 1);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
     assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /gasho-epic-two-approvals|一時的/);
+  });
+
+  // #811: the screenshots of a `ui-ux` parent's sub PRs on main. Gasho.Hub#6 merged at 2026-12-08T00:00:00Z.
+  const RULE = "2026-12-01T00:00:00Z";
+  const IMAGE = '画面を変えた。\n\n<img width="600" alt="設定" src="https://github.com/user-attachments/assets/abc" />\n';
+  const shotsQueries = (gh: ReturnType<typeof fake>) => gh.queries.filter((q) => q.includes("number title body")).length;
+  const shotsLooked = (r: { asked: string[] }) => r.asked.some((x) => x.includes("path=scripts%2Fepic%2Fshots.ts"));
+
+  it("a ui-ux pull request does not pass while a sub PR has neither an image nor 画面の変更：なし, and names it in the body", async () => {
+    for (const body of ["本文だけ", "`![例](https://example.com/a.png)` と書く", null]) {
+      const gh = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": body }, reviews: [review("totosuki")] });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+      assert.deepEqual([status.state, status.description], ["failure", "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Hub#6"]);
+      assert.equal(shotsQueries(gh), 1);
+      const [{ body: pr }] = gh.patched("/pulls/9") as { body: string }[];
+      assert.match(pr, /## スクリーンショット\n/);
+      assert.match(pr, /### 4rtofl\/Gasho\.Hub#6(：sub 6)?\n\n\*\*画像も `画面の変更：なし` もありません。\*\* 4rtofl\/Gasho\.Hub#6 の本文に/);
+      assert.match(pr, /スクリーンショットも `画面の変更：なし` の行も無いと、ほかの条件がそろっても `epic-acceptance` は通りません/);
+      assert.match(pr, /<!-- gasho-epic-shots \{"head":"f{40}","key":"[0-9a-f]{16}","pulls":\[\{"repo":"Gasho\.Hub","number":6,.*"count":0,"none":false,"images":\[\]\}\]\} -->/);
+      // the approval still counts for the staging stage: only the merge waits
+      assert.equal(r.output, 'reviews=[]\napproved=[{"pr":9,"parent":73,"head":"' + NEW + '","by":["totosuki"]}]\n');
+    }
+  });
+
+  it("a ui-ux pull request goes on as before once the sub PR has an image or 画面の変更：なし, and shows the images", async () => {
+    for (const [body, shown] of [[IMAGE, /### 4rtofl\/Gasho\.Hub#6：sub 6\n\n<img src="https:\/\/github\.com\/user-attachments\/assets\/abc" alt="設定" width="600">\n/], ["- **画面の変更**：なし", /### 4rtofl\/Gasho\.Hub#6：sub 6\n\n画面の変更：なし\n/]] as const) {
+      const waiting = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": body } });
+      const w = await run("workflow_run", ciDone, waiting.route);
+      assert.equal(w.code, 0, w.stderr);
+      assert.deepEqual((waiting.posted("/statuses/") as { state: string }[]).map((s) => s.state), ["pending"], "waits for the approval as before");
+      assert.match((waiting.patched("/pulls/9") as { body: string }[])[0].body, shown);
+      const approved = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": body }, reviews: [review("totosuki")] });
+      const a = await run("workflow_run", ciDone, approved.route);
+      assert.equal(a.code, 0, a.stderr);
+      assert.deepEqual((approved.posted("/statuses/") as { state: string; description: string }[]).map((s) => [s.state, s.description]), [["success", "review:ui-ux：@totosuki が Approve した"]]);
+    }
+  });
+
+  it("reads the sub PRs again every run while one has neither, and only when the head changes once all have", async () => {
+    const first = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    await run("workflow_run", ciDone, first.route);
+    const missing = (first.patched("/pulls/9") as { body: string }[])[0].body;
+    // the sub PR's body was fixed after the merge: the next run reads it again with the same head, and lets it go
+    const fixed = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": IMAGE }, pull: { draft: false, requested_reviewers: [], body: missing }, reviews: [review("totosuki")] });
+    const f = await run("workflow_run", ciDone, fixed.route);
+    assert.equal(f.code, 0, f.stderr);
+    assert.equal(shotsQueries(fixed), 1);
+    assert.equal((fixed.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const settled = (fixed.patched("/pulls/9") as { body: string }[])[0].body;
+    // all have: with the same head, nothing is read, and what was read stays in the body
+    const again = uiux({ shotsSince: RULE, subBodies: {}, pull: { draft: false, requested_reviewers: [], body: settled }, reviews: [review("totosuki")] });
+    const g = await run("workflow_run", ciDone, again.route);
+    assert.equal(g.code, 0, g.stderr);
+    assert.equal(shotsQueries(again), 0);
+    assert.equal((again.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.equal((again.patched("/pulls/9") as { body: string }[])[0]?.body ?? settled, settled, "the body stays as it is");
+    // a new head: read again
+    const moved = uiux({ shotsSince: RULE, subBodies: { "Gasho.Hub#6": IMAGE }, pull: { draft: false, requested_reviewers: [], body: settled.replace(`gasho-epic-shots {"head":"${NEW}"`, `gasho-epic-shots {"head":"${OLD}"`) } });
+    await run("workflow_run", ciDone, moved.route);
+    assert.equal(shotsQueries(moved), 1);
+  });
+
+  it("does not count a sub PR merged before the rule came into main, and says so", async () => {
+    const gh = uiux({ shotsSince: "2026-12-09T00:00:00Z", subBodies: {}, reviews: [review("totosuki")] });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(shotsQueries(gh), 0);
+    assert.deepEqual((gh.posted("/statuses/") as { state: string; description: string }[]).map((s) => [s.state, s.description]), [["success", "review:ui-ux：@totosuki が Approve した"]]);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /main に入った sub PR は、まだありません。/);
+    assert.match(body, /この決まりが main に入る前に main に入ったので、数えない sub PR：4rtofl\/Gasho\.Hub#6/);
+  });
+
+  it("looks at no screenshots while the rule is not on main, nor for a parent without ui-ux", async () => {
+    const notYet = uiux({ subBodies: { "Gasho.Hub#6": "本文だけ" }, reviews: [review("totosuki")] });
+    const n = await run("workflow_run", ciDone, notYet.route);
+    assert.equal(n.code, 0, n.stderr);
+    assert.ok(shotsLooked(n), "asks when the rule came in");
+    assert.equal(shotsQueries(notYet), 0);
+    assert.equal((notYet.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.doesNotMatch((notYet.patched("/pulls/9") as { body: string }[])[0].body, /## スクリーンショット|gasho-epic-shots/);
+    const plain = uiux({ parents: gpuiParent("bump:patch", 1, false), subs: [hubSub("CLOSED")], shotsSince: RULE, subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    const p = await run("workflow_run", ciDone, plain.route);
+    assert.equal(p.code, 0, p.stderr);
+    assert.ok(!shotsLooked(p), "no request for it");
+    assert.equal(shotsQueries(plain), 0);
+    assert.equal((plain.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.doesNotMatch((plain.patched("/pulls/9") as { body: string }[])[0].body, /## スクリーンショット|gasho-epic-shots|画面の変更/);
+  });
+
+  it("a ui-ux pull request of Gasho.GPUI only looks at the screenshots too", left, async () => {
+    for (const [body, state] of [["本文だけ", "failure"], [IMAGE, "success"]] as const) {
+      const gh = uiux({ parents: gpuiParent("bump:patch"), subs: [gpuiSub()], shotsSince: RULE, subBodies: { "Gasho.GPUI#6": body } });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, state);
+      const [{ body: pr }] = gh.patched("/pulls/9") as { body: string }[];
+      assert.match(pr, /### 4rtofl\/Gasho\.GPUI#6/);
+      assert.match(pr, /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので/);
+    }
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {

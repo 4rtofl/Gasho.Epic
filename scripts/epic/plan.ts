@@ -310,6 +310,8 @@ export function prBody(
   content?: string,
   /** What goes into the gitlink with it (carry.ts, #239). */
   carry?: CarryText,
+  /** A `ui-ux` parent's section of the sub PRs' screenshots (shots.ts, #811), with the parents left out by #677 too. */
+  shots?: { section: string },
 ): string {
   const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
   lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
@@ -342,6 +344,7 @@ export function prBody(
   }
   if (lane) lines.push("", lane.section);
   if (pair?.section) lines.push("", pair.section);
+  if (shots) lines.push("", shots.section);
   lines.push("", "## マージ", "");
   lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   if (pairExempt) lines.push(pairExempt);
@@ -368,6 +371,7 @@ export function prBody(
       SAME_CONTENT,
     );
   }
+  if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
     "",
