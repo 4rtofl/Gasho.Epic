@@ -45,6 +45,7 @@ body:
         - gasho-hub
         - gasho-web（画面の配信・更新）
         - プラグイン
+        - gasho-senju（GUI の機械に常駐し、画面を撮り入力を送る）
     validations:
       required: true
   - type: dropdown
