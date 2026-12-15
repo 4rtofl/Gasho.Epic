@@ -15,12 +15,14 @@
 
 import { appendFileSync } from "node:fs";
 import { env, github, type GitHub } from "../lib/github.ts";
-import { eligibility, mergeableNow, step, type ClosingIssue, type Eligibility, type PullRequest } from "./plan.ts";
+import { EPIC_REPO, eligibility, mergeableNow, step, type ChangedFiles, type ClosingIssue, type Eligibility, type PullRequest } from "./plan.ts";
 
 /** The Gasho Triage App (#11): the auto-merge it turned on is the bot's. */
 const APP_SLUG = "gasho-triage";
 /** Closing issues read at most. */
 const MAX_CLOSING = 50;
+/** Changed files read at most, in Gasho.Epic (#866); past that, a person merges. The REST API lists 3000 at most. */
+const MAX_FILES = 1000;
 const MERGE_METHODS = { squash: "SQUASH", merge: "MERGE", rebase: "REBASE" } as const;
 
 let client: GitHub | undefined;
@@ -34,7 +36,7 @@ function summary(markdown: string) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
 }
 
-async function load(repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number }> {
+async function load(repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number; changedFiles: number }> {
   const [owner, name] = repo.split("/");
   const data = await api().graphql<any>(
     `query($owner: String!, $name: String!, $number: Int!) {
@@ -42,7 +44,7 @@ async function load(repo: string, number: number): Promise<{ pr: PullRequest; cl
         nameWithOwner
         defaultBranchRef { name }
         pullRequest(number: $number) {
-          id number state isDraft baseRefName headRefOid
+          id number state isDraft baseRefName headRefOid changedFiles
           headRepository { nameWithOwner }
           autoMergeRequest { enabledBy { login } }
           closingIssuesReferences(first: ${MAX_CLOSING}) {
@@ -78,6 +80,7 @@ async function load(repo: string, number: number): Promise<{ pr: PullRequest; cl
       parentNumber: i.parent?.number,
     })),
     closingTotal: p.closingIssuesReferences.totalCount,
+    changedFiles: p.changedFiles,
   };
 }
 
@@ -87,11 +90,23 @@ async function requiredChecks(repo: string, branch: string): Promise<number> {
   return rules.filter((r) => r.type === "required_status_checks").reduce((n, r) => n + (r.parameters?.required_status_checks?.length ?? 0), 0);
 }
 
+/**
+ * The files the pull request changes, both sides of a rename. Not complete when there are more than MAX_FILES, or when
+ * the list comes back shorter than GitHub's count of them.
+ */
+async function files(repo: string, number: number, count: number): Promise<ChangedFiles> {
+  if (count > MAX_FILES) return { paths: [], complete: false };
+  const list = await api().all<{ filename: string; previous_filename?: string }>(`/repos/${repo}/pulls/${number}/files`);
+  return { paths: list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])), complete: list.length >= count };
+}
+
 async function decide(repo: string, number: number) {
-  const { pr, closing, closingTotal } = await load(repo, number);
+  const { pr, closing, closingTotal, changedFiles } = await load(repo, number);
+  // Only Gasho.Epic keeps files out of auto-merge (#866), so only its pull requests' files are read.
+  const changed = pr.baseRepo === EPIC_REPO ? await files(repo, number, changedFiles) : undefined;
   const verdict: Eligibility =
-    closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, await requiredChecks(repo, pr.baseRef));
-  return { pr, closing, verdict, step: step(pr, verdict, isBot) };
+    closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, await requiredChecks(repo, pr.baseRef), changed);
+  return { pr, closing, files: changed, verdict, step: step(pr, verdict, isBot) };
 }
 
 /** Turns on auto-merge; when GitHub refuses because the required checks passed already, merges now. */
@@ -131,8 +146,8 @@ async function run() {
 if (process.argv[2] === "plan") {
   const [repo, n] = [process.argv[3], Number(process.argv[4])];
   if (!repo?.includes("/") || !Number.isInteger(n)) throw new Error("usage: plan owner/name number");
-  const { closing, verdict, step: s } = await decide(repo, n);
-  console.log(JSON.stringify({ closing, verdict, step: s }, null, 2));
+  const { closing, files: changed, verdict, step: s } = await decide(repo, n);
+  console.log(JSON.stringify({ closing, files: changed, verdict, step: s }, null, 2));
 } else {
   await run();
 }

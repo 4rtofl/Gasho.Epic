@@ -109,6 +109,8 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 - 対象なら、bot（Gasho Triage）が自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、下の submodule の更新に進みます。チェックが落ちればマージされません。チェックがもう通っていれば、すぐにマージします
 - 本文の書き換えなどで対象でなくなると、bot は自分が有効にした自動マージを外します。人が有効にした自動マージには触りません
 - 既定のブランチのルールセットに必須のチェックが無いと、有効にしたとたんに CI を待たずにマージされるので、対象にしません（#33）
+- このリポジトリ（Gasho.Epic）の PR だけは、変えたファイルも見ます（#866）。誰が承認するか（`.github/CODEOWNERS`。GitHub が読むほかの場所の `CODEOWNERS`・`docs/CODEOWNERS` も）と、自動マージそのものの決まり（`scripts/sub-pr/` の下、それが使う `scripts/lib/` の下とルートの `package.json`・`package-lock.json`、`.github/workflows/sub-pr-auto-merge*.yml`）のどれかを変える PR は対象にせず、人がマージします。job の summary に「`<ファイル>` を変えるので、人がマージする」と出ます。変えたファイルが多くて読み切れない PR（1000 を超える）も対象にしません。bot が有効にしたあとで、これらのファイルを触ると、bot は自分が有効にした自動マージを外します。ほかのリポジトリでは、同じ名前のファイルでも外しません
+- 判定は、いつも Gasho.Epic の main の `scripts/` で動き、PR のコードは取ってきません。対象かどうかを決めるコードを PR が書き換えても、その PR の判定には効きません
 - Claude は呼びません。Approve も必須にしません。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしません
 - sub PR を止めたいときは、Draft にするか、自動マージを外します（bot は、push や本文の書き換え、Ready for review で動いたときに、また有効にします）
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>` で、対象かどうかと、bot がすることが見られます（何も書き換えません）
