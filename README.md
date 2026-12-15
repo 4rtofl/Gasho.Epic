@@ -227,6 +227,19 @@ sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`r
 - 検証ステージの対象と、ラベル `ui-ux` の付け方は変わりません
 - 外すリポジトリの一覧は、[`scripts/epic/pair.ts`](scripts/epic/pair.ts) の `PAIR_EXEMPT_REPOS` です。元に戻すには、`"Gasho.GPUI"` の行を消します。開いている PR も、bot が次に見直したときに `review:ui-ux` の Approve を待つ形に戻ります。あわせて、この節と、CONTRIBUTING.md の「流れ」の図・「変更の大きさと UI/UX の変更」・「Epic の PR」を直します
 
+#### sub PR のスクリーンショット
+
+親の Issue に `ui-ux` がある Epic の PR は、sub PR の本文のスクリーンショットをそろえてから通します（#809・#811。中身は [`scripts/epic/shots.ts`](scripts/epic/shots.ts)）。どの画面がどう変わったかを、レビューする人が PR を開いてすぐに見られるようにするためです。検証ステージに上がらない Gasho.GPUI・Gasho.Mobile の画面も、これで見られます。
+
+- 対象は、`ui-ux` のある親のすべての Epic の PR です。上の、sub-issue がすべて Gasho.GPUI にある親（`review:ui-ux` の Approve を待たない親）も入ります。`ui-ux` の無い親は、今までと変わりません
+- 画面を変えた sub PR は、本文に画像（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR は、本文に `画面の変更：なし` の行を書きます（`画面の変更: なし`・`- 画面の変更：なし`・`` `画面の変更：なし` `` のような書き方も読みます）。コードブロック・`` ` `` の中・HTML のコメントの中は読みません
+- bot が読むのは、sub-issue を閉じて main に入った sub PR です。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。決まりが入った時刻は、`scripts/epic/shots.ts` が入った main のいちばん古いコミット（`SHOTS_FILE` を変えた直近 100 件のうち）の日時で、bot が 1 回の実行で 1 度だけ読みます。それより前にマージされた sub PR は、節に「数えない sub PR」として名前だけ出ます
+- PR の本文の節「スクリーンショット」に、sub PR ごとの画像を並べます。bot は、https の画像だけを、URL・alt・width を取り出して `<img>` に書き直して出します（1 つの sub PR につき 10 枚まで。ほかは枚数だけ出します）。画像の中身（本当にその画面か、新しいか）は見ません。見るのはレビューする人です
+- 画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあると、sub-issue がすべて main に入っても、`epic-acceptance` は failure になり、説明にその sub PR が出ます。Approve など、ほかの条件はそのままで、そろっていても通りません。節には、その sub PR の名前と直し方が出ます
+- sub PR の本文は、マージのあとでも直せます。bot は、読んだ中身を PR の本文の隠しコメント `<!-- gasho-epic-shots {...} -->` に残します。足りない sub PR があるあいだは、head が変わらなくても、作り直すたびに（10 分ごとの見直しでも）その sub PR の本文を読み直すので、直すと次の作り直しで止めが外れます。すべてそろったら、今までどおり head か数える sub PR が変わったときだけ読み直します（#90）。読むのは GraphQL の 1 回で、数える sub PR の本文をまとめて読みます
+- sub PR の必須のチェックと、各リポジトリのルールセットは変えません。止めるのは Epic の PR だけです
+- 決まりが入る前の Epic の PR を手元で見るときは、`node scripts/epic/main.ts plan <親の番号> --shots-since=<ISO の日時>` で、決まりが入った時刻を与えます
+
 ### Epic の PR のレビューの振り分け
 
 親の Issue に `ui-ux` の無い（または、一時的に `review:ui-ux` の Approve から外している。#677）、`bump:minor`・`bump:major` の Epic の PR（と、承認前のほかの Epic の sub PR を運ぶ `bump:patch` の Epic の PR）は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は、承認前のものを運ばなければ、今までどおり、必須のチェックが通ると自動でマージされます。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
