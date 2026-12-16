@@ -1,0 +1,12 @@
+{
+  "install": ["npm ci", "npm ci --prefix infra/staging", "npm ci --prefix infra/release-trigger"],
+  "verify": [
+    "pipx run reuse==6.3.0 lint",
+    "npm run typecheck",
+    "npm test",
+    "npm --prefix infra/staging run typecheck",
+    "npm --prefix infra/staging test",
+    "npm --prefix infra/release-trigger test"
+  ],
+  "lockfile": "for d in . infra/staging infra/release-trigger; do npm install --prefix \"$d\" --package-lock-only --ignore-scripts --no-audit --no-fund || exit 1; done"
+}
