@@ -31,8 +31,8 @@ flowchart TD
   autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進める"]:::bot
   shots["sub PR の本文のスクリーンショットを Epic の PR に並べる<br>画像も「画面の変更：なし」も無い sub PR があると、Epic の PR を通さない"]:::bot
   undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき"]:::bot
-  askReview["起票者以外の Org の人にレビューを依頼する<br>Web・Hub・Daemon・Plugins の sub-issue があれば、検証ステージにも上げる"]:::bot
-  approveTwo["触って確かめ、起票者以外の 1 人が Approve する"]:::person
+  askReview["Assign の人（無ければ起票者）以外の Org の人から<br>1 人を選んでレビューを依頼する<br>Web・Hub・Daemon・Plugins の sub-issue があれば、検証ステージにも上げる"]:::bot
+  approveTwo["触って確かめ、Assign の人（無ければ起票者）以外の 1 人が Approve する"]:::person
   checkOnly["必須のチェックだけを見る"]:::bot
   routeReview["決まった規則で振り分ける"]:::bot
   autoReview["Claude の自動レビューが approve する"]:::bot
@@ -94,7 +94,7 @@ Issue が立つと、bot（AI は呼ばない）が、答えから次のラベ�
 | patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
 | nitpick | `bump:patch` | Task | 付けない |
 
-- UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめ（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）、起票者以外の Org の人 1 人の Approve でマージします（[#711](https://github.com/4rtofl/Gasho.Epic/issues/711)。下の「[Epic の PR](#epic-の-pr)」）。一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があってもその Approve を待ちません（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）
+- UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめ（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve でマージします（[#711](https://github.com/4rtofl/Gasho.Epic/issues/711)・[#887](https://github.com/4rtofl/Gasho.Epic/issues/887)。下の「[Epic の PR](#epic-の-pr)」）。一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があってもその Approve を待ちません（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）
 - `bump:major` は選択肢に置きません。要るときは、人がラベルを付け替えます
 - Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます（#263）。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
 
@@ -241,7 +241,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 親の Issue が立つと、bot が Gasho.Epic にブランチ `epic/<親の番号>` の PR（Epic の PR）を開きます。sub PR がマージされるたびに、bot が submodule をそのマージのコミットに進めます。`epic/<親の番号>` は bot が作り直すので、手で push しません。
 
 - ステータス `epic-acceptance` は、sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります
-- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:ui-ux` を付けます（#711 までの名前は `review:two-approvals` で、bot が名前を変えます）。`epic-acceptance` は、親の Issue を立てた人以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります（中身は下の「Approve の数え方」）。bot は、起票者以外の Org の人にレビューを依頼します。起票者の Approve は数えません（起票者が bot なら、誰の Approve も数えます）。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
+- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:ui-ux` を付けます（#711 までの名前は `review:two-approvals` で、bot が名前を変えます）。`epic-acceptance` は、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります（中身は下の「Approve の数え方」）。bot は、その中からランダムに 1 人を選び、その人にだけレビューを依頼します（[#887](https://github.com/4rtofl/Gasho.Epic/issues/887)）。選んだ人は PR の本文に残し、その人が Assign されるか Org の人でなくなるまで選び直しません。依頼した人でなくても、除いた人以外の Approve なら数えます。Assign の人（無ければ起票者）の Approve は数えません。起票者が bot で Assign が無いときと、Org の人が全員 Assign されているときは、誰も除かず、誰の Approve も数えます。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
 - 親の Issue に `ui-ux` があれば（下の Gasho.GPUI だけの親も）、bot が、sub-issue を閉じて main に入った sub PR の本文を読み、Epic の PR の本文の「スクリーンショット」の節に、sub PR ごとの画像を並べます（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)）。画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあれば、Approve などほかの条件がそろっても `epic-acceptance` は通らず、その sub PR の名前と直し方が節に出ます。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。bot は、読んだ中身を本文（隠しコメント）に残し、足りない sub PR があるあいだは、作り直すたびに（10 分ごとの見直しでも）その本文を読み直します。そろったら、head が変わったときだけ読み直します。画像の中身（本当にその画面か）は bot は見ず、レビューする人が見ます。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
 - 一時的な扱いとして、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `review:ui-ux` の Approve を待たず、下の `ui-ux` の無い PR と同じに進みます（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。`bump:patch` なら、人が見ずにマージされます。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、`review:ui-ux` の Approve を待ちます。元に戻すには、`scripts/epic/pair.ts` の `PAIR_EXEMPT_REPOS` から `"Gasho.GPUI"` の行を消し、この扱いを書いた文と図を直します
 - `ui-ux` が無ければ、親の `bump:*` で分かれます

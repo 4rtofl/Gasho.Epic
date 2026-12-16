@@ -187,7 +187,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
-- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、起票者以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI にある親は、一時的に外しています。#677）。無ければ、親の `bump:*` で分かれます
+- sub-issue がすべて main に入ると、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI にある親は、一時的に外しています。#677）。無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
     - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今の中身に CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前の Approve を数えます。中身が変わったら、Approve し直します（#745）。Changes requested を付けると、その人が Approve し直すまで通りません
@@ -204,20 +204,24 @@ submodule は、追加したときや最後に更新したときのコミット�
 
 ### UI/UX の変更がある Epic の PR
 
-親の Issue にラベル `ui-ux`（UI/UX の変更がある。Issue のテンプレートの申告で bot が付ける。「[Issue のラベル](#issue-のラベル)」）がある Epic の PR は、レビューの振り分け（`review:auto`・`review:human`）をせず、起票者以外の Org の人 1 人の Approve でマージします（#611・#619・#711。中身は [`scripts/epic/pair.ts`](scripts/epic/pair.ts)）。UI/UX の変わる PR を、マージの前に人が触って確かめるためです。
+親の Issue にラベル `ui-ux`（UI/UX の変更がある。Issue のテンプレートの申告で bot が付ける。「[Issue のラベル](#issue-のラベル)」）がある Epic の PR は、レビューの振り分け（`review:auto`・`review:human`）をせず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve でマージします（#611・#619・#711・#887。中身は [`scripts/epic/pair.ts`](scripts/epic/pair.ts)）。UI/UX の変わる PR を、マージの前に人が触って確かめるためです。
 
 - `bump:*` によりません。`bump:patch` でも Approve を待ちます
 - sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が PR にラベル `review:ui-ux` を付け（無ければ作ります。`review:auto`・`review:human` が付いていれば外します）、PR の本文に節「レビュー（UI/UX の変更）」を出します
 - 待つ人数は、`scripts/epic/pair.ts` の `NEEDED` です（#711 で 2 から 1 にしました）。ラベルの名前と節の見出しには人数を入れないので、人数を変えても変わりません
 - ラベルは、#711 までは `review:two-approvals` でした。bot は、`review:ui-ux` がまだ無く `review:two-approvals` があると、作る代わりに `review:two-approvals` の名前を `review:ui-ux` に変えます（色はそのまま、説明は今の人数に）。名前を変えると、付いている PR がすべて一度に変わるので、検証ステージ（Discord の知らせ）は古い名前の PR を見落としません。両方が付いた PR からは、bot が次に見直したときに `review:two-approvals` を外します。検証ステージは、古い名前も `review:ui-ux` と同じに読みます
-- bot は、親の Issue を立てた人（起票者）以外の Org の人に、レビューを依頼します。今の中身にもうレビューした人と、依頼済みの人には出しません
-- `epic-acceptance` は、起票者以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります。自動マージは有効にしておくので、通るとマージされます
-  - 起票者の Approve は数えません（Epic の PR を開くのは bot なので、GitHub は起票者の Approve を止めません。bot が数えません）。起票者が bot なら、Org の人の誰の Approve も数えます
+- bot は、レビューから除く人を決めます（#887）。親の Issue に Assign された人です（bot は除きません）。Assign が無ければ、親の Issue を立てた人（起票者）です。起票者が bot なら、誰も除きません。除くと Org の人が誰も残らない（全員が Assign されている）ときも、誰も除きません
+- bot は、除いた残りの Org の人からランダムに 1 人を選び、その人にだけレビューを依頼します（#887）。今の中身にその人がもうレビューしていれば、依頼し直しません
+  - 選んだ人は、PR の本文の隠しコメント（下の `gasho-epic-two-approvals` の `reviewer`）に書きます。10 分ごとの見直しや head の更新では選び直さず、同じ人に依頼します。sub-issue が足されて sub-issue がすべて main に入った状態でなくなっても、本文に残します
+  - 選び直すのは、選んだ人が除く人になった（Assign された）ときと、Org の人でなくなったときだけです
+  - 選んだとき（はじめて選ぶときと選び直すとき）は、ほかの Org の人に出ているレビューの依頼を取り消します。#887 より前に 2 人に依頼した PR では、依頼済みの人から選びます。選んだあとに人が出した依頼は取り消しません
+- `epic-acceptance` は、除いた人以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります。依頼した人でなくても数えます。自動マージは有効にしておくので、通るとマージされます
+  - 除いた人の Approve は数えません（Epic の PR を開くのは bot なので、GitHub はその人の Approve を止めません。bot が数えません）。誰も除かないときは、Org の人の誰の Approve も数えます
   - main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します（#745）
-  - Changes requested を付けた Org の人がいると（起票者も含みます）、その人が Approve し直すまで通りません
+  - Changes requested を付けた Org の人がいると（除いた人も含みます）、その人が Approve し直すまで通りません
 - Org の人は、Org 4rtofl のメンバー（`orgs/4rtofl/members` の全ページ）から bot を除いた人です（#644）。Gasho Epic の App に Organization permissions の Members（Read-only）があれば、メンバーであることを公開していない人も入ります。レビューの `author_association` は使いません（Org の非公開メンバーは、見る側によって `MEMBER` と出ないことがあるため）。依頼先も、数える人も、この 1 つの集合から決めます
   - App にまだ Members の権限が無く、Members の読み取りだけのトークン（`epic.yml` の `MEMBERS_TOKEN`）を作れなかったときと、メンバーの一覧を読めない（403・404）ときは、前の読み方に戻ります：Gasho.Epic の collaborators（`affiliation=all`）から、outside collaborators（`affiliation=outside`）と bot を除いた人です。この一覧には、公開していないメンバーが出ないことがあります（#630）。bot は動きを止めず、ログと workflow の notice で「Members の読み取りが無いので、公開していないメンバーを数えられない」と知らせます。Members の権限の無いトークンでは、メンバーの一覧を読みません（公開しているメンバーだけが 200 で返り、取りこぼしに気づけないため）。ほかの失敗（API の上限・5xx・ネットワーク）は、bot のほかの読み取りと同じく、戻さずに扱います（上限なら止めて次の補いに任せ、ほかは実行を落とす）
-- Approve がそろったかは、ほかの処理から読めます。PR の本文の隠しコメント `<!-- gasho-epic-two-approvals {"head":…,"approved":…,"by":[…]} -->`（`scripts/epic/pair.ts` の `parsePairState`。`head` が PR の今の head と同じときだけ当てにします）と、`epic.yml` の job `epic` の出力 `approved`（その実行で Approve がそろった PR の `[{pr, parent, head, by}]`）です。検証ステージの破棄（#614）が読みます。隠しコメントの名前と出力の名前は、2 人を待っていたころのままにしています（#711）
+- Approve がそろったかは、ほかの処理から読めます。PR の本文の隠しコメント `<!-- gasho-epic-two-approvals {"head":…,"approved":…,"by":[…],"reviewer":…} -->`（`scripts/epic/pair.ts` の `parsePairState`。`head` が PR の今の head と同じときだけ当てにします。`reviewer` は bot がレビューを依頼する人で、#887 より前の本文には無く、sub-issue がすべて main に入る前にも無いことがあります）と、`epic.yml` の job `epic` の出力 `approved`（その実行で Approve がそろった PR の `[{pr, parent, head, by}]`）です。検証ステージの破棄（#614）が読みます。隠しコメントの名前と出力の名前は、2 人を待っていたころのままにしています（#711）
 - 親の Issue に `ui-ux` を付け外しすると、bot がすぐにその親を作り直します。外すと、`review:ui-ux` も外れ、`bump:*` の今までの流れに戻ります（出したレビューの依頼は、PR に残ります）
 
 #### UI/UX のレビューから一時的に外しているリポジトリ
