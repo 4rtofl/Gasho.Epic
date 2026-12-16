@@ -1,0 +1,340 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The parts of the sub PR auto-merge (4rtofl/Gasho.Epic#180) that read and write GitHub: main.ts runs them for one pull
+// request, and the Epic bot (scripts/epic/) calls approveSubPr and setEpicApproved once an Epic pull request is approved
+// (#896, #897). What is decided is in plan.ts.
+//
+// The status `epic-approved` (#896) is read and written with its own client (statuses), so that the auto-merge goes on as
+// before while the token cannot write commit statuses: then a pull request that waits for nothing goes on, and a sub PR
+// of an Epic that waits for an approval stays held, as it would with the status pending.
+//
+// The issues a pull request closes are those GitHub linked and those its body's closing keywords name (#954): GitHub
+// links none for a pull request whose base is not the default branch, a sub PR stacked on another one's branch (#894).
+
+import { closesIn } from "../lib/closing.ts";
+import { isStatus, type GitHub } from "../lib/github.ts";
+import {
+  approvedDescription,
+  EPIC_APPROVED,
+  EPIC_REPO,
+  eligibility,
+  gateOf,
+  held,
+  mergeableNow,
+  statusStep,
+  step,
+  type ChangedFiles,
+  type ClosingIssue,
+  type EpicPull,
+  type Gate,
+  type Eligibility,
+  type PullRequest,
+  type Status,
+  type StatusStep,
+  type Step,
+} from "./plan.ts";
+
+// For the Epic bot (#897): the status's name and the texts it says, from where they are decided.
+export { approvedDescription, EPIC_APPROVED, FREE_DESCRIPTION, waitDescription, type EpicPull } from "./plan.ts";
+
+/** The Gasho Triage App (#11): the auto-merge it turned on is the bot's. */
+export const APP_SLUG = "gasho-triage";
+/** Closing issues read at most. */
+const MAX_CLOSING = 50;
+/** Changed files read at most, in Gasho.Epic (#866); past that, a person merges. The REST API lists 3000 at most. */
+const MAX_FILES = 1000;
+const MERGE_METHODS = { squash: "SQUASH", merge: "MERGE", rebase: "REBASE" } as const;
+export type MergeMethod = keyof typeof MERGE_METHODS;
+
+/** REST gives a bot's login as name[bot], GraphQL as name. */
+export const isBot = (login: string | undefined) => login?.replace(/\[bot\]$/, "") === APP_SLUG;
+
+export interface Clients {
+  /** Reads the pull request and its issues, and turns auto-merge on and off. */
+  api: GitHub;
+  /** Reads and writes the commit status `epic-approved`; none when the token for it could not be made. */
+  statuses?: GitHub;
+}
+
+/** Everything the bot decided about a pull request. */
+export interface Decision {
+  pr: PullRequest;
+  closing: ClosingIssue[];
+  files?: ChangedFiles;
+  gate: Gate;
+  /** The Epic pull requests the sub PR waits for. */
+  pulls: EpicPull[];
+  /** The `epic-approved` the head has now; undefined when there is none or it could not be read. */
+  now?: Status;
+  status: StatusStep;
+  verdict: Eligibility;
+  step: Step;
+}
+
+async function load(api: GitHub, repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number; changedFiles: number; body: string | null }> {
+  const [owner, name] = repo.split("/");
+  const data = await api.graphql<any>(
+    `query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        nameWithOwner
+        defaultBranchRef { name }
+        pullRequest(number: $number) {
+          id number state isDraft baseRefName headRefOid changedFiles body
+          headRepository { nameWithOwner }
+          autoMergeRequest { enabledBy { login } }
+          closingIssuesReferences(first: ${MAX_CLOSING}) {
+            totalCount
+            nodes {
+              number repository { nameWithOwner }
+              ${PARENT}
+            }
+          }
+        }
+      }
+    }`,
+    { owner, name, number },
+  );
+  const r = data.repository;
+  const p = r?.pullRequest;
+  if (!p) throw new Error(`${repo}#${number} is not a pull request`);
+  return {
+    pr: {
+      number: p.number,
+      state: String(p.state).toLowerCase(),
+      draft: p.isDraft,
+      headRepo: p.headRepository?.nameWithOwner ?? null,
+      baseRepo: r.nameWithOwner,
+      baseRef: p.baseRefName,
+      defaultBranch: r.defaultBranchRef?.name ?? "main",
+      headSha: p.headRefOid,
+      nodeId: p.id,
+      autoMerge: p.autoMergeRequest != null,
+      autoMergeBy: p.autoMergeRequest?.enabledBy?.login,
+    },
+    closing: p.closingIssuesReferences.nodes.map(closingIssue),
+    closingTotal: p.closingIssuesReferences.totalCount,
+    changedFiles: p.changedFiles,
+    body: p.body ?? null,
+  };
+}
+
+/** What the queries read of a closing issue's parent. */
+const PARENT = `parent {
+                number repository { nameWithOwner }
+                labels(first: 100) { nodes { name } }
+                subIssues(first: 100) { totalCount nodes { repository { name } } }
+              }`;
+
+const closingIssue = (i: any): ClosingIssue => ({
+  repo: i.repository.nameWithOwner,
+  number: i.number,
+  parentRepo: i.parent?.repository?.nameWithOwner ?? null,
+  parentNumber: i.parent?.number,
+  parent: i.parent && {
+    labels: i.parent.labels.nodes.map((l: any) => l.name),
+    subRepos: i.parent.subIssues.nodes.map((s: any) => s.repository.name),
+    total: i.parent.subIssues.totalCount,
+  },
+});
+
+/**
+ * The issues the body closes (scripts/lib/closing.ts) that GitHub did not link (#954): all of them when the base is not
+ * the default branch, as GitHub links none then. One query for them all, none when there are none; a number that is a
+ * pull request, or no issue at all, is left out, as GitHub would not close it. Past MAX_CLOSING, the rest are counted
+ * (more) and not read.
+ */
+async function bodyClosing(api: GitHub, repo: string, body: string | null, linked: ClosingIssue[]): Promise<{ issues: ClosingIssue[]; more: number }> {
+  const numbers = closesIn(body, repo).filter((n) => !linked.some((i) => i.repo === repo && i.number === n));
+  if (numbers.length === 0) return { issues: [], more: 0 };
+  const read = numbers.slice(0, MAX_CLOSING);
+  const [owner, name] = repo.split("/");
+  const data = await api.graphql<any>(
+    `query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        ${read.map((n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { number repository { nameWithOwner } ${PARENT} } }`).join("\n        ")}
+      }
+    }`,
+    { owner, name },
+  );
+  const issues = read.flatMap((n) => {
+    const i = data.repository?.[`i${n}`];
+    return i?.__typename === "Issue" ? [closingIssue(i)] : [];
+  });
+  return { issues, more: numbers.length - read.length };
+}
+
+/** How many status checks the rulesets require on the branch. */
+async function requiredChecks(api: GitHub, repo: string, branch: string): Promise<number> {
+  const rules = await api.all<{ type: string; parameters?: { required_status_checks?: unknown[] } }>(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
+  return rules.filter((r) => r.type === "required_status_checks").reduce((n, r) => n + (r.parameters?.required_status_checks?.length ?? 0), 0);
+}
+
+/**
+ * The files the pull request changes, both sides of a rename. Not complete when there are more than MAX_FILES, or when
+ * the list comes back shorter than GitHub's count of them.
+ */
+async function files(api: GitHub, repo: string, number: number, count: number): Promise<ChangedFiles> {
+  if (count > MAX_FILES) return { paths: [], complete: false };
+  const list = await api.all<{ filename: string; previous_filename?: string }>(`/repos/${repo}/pulls/${number}/files`);
+  return { paths: list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])), complete: list.length >= count };
+}
+
+/** The open Epic pull request (epic/<parent>) of each parent, where the bot opened one. */
+async function epicPulls(api: GitHub, parents: number[]): Promise<EpicPull[]> {
+  const [owner] = EPIC_REPO.split("/");
+  return Promise.all(
+    parents.map(async (parent) => {
+      try {
+        const [p] = await api.rest<{ number: number; html_url: string }[]>("GET", `/repos/${EPIC_REPO}/pulls?state=open&head=${owner}:${encodeURIComponent(`epic/${parent}`)}`);
+        return p ? { parent, number: p.number, url: p.html_url } : { parent };
+      } catch (e) {
+        console.log(`could not read the Epic pull request of #${parent}: ${e}`);
+        return { parent };
+      }
+    }),
+  );
+}
+
+/** The latest `epic-approved` of the commit, if any. Undefined too when it could not be read (no permission). */
+async function statusOf(statuses: GitHub | undefined, repo: string, sha: string): Promise<Status | undefined> {
+  if (!statuses) return undefined;
+  try {
+    const combined = await statuses.rest<{ statuses: { context: string; state: string; description: string | null }[] }>("GET", `/repos/${repo}/commits/${sha}/status`);
+    const s = combined.statuses.find((x) => x.context === EPIC_APPROVED);
+    return s && { state: s.state, description: s.description };
+  } catch (e) {
+    if (!isStatus(e, 403, 404)) throw e;
+    console.log(`could not read ${EPIC_APPROVED} of ${sha.slice(0, 7)}: ${e}`);
+    return undefined;
+  }
+}
+
+/**
+ * Puts the commit status `epic-approved` on a commit. Every write of it goes through here: this bot's, and the Epic
+ * bot's once an Epic pull request is approved, or no longer is (#897).
+ */
+export async function setEpicApproved(api: GitHub, repo: string, sha: string, state: "success" | "pending" | "failure" | "error", description: string, url?: string): Promise<void> {
+  await api.rest("POST", `/repos/${repo}/statuses/${sha}`, { state, context: EPIC_APPROVED, description, ...(url ? { target_url: url } : {}) });
+}
+
+/** Works out what the bot does about the pull request, writing nothing. */
+export async function decide(c: Clients, repo: string, number: number): Promise<Decision> {
+  const loaded = await load(c.api, repo, number);
+  const { pr, changedFiles } = loaded;
+  // What GitHub linked and what the body closes, together (#954): a sub PR stacked on another one's branch has nothing
+  // linked, and either side naming a sub-issue of an Epic that waits makes it wait
+  const fromBody = await bodyClosing(c.api, repo, loaded.body, loaded.closing);
+  const closing = [...loaded.closing, ...fromBody.issues];
+  const closingTotal = loaded.closingTotal + fromBody.issues.length + fromBody.more;
+  // Only Gasho.Epic keeps files out of auto-merge (#866), so only its pull requests' files are read.
+  const changed = pr.baseRepo === EPIC_REPO ? await files(c.api, repo, number, changedFiles) : undefined;
+  const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing);
+  const pulls = gate.kind === "wait" ? await epicPulls(c.api, gate.parents) : [];
+  const now = gate.kind === "none" ? undefined : await statusOf(c.statuses, repo, pr.headSha);
+  const status = statusStep(gate, now, pulls);
+  const base: Eligibility =
+    closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, await requiredChecks(c.api, repo, pr.baseRef), changed);
+  const verdict = held(base, status.state, pulls);
+  return { pr, closing, files: changed, gate, pulls, now, status, verdict, step: step(pr, verdict, isBot) };
+}
+
+/** With more closing issues than were read, the ones not read may be under an Epic that waits: so it waits. */
+function waitAll(closing: ClosingIssue[]): Gate {
+  const parents = [...new Set(closing.flatMap((i) => (i.parentRepo === EPIC_REPO && i.parentNumber !== undefined ? [i.parentNumber] : [])))].sort((a, b) => a - b);
+  return { kind: "wait", parents };
+}
+
+const runUrl = () =>
+  process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY ? `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : undefined;
+
+/** Tells the Epic bot that a sub-issue's pull request changed (as epic-notify does), so it looks again without waiting. */
+async function notifyEpic(api: GitHub, closing: ClosingIssue[], parents: number[]): Promise<void> {
+  for (const parent of parents) {
+    const i = closing.find((x) => x.parentRepo === EPIC_REPO && x.parentNumber === parent);
+    if (!i) continue;
+    try {
+      await api.rest("POST", `/repos/${EPIC_REPO}/dispatches`, { event_type: "sub-issue-changed", client_payload: { repo: i.repo.split("/")[1], number: i.number } });
+    } catch (e) {
+      console.log(`could not tell the Epic bot about ${i.repo}#${i.number}: ${e}`);
+    }
+  }
+}
+
+/** Writes the status the decision calls for. What it did, for the summary. */
+async function writeStatus(c: Clients, repo: string, d: Decision): Promise<string | undefined> {
+  if (d.gate.kind === "none") return undefined;
+  const w = d.status.write;
+  if (!w) return `\`${EPIC_APPROVED}\` は、もう ${d.status.state}${d.now?.description ? `（${d.now.description}）` : ""}`;
+  if (!c.statuses) return `\`${EPIC_APPROVED}\` を付けられない（ステータスを書くトークンが無い）。${d.status.state} として扱う`;
+  const url = d.gate.kind === "wait" ? d.pulls.find((p) => p.url)?.url ?? `https://github.com/${EPIC_REPO}/issues/${d.gate.parents[0]}` : runUrl();
+  try {
+    await setEpicApproved(c.statuses, repo, d.pr.headSha, w.state, w.description, url);
+  } catch (e) {
+    if (!isStatus(e, 403, 404, 422)) throw e;
+    return `\`${EPIC_APPROVED}\` を付けられなかった（${(e as Error).message.slice(0, 200)}）。${d.status.state} として扱う`;
+  }
+  // A sub PR that waits got a new head (Chusai merged main into it, say): the Epic bot looks at it again now.
+  if (w.state === "pending" && d.gate.kind === "wait") await notifyEpic(c.api, d.closing, d.gate.parents);
+  return `\`${EPIC_APPROVED}\` を ${w.state} にした（${w.description}）`;
+}
+
+/** Turns on auto-merge; when GitHub refuses because the required checks passed already, merges now. */
+async function enable(api: GitHub, repo: string, pr: PullRequest, key: MergeMethod): Promise<string> {
+  const method = MERGE_METHODS[key];
+  if (!method) throw new Error(`unknown MERGE_METHOD ${key}; use squash, merge or rebase`);
+  try {
+    await api.graphql(
+      `mutation($id: ID!, $method: PullRequestMergeMethod!) {
+        enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { clientMutationId }
+      }`,
+      { id: pr.nodeId, method },
+    );
+    return "自動マージを有効にした（必須のチェックが通ったらマージされる）";
+  } catch (e) {
+    if (!mergeableNow(e)) throw e;
+  }
+  await api.rest("PUT", `/repos/${repo}/pulls/${pr.number}/merge`, { merge_method: key, sha: pr.headSha });
+  return "必須のチェックがもう通っていたので、すぐにマージした";
+}
+
+/** Does what the decision calls for: the status first, then auto-merge. What it did, line by line, for the summary. */
+export async function act(c: Clients, repo: string, d: Decision, method: MergeMethod = "squash"): Promise<string[]> {
+  const lines: string[] = [];
+  const s = await writeStatus(c, repo, d);
+  if (s) lines.push(s);
+  if (d.step.kind === "leave") lines.push(`そのまま：${d.step.why}`);
+  else if (d.step.kind === "disable") {
+    await c.api.graphql(`mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: d.pr.nodeId });
+    lines.push(`bot が有効にした自動マージを外した：${d.step.why}`);
+  } else lines.push(await enable(c.api, repo, d.pr, method));
+  return lines;
+}
+
+/** Looks at the pull request again and acts: what the workflow does on each event. */
+export async function review(c: Clients, repo: string, number: number, method: MergeMethod = "squash"): Promise<{ decision: Decision; lines: string[] }> {
+  const decision = await decide(c, repo, number);
+  return { decision, lines: await act(c, repo, decision, method) };
+}
+
+/**
+ * For the Epic bot (#897), once the Epic pull request of the sub PR's parent is approved with what it holds now: puts
+ * `epic-approved` success on the sub PR's head, then looks at the sub PR again, which turns auto-merge on when its base
+ * is main. Head is the commit the Epic bot checked: when the sub PR has moved on since, nothing is written. A sub PR
+ * stacked on another one's branch gets the success too, and its auto-merge once GitHub moves its base to main (the
+ * pull request's `edited`). One token does it all: the Gasho Triage App's, with commit statuses to write, so that the
+ * auto-merge it turns on is the bot's (isBot).
+ */
+export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, method: MergeMethod = "squash"): Promise<string> {
+  const c: Clients = { api, statuses: api };
+  const first = await decide(c, repo, number);
+  if (first.pr.state !== "open") return `${repo}#${number} は閉じている`;
+  if (first.pr.headSha !== head) return `${repo}#${number} の head が ${head.slice(0, 7)} から ${first.pr.headSha.slice(0, 7)} に変わった`;
+  if (first.gate.kind !== "wait") return `${repo}#${number} は承認を待たない（${first.gate.kind === "none" ? first.gate.why : "承認の要らない Epic の sub PR"}）`;
+  if (first.now?.state !== "success" || first.now.description !== approvedDescription(pull)) {
+    await setEpicApproved(api, repo, head, "success", approvedDescription(pull), pull.url ?? `https://github.com/${EPIC_REPO}/issues/${pull.parent}`);
+  }
+  const { lines } = await review(c, repo, number, method);
+  return `${repo}#${number}：\`${EPIC_APPROVED}\` を success にした。${lines.join("。")}`;
+}

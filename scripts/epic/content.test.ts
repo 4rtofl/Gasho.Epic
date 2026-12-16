@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CONTENT_KEEP, contentComment, parseContentKeys, sameContent, withHead } from "./content.ts";
+import { CONTENT_KEEP, contentComment, contentKeyOf, diffComment, diffKey, diffsToRead, parseContentKeys, parseDiffState, sameContent, withHead, type DiffFile } from "./content.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -43,5 +43,58 @@ describe("the table of the heads and their content (#745)", () => {
     assert.equal(current(B), true);
     assert.equal(current("c"), false);
     assert.equal(current("d"), false);
+  });
+  it("counts an approval with any of the keys now: the diffs' key and, while no sub PR is open, the one from before #897", () => {
+    const current = sameContent(A, [K, L], [{ commit: B, key: L }, { commit: "c", key: "x" }]);
+    assert.equal(current(B), true);
+    assert.equal(current("c"), false);
+  });
+});
+
+describe("diffKey", () => {
+  const file = (patch: string, o: Partial<DiffFile> = {}): DiffFile => ({ filename: "src/a.ts", status: "modified", additions: 1, deletions: 1, patch, ...o });
+
+  it("is the same for the same lines added and removed, whatever the context and the line numbers (main taken in, or merged)", () => {
+    const before = file("@@ -10,3 +10,3 @@ fn a\n ctx1\n-old\n+new\n ctx2");
+    const after = file("@@ -42,4 +42,4 @@ fn b\n other\n ctx changed\n-old\n+new");
+    assert.equal(diffKey([before]), diffKey([after]));
+    // the order of the files and of the hunks does not count either
+    const two = [file("@@ -1 +1 @@\n-x\n+y", { filename: "b.ts" }), file("@@ -1 +1 @@\n-old\n+new")];
+    assert.equal(diffKey(two), diffKey([...two].reverse()));
+  });
+
+  it("changes when a line added or removed changes (a conflict resolved another way), or a file comes in", () => {
+    const k = diffKey([file("@@ -1 +1 @@\n-old\n+new")]);
+    assert.notEqual(diffKey([file("@@ -1 +1 @@\n-old\n+newer")]), k);
+    assert.notEqual(diffKey([file("@@ -1 +1 @@\n-old\n+new"), file("@@ -0,0 +1 @@\n+z", { filename: "c.ts", status: "added" })]), k);
+    assert.notEqual(diffKey([file("@@ -1 +1 @@\n-old\n+new", { status: "renamed", previous_filename: "src/z.ts" })]), k);
+  });
+
+  it("counts a file without a patch (too large, binary) by its name, status and numbers", () => {
+    const big = { filename: "img.png", status: "added", additions: 0, deletions: 0 };
+    assert.equal(diffKey([big]), diffKey([{ ...big }]));
+    assert.notEqual(diffKey([big]), diffKey([{ ...big, additions: 1 }]));
+  });
+});
+
+describe("contentKeyOf and the diff state", () => {
+  it("keys the sub PRs by their diffs, not their commits", () => {
+    const a = contentKeyOf([{ repo: "Gasho.Web", number: 1, key: "k1" }, { repo: "Gasho.Hub", number: 2, key: "k2" }]);
+    assert.equal(a, contentKeyOf([{ repo: "Gasho.Hub", number: 2, key: "k2" }, { repo: "Gasho.Web", number: 1, key: "k1" }]));
+    assert.notEqual(a, contentKeyOf([{ repo: "Gasho.Web", number: 1, key: "k1" }, { repo: "Gasho.Hub", number: 2, key: "k3" }]));
+  });
+
+  it("keeps the diffs in the body, and reads again only the sub PRs whose commit changed", () => {
+    const s = { head: A, pulls: [{ repo: "Gasho.Hub", number: 2, sha: "h1", open: true, key: "k" }] };
+    const body = `x\n${diffComment(s)}\ny`;
+    assert.deepEqual(parseDiffState(body), s);
+    assert.equal(parseDiffState("none"), undefined);
+    const { read, kept } = diffsToRead(parseDiffState(body), [
+      { repo: "Gasho.Hub", number: 2, sha: "h1" },
+      { repo: "Gasho.Web", number: 3, sha: "h3" },
+    ]);
+    assert.deepEqual(read.map((p) => p.number), [3]);
+    assert.deepEqual(kept.map((p) => p.key), ["k"]);
+    assert.deepEqual(diffsToRead(parseDiffState(body), [{ repo: "Gasho.Hub", number: 2, sha: "h2" }]).read.length, 1, "Chusai moved the head: read again");
   });
 });

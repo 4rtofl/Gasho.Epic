@@ -44,8 +44,20 @@
 #   `<img ...>`）も `画面の変更：なし` の行も無い sub PR があると、Approve などがそろっても `epic-acceptance` を通さない。
 #   not planned の sub-issue と、決まり（shots.ts）が main に入る前に main に入った sub PR は数えない。読んだ中身は本文に
 #   残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）読み直す。そろったら head が変わったときだけ読む
+# - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの、`ui-ux` のもの。判定は scripts/lib/epic-approval.ts）
+#   の sub PR は、承認まで各リポジトリの main に入らない（必須のチェック `epic-approved`。sub PR の bot が pending を付ける。
+#   #894・#896）。そのあいだ、PR の submodule はマージ前の sub PR の head を指す（#897。中身は scripts/epic/premerge.ts）。
+#   同じリポジトリの sub PR は積み（後の sub PR の base を前の sub PR のブランチにする）、いちばん上の head を指す。
+#   sub-issue のすべてに、必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと（main に入ったものも数える）、
+#   Draft を外し、上のレビューに進む。中身は sub PR ごとの差分（足した行と消した行。content.ts の diffKey）で、Chusai が
+#   衝突せずに main を取り込んでも、sub PR が main に入っても、同じなら Approve を数える。承認されると、Gasho Triage の
+#   App のトークン（SUB_PR_TOKEN）で sub PR の `epic-approved` を success にし、sub PR の自動マージで下から順に main に
+#   入れる。すべて入ると、submodule を main のマージのコミットに進め、`epic-acceptance` を通してマージする。submodule が
+#   マージ前の sub PR を指すあいだは、`epic-acceptance` を通さない。承認が外れたら、sub PR の `epic-approved` を pending に戻す
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
+# - PR には、ラベル `chusai:skip` を付ける（#905）。Chusai（chusai.yml）が main を取り込んで push しても、bot が次に作り直すと
+#   消えるので、Chusai に扱わせない。PR を開いた直後に付け、外されていれば、動くたびに付け直す
 #
 # 動くときと、作り直す親（#91）。API の上限に当たらないよう、きっかけのわかる実行は、関わる親だけを作り直す：
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
@@ -58,7 +70,9 @@
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
 #   すでにある Issue を手でつないだときは、これで拾う。待つ間に取り消された実行や、API の上限で止まった実行の残りも、
 #   これで拾う。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
-#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
+#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
+#   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
+#   成功で終わったどの実行のあとにも動く（#966）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
 # - epic/<n> の PR にレビューが付いた・外された（pull_request_review。自動レビューの答えも）、`hold` を付け外しした・人が
 #   `review:auto`・`review:human` を付け外しした（pull_request）。親 n を作り直す
@@ -74,6 +88,12 @@
 #
 # トークンは Gasho Epic の App（#86）のもの。API の上限はインストールごとに数えるので、呼び出しの多いこの bot だけを
 # Gasho Triage（Issue のラベルと sub PR の自動マージ）から分け、上限に当たっても、ほかの bot を止めないようにしている。
+# `epic-acceptance` を書くトークン（job epic の STATUS_TOKEN と、job other-pull-request）だけは、Commit statuses の権限が
+# ある Gasho Triage の App（#11）の、このリポジトリのステータスの読み書きだけのもの（#965。Gasho Epic の App には
+# Commit statuses が無い）。それまでの Actions のトークン（GITHUB_TOKEN）の上限は、このリポジトリの全部のワークフローで
+# 分け合い、それを使い切ると、bot が全部の親の作り直しを止めていたため（#963）。作れないとき（App の権限が足りない・
+# secret が無い）は、落ちずに warning を出し、GITHUB_TOKEN で書く（job の permissions の statuses: write は、その戻り先）。
+# ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる
 name: Epic
 
 on:
@@ -110,10 +130,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      statuses: write
+      statuses: write # App のトークンを作れなかったときの GITHUB_TOKEN のため
     steps:
+      # epic-acceptance を書くトークン（#965。冒頭のトークンの説明）。作れなければ GITHUB_TOKEN で書く
+      - id: statuses
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-statuses: write
+      - if: steps.statuses.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、epic-acceptance を GITHUB_TOKEN で書く（#965。App の権限（Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       - env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.statuses.outputs.token || github.token }}
           SHA: ${{ github.event.workflow_run.head_sha }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -145,7 +175,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      statuses: write # epic-acceptance を付ける
+      statuses: write # epic-acceptance を付ける（STATUS_TOKEN の App のトークンを作れなかったときの GITHUB_TOKEN のため）
     outputs:
       # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
       reviews: ${{ steps.epic.outputs.reviews }}
@@ -186,12 +216,42 @@ jobs:
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
           permission-members: read
+      # 承認の要る Epic の sub PR の epic-approved を書き、自動マージを有効にするトークン（#894・#897）。Gasho Triage の App の
+      # もの（sub PR の bot と同じ App。自動マージを有効にした主体を、sub PR の bot が自分のものと見分けるため）。各リポジトリの
+      # sub PR のステータスを書き、自動マージを有効にしてマージし、Gasho.Epic の親の Issue と Epic の PR を読む。App に
+      # Commit statuses の権限が無いと作れないので、失敗しても止めない。無いときは、bot は sub PR に触らず、承認済みの Epic の
+      # PR の epic-acceptance に、そのわけを出して待つ
+      - id: triage
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+          permission-statuses: write
+      # このリポジトリの epic-acceptance を読み書きするトークン（STATUS_TOKEN。#965。冒頭のトークンの説明）。上の SUB_PR_TOKEN
+      # と同じ App だが、Gasho.Epic のステータスだけに絞って分ける。作れなければ GITHUB_TOKEN で書く
+      - id: statuses
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-statuses: write
+      - if: steps.statuses.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、epic-acceptance を GITHUB_TOKEN で書く（#965。App の権限（Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       - id: epic
         run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MEMBERS_TOKEN: ${{ steps.members.outputs.token }}
-          STATUS_TOKEN: ${{ github.token }}
+          STATUS_TOKEN: ${{ steps.statuses.outputs.token || github.token }}
+          # Summary の「### API」に出す、STATUS_TOKEN の名前
+          STATUS_TOKEN_NAME: ${{ steps.statuses.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
+          SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
           # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
           EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
 

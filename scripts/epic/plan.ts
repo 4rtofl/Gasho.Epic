@@ -7,6 +7,12 @@
 // Tested in plan.test.ts.
 
 import { NEEDED } from "./pair.ts";
+import type { OpenPull, Readiness } from "./premerge.ts";
+import { bumpOf, needsApproval } from "../lib/epic-approval.ts";
+
+// bumpOf and needsApproval are in scripts/lib/epic-approval.ts, with approvalNeeded, which the sub PR auto-merge reads
+// too (#896).
+export { bumpOf, needsApproval, approvalNeeded } from "../lib/epic-approval.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
@@ -18,7 +24,7 @@ export const MARKER = "<!-- gasho-epic-submodules -->";
 export const VERSIONS = "versions.json";
 
 export interface Versions {
-  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile and GPUI release in. */
+  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile, GPUI and gasho-senju release in. */
   series: string;
   /** The Gasho.Epic issue that set the series: the releases name it. */
   issue: number;
@@ -33,12 +39,11 @@ export function parseVersions(text: string): Versions {
 
 export const versionsText = (v: Versions) => `${JSON.stringify({ series: v.series, issue: v.issue }, null, 2)}\n`;
 
-/** The largest bump of the labels: major over minor over patch. */
-export function bumpOf(labels: string[]): "major" | "minor" | "patch" | undefined {
-  return (["major", "minor", "patch"] as const).find((b) => labels.includes(`bump:${b}`));
-}
-
-/** The apps whose releases tell whether a series came out: the repository and the prefix of its tags. */
+/**
+ * The apps whose releases tell whether a series came out: the repository and the prefix of its tags. Not GPUI, nor
+ * Gasho.Senju (#822): its first release is <series>.0 whatever the others did, and counting it would let a bump:minor
+ * raise the series before gasho-daemon put out <series>.0, skipping that version.
+ */
 export const APP_RELEASES = [
   { repo: "Gasho.Daemon", prefix: "daemon-v" },
   { repo: "Gasho.Hub", prefix: "hub-v" },
@@ -73,6 +78,13 @@ export function parentOfBranch(ref: string): number | undefined {
 
 /** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
 export const HOLD_LABEL = "hold";
+
+/**
+ * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json
+ * keeps the default). The bot puts it on every Epic pull request (#905): it builds epic/<n> again from main every run, so
+ * a merge Chusai pushed there would be dropped.
+ */
+export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
 
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
@@ -158,6 +170,19 @@ export interface SubIssue {
   defaultBranch: string;
   closedAt?: string;
   closer?: Closer;
+  /**
+   * The open pull requests that close it (#897), read for a parent that waits for an approval only: its Epic pull
+   * request points at their heads before they are on main (premerge.ts).
+   */
+  pulls?: OpenPull[];
+  /**
+   * The open pull requests of its repository that mention it and are not in pulls (#954): one stacked on another sub
+   * PR's branch, whose Closes GitHub does not link. Their bodies are read for a parent that waits for an approval only
+   * (premerge.ts stackedOf), and those that close it go into pulls.
+   */
+  mentioned?: OpenPull[];
+  /** More pull requests and issues mention it than were read, so a stacked sub PR of it may be missing (#954). */
+  mentionsCut?: boolean;
 }
 
 export type Verdict =
@@ -191,6 +216,8 @@ export interface Target {
   commit: string;
   pr?: number;
   issues: number[];
+  /** The commit is the head of an open sub PR, not on main yet (premerge.ts, #897). */
+  premerge?: boolean;
 }
 
 /** For each submodule with done sub-issues, the commit of the last one merged: main has the earlier ones too. */
@@ -230,7 +257,7 @@ export function acceptance(subs: SubIssue[]): Acceptance {
   return { state: "success", description: `すべての sub-issue が main に入った（${done}/${counted.length}）` };
 }
 
-function clip(text: string, max = 140): string {
+export function clip(text: string, max = 140): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -240,10 +267,22 @@ export interface Change {
   from: string;
   to: string;
   pr?: number;
+  /** `to` is the head of an open sub PR, not on main yet (#897). */
+  premerge?: boolean;
 }
 
 const short = (sha: string) => sha.slice(0, 7);
 const issueLink = (repo: string, n: number) => (repo === EPIC ? `#${n}` : `${OWNER}/${repo}#${n}`);
+
+/** The note on an open sub-issue in the checklist of a parent that waits for an approval (#897). */
+function readinessNote(r: Readiness): string | undefined {
+  if (r.kind === "ready") return `マージ前の ${r.pulls.map((p) => `${OWNER}/${p.repo}#${p.number}`).join("・")}。必須のチェックが通った`;
+  if (r.kind === "waiting") return r.why;
+  return undefined;
+}
+
+/** The sub PR a change moves a submodule to, for the commit message and the body: one not on main yet says so (#897). */
+const changeRef = (c: Change) => (c.pr ? `（${c.premerge ? "マージ前の " : ""}${OWNER}/${c.repo}#${c.pr}）` : "");
 
 /** The parent's title and number, within 200 characters: a long title is cut, the number stays. */
 export function prTitle(parent: { number: number; title: string }): string {
@@ -260,19 +299,28 @@ export function prTitle(parent: { number: number; title: string }): string {
 export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
   if (series) {
     const lines = [`submodule を更新し、系列を ${series.to} にする（#${parent.number}）`, ""];
-    lines.push(`#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進め、アプリの版の系列を ${series.from} から ${series.to} に上げる。`, "");
-    for (const c of changes) lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${c.pr ? `（${OWNER}/${c.repo}#${c.pr}）` : ""}`);
+    lines.push(
+      changes.some((c) => c.premerge)
+        ? `#${parent.number} の承認を待つあいだ、submodule をマージ前の sub PR の head に向け、アプリの版の系列を ${series.from} から ${series.to} に上げる。`
+        : `#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進め、アプリの版の系列を ${series.from} から ${series.to} に上げる。`,
+      "",
+    );
+    for (const c of changes) lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${changeRef(c)}`);
     lines.push(`- ${VERSIONS}: ${series.from} → ${series.to}`);
     return lines.join("\n");
   }
+  const pre = changes.some((c) => c.premerge);
   if (changes.length === 0) {
     return `submodule を更新する: 進めるものは無い（#${parent.number}）\n\n#${parent.number} の sub-issue の作業で、main の submodule より先に進めるものは無い。`;
   }
   const lines = [`submodule を更新する: ${changes.map((c) => c.path).join("・")}（#${parent.number}）`, ""];
-  lines.push(`#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進める。`, "");
-  for (const c of changes) {
-    lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${c.pr ? `（${OWNER}/${c.repo}#${c.pr}）` : ""}`);
-  }
+  lines.push(
+    pre
+      ? `#${parent.number} の承認を待つあいだ、submodule をマージ前の sub PR の head に向ける（承認のあと、sub PR が main に入ると、そのマージのコミットに進める）。`
+      : `#${parent.number} の sub-issue の作業が main に入ったので、submodule をそのコミットに進める。`,
+    "",
+  );
+  for (const c of changes) lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${changeRef(c)}`);
   return lines.join("\n");
 }
 
@@ -285,12 +333,26 @@ export interface LaneText {
 
 /**
  * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
- * whether any of it waits for another Epic's approval, and the own sub PRs another Epic pull request put in main first.
+ * why it does not merge when it carries a sub PR reverted out of main without its revert (revert.ts, #899), and the
+ * own sub PRs another Epic pull request put in main first.
  */
 export interface CarryText {
   section: string;
-  pending: boolean;
+  /** The paragraph for 「マージ」 (REVERT_WAIT_NOTE), when it waits for reverts. */
+  wait?: string;
   earlier: { repo: string; pr: number; by: number }[];
+}
+
+/**
+ * A parent that waits for an approval (#897, premerge.ts): where each sub-issue stands before its sub PR is on main
+ * (in the order of subs). Whether it is approved, and what is left, `epic-acceptance` says (mergedGate).
+ */
+export interface PremergeText {
+  readiness: Readiness[];
+  /** The submodules pointed at a sub PR's head that has not got main's gitlink in it (compare: diverged). */
+  diverged: string[];
+  /** Why the bot could not put `epic-approved` on the sub PRs (no token, or the App may not write it), when it could not. */
+  blocked?: string;
 }
 
 /** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and (lane) how it is reviewed. */
@@ -312,18 +374,35 @@ export function prBody(
   carry?: CarryText,
   /** A `ui-ux` parent's section of the sub PRs' screenshots (shots.ts, #811), with the parents left out by #677 too. */
   shots?: { section: string },
+  /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
+  premerge?: PremergeText,
 ): string {
-  const lines = [MARKER, `#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, ""];
-  lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
+  const lines = [MARKER];
+  if (premerge) {
+    lines.push(
+      `#${parent.number} は承認の要る Epic なので、sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
+      "",
+      `Closes #${parent.number}`,
+      "",
+      "## 受け入れの条件",
+      "",
+      `sub-issue のすべてに、必須のチェックが通った sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
+      "",
+    );
+  } else {
+    lines.push(`#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, "");
+    lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
+  }
   if (subs.length === 0) lines.push("sub-issue はまだありません。取りかかる人が sub-issue を立てて親につなぐと、10 分ごとの見直しで、ここに並びます。");
-  for (const s of subs) {
+  for (const [i, s] of subs.entries()) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
+    const note = premerge && v.kind === "open" ? premerge.readiness[i] && readinessNote(premerge.readiness[i]) : undefined;
     if (v.kind === "done") {
       const by = carry?.earlier.find((e) => e.repo === s.repo && e.pr === v.pr)?.by;
       lines.push(`- [x] ${link}：${s.title}（${OWNER}/${s.repo}#${v.pr} で main に入った${by ? `。#${by} で先に main の gitlink に入った` : ""}）`);
     }
-    else if (v.kind === "open") lines.push(`- [ ] ${link}：${s.title}`);
+    else if (v.kind === "open") lines.push(`- [ ] ${link}：${s.title}${note ? `（${note}）` : ""}`);
     else if (v.kind === "excluded") lines.push(`- ~~${link}：${s.title}~~（not planned で閉じたので、数えない）`);
     else lines.push(`- [ ] ${link}：${s.title}（閉じたが、main に入った PR が無い。PR で閉じ直すか、not planned にする）`);
   }
@@ -333,10 +412,13 @@ export function prBody(
     lines.push("| パス | 今 | 更新後 |", "|---|---|---|");
     for (const c of changes) {
       const compare = `https://github.com/${OWNER}/${c.repo}/compare/${c.from}...${c.to}`;
-      lines.push(`| ${c.path} | \`${short(c.from)}\` | [\`${short(c.to)}\`](${compare})${c.pr ? `（${OWNER}/${c.repo}#${c.pr}）` : ""} |`);
+      lines.push(`| ${c.path} | \`${short(c.from)}\` | [\`${short(c.to)}\`](${compare})${changeRef(c)} |`);
     }
   }
   for (const k of kept) lines.push(`- ${k.path} は進めない：${k.why}`);
+  for (const d of premerge?.diverged ?? []) {
+    lines.push(`- ${d} は、main の gitlink のコミットを含まない sub PR の head を指しています（sub PR に main を取り込むと含みます）。マージのときは main のマージのコミットに進めるので、出るものには影響しません。`);
+  }
   if (carry?.section) lines.push("", carry.section);
   if (series) {
     lines.push("", "## 版の系列", "");
@@ -346,20 +428,25 @@ export function prBody(
   if (pair?.section) lines.push("", pair.section);
   if (shots) lines.push("", shots.section);
   lines.push("", "## マージ", "");
-  lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
+  if (premerge) {
+    lines.push(
+      "この PR は Draft で開き、sub-issue のすべてに必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと、bot が Draft を外してレビューに進めます。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
+      `承認されると、bot が sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
+    );
+    if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
+  } else lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   if (pairExempt) lines.push(pairExempt);
-  const asBump =
-    bump === "patch" ? "`bump:patch` ですが、承認前のほかの Epic の変更を運ぶ（上の「一緒に出るほかの変更」）" : bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
+  const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(
-      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今の中身にその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
-      SAME_CONTENT,
+      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今の中身にその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      premerge ? SAME_DIFF : SAME_CONTENT,
     );
-  } else if (!needsApproval(bump, carry?.pending)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
-      `${asBump}ので、sub-issue がすべて main に入ると、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
-      SAME_CONTENT,
+      `${asBump}ので、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      premerge ? SAME_DIFF : SAME_CONTENT,
     );
   } else if (lane.lane === "auto" && lane.active) {
     lines.push(
@@ -368,9 +455,10 @@ export function prBody(
   } else {
     lines.push(
       `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
-      SAME_CONTENT,
+      premerge ? SAME_DIFF : SAME_CONTENT,
     );
   }
+  if (carry?.wait) lines.push(carry.wait);
   if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
@@ -385,6 +473,10 @@ export function prBody(
 /** How an approval is counted across the bot building the pull request again (#745), for the body. */
 const SAME_CONTENT =
   "中身は、main に入った sub PR と、それぞれのマージのコミットの組です。main が進んで bot が PR を作り直しても、中身が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します。";
+
+/** The same for a parent that waits for an approval (#897): the content is the sub PRs' diffs (content.ts diffKey). */
+const SAME_DIFF =
+  "中身は、sub PR ごとの差分（足した行と消した行）の組です。Chusai などが衝突せずに main を取り込んでも、sub PR が main に入っても、中身が同じなら、前のコミットへの Approve を数えます。衝突を解いて差分が変わったら、Approve し直します。";
 
 /** What the bot does about auto-merge on its open pull request (#81, #180). */
 export type AutoMergeStep = { kind: "enable" } | { kind: "disable"; why: string } | { kind: "leave"; why: string };
@@ -407,12 +499,6 @@ export function autoMergeStep(pr: { draft: boolean; hold?: boolean; headSha: str
 
 /** Whether the bot marks its draft ready for review (#180): every sub-issue that counts is on main, and no `hold`. */
 export const markReady = (pr: { draft: boolean; hold: boolean }, subs: Acceptance) => pr.draft && !pr.hold && subs.state === "success";
-
-/**
- * Whether the parent's pull request waits for an approval: all but bump:patch (one with no bump:* too), and bump:patch
- * too when it carries another Epic's work that still waits for its approval (carry.ts, #239).
- */
-export const needsApproval = (bump: string | undefined, carriesPending = false) => bump !== "patch" || carriesPending;
 
 /** The users the CODEOWNERS on main gives every file: the last rule for `*`. Teams are left out. */
 export function parseCodeowners(text: string): string[] {
@@ -551,14 +637,3 @@ export function issueParents(scope: { repo: string; number: number }, parent: nu
   return out;
 }
 
-/** The lines that close a run's log and its job summary (#91): the API requests it made and what was left of the limits. */
-export function usageLines(clients: { name: string; usage: { calls: number; limits: Record<string, { limit: number; remaining: number; reset: number }> } }[]): string[] {
-  const lines: string[] = [];
-  for (const { name, usage } of clients) {
-    const limits = Object.entries(usage.limits)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([resource, l]) => `${resource} ${l.remaining}/${l.limit} left until ${new Date(l.reset * 1000).toISOString().slice(11, 16)} UTC`);
-    lines.push(`${name}: ${usage.calls} API request(s)${limits.length ? `; ${limits.join(", ")}` : ""}`);
-  }
-  return lines;
-}

@@ -49,7 +49,29 @@ jobs:
       - run: npm test
         working-directory: infra/release-trigger
       # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
-      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。
+      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
+      # などの 10 回ほどだけ使う（#966）。使った回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す。
+      # リリースとタグを読むトークンは、Gasho Epic の App（#86）の、読むリポジトリの Contents の読み取りだけのもの（#965）。
+      # Actions のトークン（GITHUB_TOKEN）の API の上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って
+      # 落ちていたため（#963）。この job は PR のコードを動かすので、読み取りだけに絞る。作れないとき（fork の PR には secret
+      # が渡らない・App の権限が足りない）は、落ちずに warning を出し、GITHUB_TOKEN で続ける
+      - id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
+          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          # scripts/stable/check.ts の APPS のリポジトリと Gasho.Epic
+          repositories: |
+            Gasho.Epic
+            Gasho.Daemon
+            Gasho.Hub
+            Gasho.Web
+          permission-contents: read
+      - if: steps.app.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Epic の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。fork の PR には secret が渡らない。ほかは App の権限（Contents）と secret の EPIC_APP_PRIVATE_KEY を確かめる）"
       - run: node scripts/stable/main.ts
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Epic App' || 'GITHUB_TOKEN' }}

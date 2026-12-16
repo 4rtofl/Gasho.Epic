@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Gasho.Epic 自身の sub PR の自動マージ（#866）。ほかのリポジトリの .github/workflows/sub-pr-auto-merge.yml と同じに、
+# このリポジトリの .github/workflows/sub-pr-auto-merge.yml を main から呼ぶ。中身と対象の決まりは、そちらと scripts/sub-pr/
+# にある（README の「sub PR の自動マージ」）。
+#
+# - Gasho.Epic の親につながった、このリポジトリの sub-issue を閉じる PR を、必須のチェック（epic-acceptance・scripts）が
+#   通ったら Gasho Triage の App がマージする
+# - .github/CODEOWNERS・scripts/sub-pr/ の下・scripts/lib/ の下・ルートの package.json と package-lock.json・
+#   .github/workflows/sub-pr-auto-merge*.yml（このファイルも）を変える PR と、変えたファイルを読み切れない PR は対象にせず、
+#   人がマージする。理由は job の summary に出る
+# - 判定は main の scripts/ で動き、PR のコードは取ってこない。呼ぶ先も @main に固定する（./ で呼ぶと PR の版が動く）
+# - bot の epic/ のブランチの PR（Epic の PR）は、Epic の bot（epic.yml）が扱うので、ここでは動かさない
+#
+# secret：TRIAGE_APP_PRIVATE_KEY（Gasho Triage の秘密鍵）。
+name: Sub PR auto-merge (Gasho.Epic)
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 見直す PR の番号
+        required: true
+        type: number
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: ${{ !startsWith(github.head_ref, 'epic/') }}
+    uses: 4rtofl/Gasho.Epic/.github/workflows/sub-pr-auto-merge.yml@main
+    permissions:
+      contents: read
+    secrets:
+      app-private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}

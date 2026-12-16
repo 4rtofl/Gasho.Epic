@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type FullReview, type SubIssue } from "./discord.ts";
-import { commentBody, discordMarkOf, type Comment, type CommentState } from "./plan.ts";
+import { digitRuns, DISCORD_LIMIT, discordMessage, discordPlan, markTime, parseMentions, REMIND_AFTER, remindMessage, remindPlan, rereviewPlan, reviewersToTell, stamp, trustedReviewer, type FullReview, type SubIssue, type TimedReview } from "./discord.ts";
+import { commentBody, commentUrl, discordMarkOf, withDiscordMark, type Comment, type CommentState } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
 const PAIR = "review:ui-ux";
@@ -15,14 +15,14 @@ const by = (body: string, user: Comment["user"] = bot, id = 1): Comment => ({ id
 
 describe("discordPlan", () => {
   it("tells the first time up, and not again while the comment keeps the mark", () => {
-    assert.deepEqual(discordPlan([], [PAIR]), { due: true, told: false, rereviewed: [] });
-    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], [PAIR]), { due: false, told: true, rereviewed: [] });
+    assert.deepEqual(discordPlan([], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {} });
+    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], [PAIR]), { due: false, told: true, rereviewed: [], toldAt: {} });
   });
   it("tells again after the stage went down (the mark goes with it)", () => {
-    assert.deepEqual(discordPlan([by(commentBody({ state: "down", reason: "PR が閉じた" }))], [PAIR]), { due: true, told: false, rereviewed: [] });
+    assert.deepEqual(discordPlan([by(commentBody({ state: "down", reason: "PR が閉じた" }))], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {} });
   });
   it("tells once over a comment from before #706, with no mark", () => {
-    assert.deepEqual(discordPlan([by(commentBody(up))], [PAIR]), { due: true, told: false, rereviewed: [] });
+    assert.deepEqual(discordPlan([by(commentBody(up))], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {} });
   });
   it("reads review:ui-ux, and the old name review:two-approvals too (#711)", () => {
     assert.equal(discordPlan([], ["staging", "review:ui-ux"]).due, true);
@@ -30,8 +30,8 @@ describe("discordPlan", () => {
     assert.equal(discordPlan([], ["staging", "ui-ux", "review:human"]).due, false);
   });
   it("never tells of a pull request without review:ui-ux, but keeps a mark it has", () => {
-    assert.deepEqual(discordPlan([], ["staging"]), { due: false, told: false, rereviewed: [] });
-    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], ["staging"]), { due: false, told: true, rereviewed: [] });
+    assert.deepEqual(discordPlan([], ["staging"]), { due: false, told: false, rereviewed: [], toldAt: {} });
+    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], ["staging"]), { due: false, told: true, rereviewed: [], toldAt: {} });
   });
   it("counts only the bot's own comment", () => {
     const copy = by(commentBody({ ...up, discord: true }), { login: "4rna-y", type: "User" });
@@ -48,15 +48,40 @@ describe("the mark in the comment", () => {
   it("carries the requests for changes asked again of (#740), and reads the mark with no value as none", () => {
     const body = commentBody({ ...up, discord: true, rereviewed: [30, 10, 30] });
     assert.match(body, /\n<!-- gasho-staging discord \{"rereviewed":\[10,30\]\} -->$/);
-    assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10, 30] });
-    assert.deepEqual(discordMarkOf(by(commentBody({ ...up, discord: true }))), { told: true, rereviewed: [] });
-    assert.deepEqual(discordPlan([by(body)], [PAIR]), { due: false, told: true, rereviewed: [10, 30] });
+    assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10, 30], toldAt: {} });
+    assert.deepEqual(discordMarkOf(by(commentBody({ ...up, discord: true }))), { told: true, rereviewed: [], toldAt: {} });
+    assert.deepEqual(discordPlan([by(body)], [PAIR]), { due: false, told: true, rereviewed: [10, 30], toldAt: {} });
     assert.doesNotMatch(commentBody({ ...up, rereviewed: [10] }), /discord/);
   });
+  it("carries when each reviewer was last told (#875), with the requests for changes or alone", () => {
+    const toldAt = { yu1sh: "2026-12-16T03:00:00Z", "4rna-y": "2026-12-15T03:00:00Z" };
+    const body = commentBody({ ...up, discord: true, rereviewed: [10], toldAt });
+    assert.match(body, /\n<!-- gasho-staging discord \{"rereviewed":\[10\],"told":\{"4rna-y":"2026-12-15T03:00:00Z","yu1sh":"2026-12-16T03:00:00Z"\}\} -->$/);
+    assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10], toldAt });
+    const alone = commentBody({ ...up, discord: true, toldAt: { yu1sh: "2026-12-16T03:00:00Z" } });
+    assert.match(alone, /\n<!-- gasho-staging discord \{"told":\{"yu1sh":"2026-12-16T03:00:00Z"\}\} -->$/);
+    assert.deepEqual(discordPlan([by(alone)], [PAIR]), { due: false, told: true, rereviewed: [], toldAt: { yu1sh: "2026-12-16T03:00:00Z" } });
+    assert.doesNotMatch(commentBody({ ...up, toldAt }), /discord/);
+  });
+  it("leaves out a time that does not read, or a name that is no GitHub login", () => {
+    const bad = `${commentBody(up)}\n<!-- gasho-staging discord {"told":{"yu1sh":"x","a":1,"Carol":"2026-12-16T03:00:00Z","b --":"2026-12-16T03:00:00Z","ok":"2026-12-16T03:00:00Z"}} -->`;
+    assert.deepEqual(discordMarkOf(by(bad)).toldAt, { ok: "2026-12-16T03:00:00Z" });
+    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {"told":[1]} -->`)).toldAt, {});
+    assert.match(commentBody({ ...up, discord: true, toldAt: { "x -->": "2026-12-16T03:00:00Z" } }), /\n<!-- gasho-staging discord -->$/);
+  });
+  it("is rewritten alone by withDiscordMark, the rest of the comment as it was", () => {
+    const c = by(commentBody({ ...up, discord: true, rereviewed: [10] }));
+    const body = withDiscordMark(c, [10], { yu1sh: "2026-12-16T03:00:00Z" });
+    assert.equal(body, commentBody({ ...up, discord: true, rereviewed: [10], toldAt: { yu1sh: "2026-12-16T03:00:00Z" } }));
+    assert.equal(withDiscordMark(by(commentBody(up)), [], {}), undefined);
+    assert.equal(withDiscordMark(by(commentBody({ state: "down", reason: "x" })), [], {}), undefined);
+    assert.equal(commentUrl(c), "https://stage.example/7/");
+    assert.equal(commentUrl(by(commentBody({ state: "down", reason: "x" }))), undefined);
+  });
   it("reads a value that does not parse as none, and nothing from a comment that is down", () => {
-    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {"rereviewed":[1,"x",2.5]} -->`)), { told: true, rereviewed: [1] });
-    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {oops} -->`)), { told: true, rereviewed: [] });
-    assert.deepEqual(discordMarkOf(by(`${commentBody({ state: "down", reason: "x" })}\n<!-- gasho-staging discord -->`)), { told: false, rereviewed: [] });
+    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {"rereviewed":[1,"x",2.5]} -->`)), { told: true, rereviewed: [1], toldAt: {} });
+    assert.deepEqual(discordMarkOf(by(`${commentBody(up)}\n<!-- gasho-staging discord {oops} -->`)), { told: true, rereviewed: [], toldAt: {} });
+    assert.deepEqual(discordMarkOf(by(`${commentBody({ state: "down", reason: "x" })}\n<!-- gasho-staging discord -->`)), { told: false, rereviewed: [], toldAt: {} });
   });
 });
 
@@ -136,6 +161,42 @@ describe("rereviewPlan", () => {
   });
 });
 
+describe("remindPlan", () => {
+  const T0 = Date.parse("2026-12-15T03:00:00Z");
+  const told = (ms: number) => markTime(ms);
+  const rv = (user: string, state: string, at: number, commit = HEAD): TimedReview => ({ user, state, commit, submittedAt: told(at) });
+  const base = { requested: ["yu1sh", "totosuki"], reviews: [] as TimedReview[], head: HEAD, toldAt: { yu1sh: told(T0), totosuki: told(T0) }, now: T0 + REMIND_AFTER };
+
+  it("reminds who has sent no review a day after Discord told them, and not before", () => {
+    assert.deepEqual(remindPlan(base), { due: ["yu1sh", "totosuki"], start: [] });
+    assert.deepEqual(remindPlan({ ...base, now: T0 + REMIND_AFTER - 1000 }), { due: [], start: [] });
+  });
+  it("leaves out who sent a review since: an approval of an older commit, a request for changes, a comment", () => {
+    for (const state of ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"]) {
+      assert.deepEqual(remindPlan({ ...base, reviews: [rv("YU1SH", state, T0 + 1000, "c".repeat(40))] }).due, ["totosuki"], state);
+    }
+  });
+  it("counts no review from before Discord told them, nor one still pending", () => {
+    assert.deepEqual(remindPlan({ ...base, reviews: [rv("yu1sh", "COMMENTED", T0 - 1000)] }).due, ["yu1sh", "totosuki"]);
+    assert.deepEqual(remindPlan({ ...base, reviews: [{ user: "yu1sh", state: "PENDING", commit: HEAD, submittedAt: null }] }).due, ["yu1sh", "totosuki"]);
+  });
+  it("leaves out who approved the head commit, and who is no longer asked", () => {
+    assert.deepEqual(remindPlan({ ...base, reviews: [rv("yu1sh", "APPROVED", T0 - 1000)] }).due, ["totosuki"]);
+    assert.deepEqual(remindPlan({ ...base, requested: ["totosuki"] }).due, ["totosuki"]);
+    assert.deepEqual(remindPlan({ ...base, requested: [] }), { due: [], start: [] });
+  });
+  it("starts the clock of who has no time in the mark, with no message", () => {
+    assert.deepEqual(remindPlan({ ...base, toldAt: { yu1sh: told(T0) } }), { due: ["yu1sh"], start: ["totosuki"] });
+    assert.deepEqual(remindPlan({ ...base, toldAt: {} }), { due: [], start: ["yu1sh", "totosuki"] });
+  });
+  it("reminds again a day after the reminder, while there is still no review", () => {
+    const toldAt = stamp(base.toldAt, ["YU1SH"], base.now);
+    assert.deepEqual(toldAt, { yu1sh: "2026-12-16T03:00:00Z", totosuki: "2026-12-15T03:00:00Z" });
+    assert.deepEqual(remindPlan({ ...base, toldAt, now: base.now + 1000 }).due, ["totosuki"]);
+    assert.deepEqual(remindPlan({ ...base, toldAt, now: base.now + REMIND_AFTER }).due, ["yu1sh", "totosuki"]);
+  });
+});
+
 describe("parseMentions", () => {
   it("reads name=id split by commas, spaces and new lines, names in any case", () => {
     const { ids, invalid } = parseMentions("Totosuki=123, yu1sh=456\n@4RNA-y=789\r\n");
@@ -211,6 +272,14 @@ describe("discordMessage", () => {
     assert.equal(m.content.length, DISCORD_LIMIT);
     assert.match(m.content, /…\n直した sub-issue：Gasho\.Web#1 <https:\/\/x\/1>\nステージ：.+\nPR：<.+>$/);
     assert.doesNotMatch(m.content, /@長/);
+  });
+  it("reminds a day later with the number, title, stage and pull request (#875)", () => {
+    const m = remindMessage({ ...base, reviewers: ["YU1SH", "carol"], ids: new Map([["yu1sh", "222"]]) });
+    assert.equal(m.content, "まだレビューされていません。レビューをお願いします：<@222> carol\n#630 画面を直す\nステージ：<https://stage.example/630/>\nPR：<https://github.com/4rtofl/Gasho.Epic/pull/630>");
+    assert.deepEqual(m.allowed_mentions, { parse: [], users: ["222"] });
+    const long = remindMessage({ ...base, title: "@長".repeat(2000), reviewers: ["a"] });
+    assert.equal(long.content.length, DISCORD_LIMIT);
+    assert.doesNotMatch(long.content, /@長/);
   });
   it("cuts a long title to fit Discord", () => {
     const m = discordMessage({ ...base, title: "長".repeat(3000), reviewers: ["a"], ids: new Map([["a", "1"]]) });
