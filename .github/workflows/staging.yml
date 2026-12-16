@@ -41,8 +41,18 @@
 # notice を出す。Discord への知らせ（#706）は、別の secret 2 つで、無くても上げるのは止めない：
 #   STAGING_DISCORD_WEBHOOK_URL：Discord のチャンネルの Webhook の URL。無いあいだは知らせず、notice を出す
 #   STAGING_DISCORD_MENTIONS：GitHub のユーザー名と Discord のユーザー ID の対応（totosuki=123…,yu1sh=456…）。無い人は名前で書く
-# どの job も、使った API の回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す（#966。scripts/lib/github.ts）。
+# どの job も、使った API の回数と残りを、トークン（GH_TOKEN_NAME。Gasho Triage App か、戻ったときは GITHUB_TOKEN）ごとに
+# ログと job の Summary に出す（#966。scripts/lib/github.ts）。
 # Webhook の URL と Discord のユーザー ID は、ログに出さない（対応の中の 5 桁以上の数字はすべて ::add-mask:: で伏せ、読めない組は位置だけ、失敗は HTTP のステータスだけを出す）。
+#
+# GitHub を読み書きするトークンは、Gasho Triage の App（#11）のもの（#965）。Actions のトークン（GITHUB_TOKEN）の API の
+# 上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って落ちていたため（#963）。ステータス `staging` を
+# 書くので、Commit statuses の権限がある Gasho Triage にする（Gasho Epic の App には無い）。トークンはこのリポジトリだけ。
+# トークンを作れないとき（App の権限が足りない・secret の TRIAGE_APP_PRIVATE_KEY が無い）は、落ちずに warning を出し、
+# GITHUB_TOKEN で続ける。job の permissions は、その戻り先のため。App が書くので、コメントの書き手は gasho-triage[bot] に
+# なる（戻ったときと #965 の前は github-actions[bot]。scripts/staging/plan.ts はどちらのコメントも bot のものと見る）。
+# App のトークンで付けたラベル `staging` では Staging build が動くので、staging-build.yml は bot の付けた `staging` では動かない。
+# Staging build の artifact を取るのだけは、GITHUB_TOKEN のまま（どちらの App にも Actions の権限が無い）
 name: Staging
 
 on:
@@ -59,7 +69,6 @@ permissions:
   contents: read
 
 env:
-  GH_TOKEN_NAME: GITHUB_TOKEN # GH_TOKEN がどのトークンか。scripts が、使った API の回数と残りと一緒に出す（#966）
   BUCKET: gasho-epic-staging # infra/staging/wrangler.jsonc の r2_buckets と同じ
   AWS_DEFAULT_REGION: auto
   AWS_REQUEST_CHECKSUM_CALCULATION: when_required
@@ -78,6 +87,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      # ここからは、App のトークンを作れなかったときの GITHUB_TOKEN のため（artifact の actions: read は、いつも使う）
       actions: read # Staging build の artifact を取る
       pull-requests: write # ラベル staging と、PR のコメント
       issues: write # ラベル staging（無ければ作る）
@@ -90,11 +100,25 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # GitHub を読み書きするトークン（#965。冒頭のトークンの説明）。作れなければ GITHUB_TOKEN で続ける
+      - id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+          permission-issues: write
+          permission-statuses: write
+      - if: steps.app.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。App の権限（Contents・Pull requests・Issues・Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       - id: plan
         run: node scripts/staging/main.ts plan "$PR" --label
         env:
           PR: ${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
       - id: keys
         env:
           R2_KEY: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
@@ -117,7 +141,8 @@ jobs:
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           BUILT: ${{ github.event.workflow_run.head_sha }}
           SHA: ${{ steps.plan.outputs.sha }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           RUN: ${{ github.event.workflow_run.html_url }}
         run: |
           if [ "$BUILT" != "$SHA" ]; then
@@ -135,6 +160,7 @@ jobs:
           name: staging-build
           path: build
           run-id: ${{ github.event.workflow_run.id }}
+          # ほかの実行の artifact を取るのは GITHUB_TOKEN のまま（#965。どちらの App にも Actions の権限が無い）
           github-token: ${{ github.token }}
       - if: steps.check.outputs.go == 'true'
         env:
@@ -145,7 +171,8 @@ jobs:
           R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
           NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
           URL: ${{ vars.STAGING_URL }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
         run: |
           set -euo pipefail
           # artifact は PR のコードが作ったもの：中身は動かさず、PR と sha が合うことだけ確かめて置く
@@ -163,7 +190,8 @@ jobs:
           PR: ${{ steps.plan.outputs.pr }}
           SHA: ${{ steps.plan.outputs.sha }}
           URL: ${{ vars.STAGING_URL }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
           DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
         run: node scripts/staging/main.ts comment "$PR" up "$SHA" "$URL"
@@ -179,7 +207,8 @@ jobs:
           R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
           NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
           URL: ${{ vars.STAGING_URL }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
         run: scripts/staging/teardown.sh "$PR" "$SHA" "$REASON"
 
   # Approve がそろった PR を破棄する（#611 が epic.yml で PR の本文に書いたあと）。取り消された・飛ばされた Epic のあとには動かない
@@ -204,10 +233,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # GitHub を読み書きするトークン（#965。冒頭のトークンの説明）。作れなければ GITHUB_TOKEN で続ける
+      - id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+          permission-statuses: write
+      - if: steps.app.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。App の権限（Contents・Pull requests・Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       - id: approved
         run: node scripts/staging/main.ts approved
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
       - if: steps.approved.outputs.prs != '[]'
         env:
           PRS: ${{ steps.approved.outputs.prs }}
@@ -216,7 +258,8 @@ jobs:
           R2_ENDPOINT: ${{ secrets.STAGING_R2_ENDPOINT }}
           NOTIFY: ${{ secrets.STAGING_NOTIFY_TOKEN }}
           URL: ${{ vars.STAGING_URL }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
         run: |
           set -euo pipefail
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$R2_ENDPOINT" ] || [ -z "$NOTIFY" ] || [ -z "$URL" ]; then
@@ -250,9 +293,21 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # GitHub を読み書きするトークン（#965。冒頭のトークンの説明）。作れなければ GITHUB_TOKEN で続ける
+      - id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - if: steps.app.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。App の権限（Contents・Pull requests）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       # 失敗しても warning だけで、終わりのコードは 0。Webhook の URL と Discord のユーザー ID はログに出さない（::add-mask::）
       - run: node scripts/staging/main.ts remind
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
           DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}

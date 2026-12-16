@@ -25,7 +25,20 @@ interface World {
   epicPull?: number;
   /** Merged at once when auto-merge is turned on (the required checks passed). */
   clean?: boolean;
+  /** The pull request's body: none by default. */
+  body?: string;
+  /** GitHub links no closing issue, as for a pull request whose base is not the default branch (#954). */
+  unlinked?: boolean;
+  /** How issueOrPullRequest answers for the numbers the body names: an issue under a parent with these labels, a pull request, or nothing. */
+  bodyIssues?: Record<number, { parent: number; labels: string[] } | "pull" | null>;
 }
+
+const parentNode = (number: number, labels: string[]) => ({
+  number,
+  repository: { nameWithOwner: "4rtofl/Gasho.Epic" },
+  labels: { nodes: labels.map((name) => ({ name })) },
+  subIssues: { totalCount: 1, nodes: [{ repository: { name: "Gasho.Hub" } }] },
+});
 
 /** A GitHub with one pull request (Gasho.Hub#7, closing Gasho.Hub#92 under Gasho.Epic#175), and what was asked of it. */
 function fake(w: World) {
@@ -67,6 +80,16 @@ function fake(w: World) {
         w.autoMergeBy = undefined;
         return {} as T;
       }
+      if (query.includes("issueOrPullRequest")) {
+        calls.push("issues");
+        const repository: Record<string, unknown> = {};
+        for (const [, n] of query.matchAll(/i(\d+): issueOrPullRequest/g)) {
+          const b = w.bodyIssues?.[Number(n)];
+          repository[`i${n}`] = b === "pull" ? { __typename: "PullRequest" } : b ? { __typename: "Issue", number: Number(n), repository: { nameWithOwner: REPO }, parent: parentNode(b.parent, b.labels) } : null;
+        }
+        return { repository } as T;
+      }
+      calls.push("pull");
       return {
         repository: {
           nameWithOwner: REPO,
@@ -79,18 +102,12 @@ function fake(w: World) {
             baseRefName: w.baseRef,
             headRefOid: w.head ?? HEAD,
             changedFiles: 1,
+            body: w.body ?? null,
             headRepository: { nameWithOwner: REPO },
             autoMergeRequest: w.autoMergeBy ? { enabledBy: { login: w.autoMergeBy } } : null,
-            closingIssuesReferences: {
-              totalCount: 1,
-              nodes: [
-                {
-                  number: 92,
-                  repository: { nameWithOwner: REPO },
-                  parent: { number: 175, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: w.labels.map((name) => ({ name })) }, subIssues: { totalCount: 1, nodes: [{ repository: { name: "Gasho.Hub" } }] } },
-                },
-              ],
-            },
+            closingIssuesReferences: w.unlinked
+              ? { totalCount: 0, nodes: [] }
+              : { totalCount: 1, nodes: [{ number: 92, repository: { nameWithOwner: REPO }, parent: parentNode(175, w.labels) }] },
           },
         },
       } as T;
@@ -195,5 +212,53 @@ describe("approveSubPr (#896, for #897)", () => {
     const { api, calls } = fake(w);
     assert.match(await approveSubPr(api, REPO, 7, HEAD, { parent: 175 }), /承認を待たない/);
     assert.ok(!calls.some((c) => c.includes("/statuses/")));
+  });
+});
+
+describe("the closing keywords of the body (#954)", () => {
+  it("holds a stacked sub PR that GitHub links to nothing, from Closes in its body (Mobile#80)", async () => {
+    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "出し直しです。\n\nCloses #69\n", bodyIssues: { 69: { parent: 851, labels: ["ui-ux", "bump:minor"] } }, epicPull: 852 };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.gate, { kind: "wait", parents: [851] });
+    assert.deepEqual(w.status, { state: "pending", description: "Epic の PR #852 の承認を待つ" });
+    assert.deepEqual(decision.closing.map((i) => i.number), [69]);
+    assert.ok(!calls.includes("enable"));
+  });
+  it("puts a pending back over the bot's own success on such a sub PR", async () => {
+    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "Closes 4rtofl/Gasho.Hub#69", bodyIssues: { 69: { parent: 851, labels: ["bump:minor"] } }, status: { state: "success", description: FREE_DESCRIPTION } };
+    const { api } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.equal(w.status?.state, "pending");
+  });
+  it("gives success to a stacked sub PR of an Epic that waits for nothing", async () => {
+    const w: World = { labels: [], baseRef: "feat/1-first", unlinked: true, body: "Fixes #69", bodyIssues: { 69: { parent: 851, labels: ["bump:patch"] } } };
+    const { api } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.gate, { kind: "free" });
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION });
+  });
+  it("takes what GitHub linked and what the body closes together: either one waiting makes it wait", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", body: "Closes #92\nCloses #69", bodyIssues: { 69: { parent: 851, labels: ["bump:minor"] } } };
+    const { api } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.closing.map((i) => i.number), [92, 69]);
+    assert.deepEqual(decision.gate, { kind: "wait", parents: [851] });
+  });
+  it("asks nothing more of a pull request into main whose body closes only what GitHub linked", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", body: "Closes #92\n\n`Closes #5` と書く" };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.ok(!calls.includes("issues"));
+    assert.deepEqual(decision.closing.map((i) => i.number), [92]);
+    assert.equal(w.autoMergeBy, "gasho-triage");
+  });
+  it("leaves out a number that is a pull request or no issue, as GitHub closes neither", async () => {
+    const w: World = { labels: [], baseRef: "feat/1-first", unlinked: true, body: "Closes #79\nCloses #1000", bodyIssues: { 79: "pull", 1000: null } };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.equal(calls.filter((c) => c === "issues").length, 1);
+    assert.deepEqual(decision.closing, []);
+    assert.deepEqual(decision.gate, { kind: "free" });
   });
 });

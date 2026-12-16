@@ -7,14 +7,15 @@
 //
 //   node scripts/stable/main.ts [file]   check file (stable.json by default); exits 1 with what is wrong
 //
-// Environment: GH_TOKEN (any token that reads public repositories; GITHUB_TOKEN in CI), GH_TOKEN_NAME (which token it
-// is, for the usage line), optionally STABLE_MAIN (the branch of Gasho.Epic epic must be on, main by default).
+// Environment: GH_TOKEN (any token that reads public repositories; in CI, the Gasho Epic App's with contents to read,
+// #965, or GITHUB_TOKEN while that cannot be made, as on a pull request from a fork), GH_TOKEN_NAME (which token it is,
+// for the usage line), optionally STABLE_MAIN (the branch of Gasho.Epic epic must be on, main by default).
 // GITHUB_STEP_SUMMARY gets the result, and the API requests made and what was left of the limit (#966).
 //
 // The apps' tags and their history come over git, not the REST API (#966): finding the release out at an old gitlink
 // compares it with every newer release (77 of the 93 requests of a run on 2026-12-16), and CI runs this on every push to
-// a pull request, with the token every workflow of Gasho.Epic shares (#963). Git reads the public repositories without
-// that limit. If git fails, the check reads them through the API as before.
+// a pull request. Git reads the public repositories without the API's limit. If git fails, the check reads them through
+// the API as before.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";

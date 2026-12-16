@@ -9,7 +9,11 @@
 // The status `epic-approved` (#896) is read and written with its own client (statuses), so that the auto-merge goes on as
 // before while the token cannot write commit statuses: then a pull request that waits for nothing goes on, and a sub PR
 // of an Epic that waits for an approval stays held, as it would with the status pending.
+//
+// The issues a pull request closes are those GitHub linked and those its body's closing keywords name (#954): GitHub
+// links none for a pull request whose base is not the default branch, a sub PR stacked on another one's branch (#894).
 
+import { closesIn } from "../lib/closing.ts";
 import { isStatus, type GitHub } from "../lib/github.ts";
 import {
   approvedDescription,
@@ -69,7 +73,7 @@ export interface Decision {
   step: Step;
 }
 
-async function load(api: GitHub, repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number; changedFiles: number }> {
+async function load(api: GitHub, repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number; changedFiles: number; body: string | null }> {
   const [owner, name] = repo.split("/");
   const data = await api.graphql<any>(
     `query($owner: String!, $name: String!, $number: Int!) {
@@ -77,18 +81,14 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
         nameWithOwner
         defaultBranchRef { name }
         pullRequest(number: $number) {
-          id number state isDraft baseRefName headRefOid changedFiles
+          id number state isDraft baseRefName headRefOid changedFiles body
           headRepository { nameWithOwner }
           autoMergeRequest { enabledBy { login } }
           closingIssuesReferences(first: ${MAX_CLOSING}) {
             totalCount
             nodes {
               number repository { nameWithOwner }
-              parent {
-                number repository { nameWithOwner }
-                labels(first: 100) { nodes { name } }
-                subIssues(first: 100) { totalCount nodes { repository { name } } }
-              }
+              ${PARENT}
             }
           }
         }
@@ -113,22 +113,56 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
       autoMerge: p.autoMergeRequest != null,
       autoMergeBy: p.autoMergeRequest?.enabledBy?.login,
     },
-    closing: p.closingIssuesReferences.nodes.map(
-      (i: any): ClosingIssue => ({
-        repo: i.repository.nameWithOwner,
-        number: i.number,
-        parentRepo: i.parent?.repository?.nameWithOwner ?? null,
-        parentNumber: i.parent?.number,
-        parent: i.parent && {
-          labels: i.parent.labels.nodes.map((l: any) => l.name),
-          subRepos: i.parent.subIssues.nodes.map((s: any) => s.repository.name),
-          total: i.parent.subIssues.totalCount,
-        },
-      }),
-    ),
+    closing: p.closingIssuesReferences.nodes.map(closingIssue),
     closingTotal: p.closingIssuesReferences.totalCount,
     changedFiles: p.changedFiles,
+    body: p.body ?? null,
   };
+}
+
+/** What the queries read of a closing issue's parent. */
+const PARENT = `parent {
+                number repository { nameWithOwner }
+                labels(first: 100) { nodes { name } }
+                subIssues(first: 100) { totalCount nodes { repository { name } } }
+              }`;
+
+const closingIssue = (i: any): ClosingIssue => ({
+  repo: i.repository.nameWithOwner,
+  number: i.number,
+  parentRepo: i.parent?.repository?.nameWithOwner ?? null,
+  parentNumber: i.parent?.number,
+  parent: i.parent && {
+    labels: i.parent.labels.nodes.map((l: any) => l.name),
+    subRepos: i.parent.subIssues.nodes.map((s: any) => s.repository.name),
+    total: i.parent.subIssues.totalCount,
+  },
+});
+
+/**
+ * The issues the body closes (scripts/lib/closing.ts) that GitHub did not link (#954): all of them when the base is not
+ * the default branch, as GitHub links none then. One query for them all, none when there are none; a number that is a
+ * pull request, or no issue at all, is left out, as GitHub would not close it. Past MAX_CLOSING, the rest are counted
+ * (more) and not read.
+ */
+async function bodyClosing(api: GitHub, repo: string, body: string | null, linked: ClosingIssue[]): Promise<{ issues: ClosingIssue[]; more: number }> {
+  const numbers = closesIn(body, repo).filter((n) => !linked.some((i) => i.repo === repo && i.number === n));
+  if (numbers.length === 0) return { issues: [], more: 0 };
+  const read = numbers.slice(0, MAX_CLOSING);
+  const [owner, name] = repo.split("/");
+  const data = await api.graphql<any>(
+    `query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        ${read.map((n) => `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { number repository { nameWithOwner } ${PARENT} } }`).join("\n        ")}
+      }
+    }`,
+    { owner, name },
+  );
+  const issues = read.flatMap((n) => {
+    const i = data.repository?.[`i${n}`];
+    return i?.__typename === "Issue" ? [closingIssue(i)] : [];
+  });
+  return { issues, more: numbers.length - read.length };
 }
 
 /** How many status checks the rulesets require on the branch. */
@@ -187,7 +221,13 @@ export async function setEpicApproved(api: GitHub, repo: string, sha: string, st
 
 /** Works out what the bot does about the pull request, writing nothing. */
 export async function decide(c: Clients, repo: string, number: number): Promise<Decision> {
-  const { pr, closing, closingTotal, changedFiles } = await load(c.api, repo, number);
+  const loaded = await load(c.api, repo, number);
+  const { pr, changedFiles } = loaded;
+  // What GitHub linked and what the body closes, together (#954): a sub PR stacked on another one's branch has nothing
+  // linked, and either side naming a sub-issue of an Epic that waits makes it wait
+  const fromBody = await bodyClosing(c.api, repo, loaded.body, loaded.closing);
+  const closing = [...loaded.closing, ...fromBody.issues];
+  const closingTotal = loaded.closingTotal + fromBody.issues.length + fromBody.more;
   // Only Gasho.Epic keeps files out of auto-merge (#866), so only its pull requests' files are read.
   const changed = pr.baseRepo === EPIC_REPO ? await files(c.api, repo, number, changedFiles) : undefined;
   const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing);

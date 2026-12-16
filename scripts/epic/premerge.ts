@@ -20,8 +20,15 @@
 //   point at the merge commits on main, as before, and `epic-acceptance` passes (mergedGate). It never passes while a
 //   submodule points at a sub PR's head, whatever else passes.
 //
+// GitHub links a pull request's Closes to its sub-issue only when the base is the default branch (#954): a stacked sub
+// PR is found from the pull requests that mention the sub-issue (SubIssue.mentioned), whose bodies are read here
+// (bodiesQuery) for a parent that waits for an approval, and counted when their closing keywords name the sub-issue
+// (stackedOf, with scripts/lib/closing.ts). A sub-issue mentioned more often than was read waits: one of its sub PRs may
+// be among those not read.
+//
 // No GitHub here: main.ts does the reading and writing. Tested in premerge.test.ts.
 
+import { closesIn } from "../lib/closing.ts";
 import { EPIC_APPROVED } from "../sub-pr/run.ts";
 import { OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
 
@@ -66,6 +73,52 @@ export function openPullsOf(subs: SubIssue[]): OpenPull[] {
   for (const s of subs) {
     if (!counts(s)) continue;
     for (const p of s.pulls ?? []) if (p.repo === s.repo && !out.some((o) => o.repo === p.repo && o.number === p.number)) out.push(p);
+  }
+  return out;
+}
+
+// ---- The stacked sub PRs GitHub does not link (#954) ----
+
+/** The pull requests that mention an open sub-issue that counts, and may close it from their body, each once. */
+export function mentionedOf(subs: SubIssue[]): OpenPull[] {
+  const out: OpenPull[] = [];
+  for (const s of subs) {
+    if (!counts(s)) continue;
+    for (const p of s.mentioned ?? []) if (p.repo === s.repo && !out.some((o) => o.repo === p.repo && o.number === p.number)) out.push(p);
+  }
+  return out;
+}
+
+/** One GraphQL query for the bodies of the pull requests (mentionedOf). */
+export function mentionedQuery(pulls: OpenPull[]): string {
+  const repos = [...new Set(pulls.map((p) => p.repo))].filter((r) => NAME.test(r));
+  const parts = repos.map((repo, i) => {
+    const prs = pulls.filter((p) => p.repo === repo && Number.isInteger(p.number)).map((p) => `p${p.number}: pullRequest(number: ${p.number}) { number body }`);
+    return `r${i}: repository(owner: "${OWNER}", name: "${repo}") { ${prs.join(" ")} }`;
+  });
+  return `query StackedBodies {\n    ${parts.join("\n    ")}\n  }`;
+}
+
+/** Reads the answer to mentionedQuery: each body by `<repo>#<number>`, none for a pull request that is gone. */
+export function parseMentioned(data: any, pulls: OpenPull[]): Map<string, string> {
+  const repos = [...new Set(pulls.map((p) => p.repo))].filter((r) => NAME.test(r));
+  const out = new Map<string, string>();
+  for (const p of pulls) {
+    const node = data?.[`r${repos.indexOf(p.repo)}`]?.[`p${p.number}`];
+    if (node && node.number === p.number) out.set(key(p), String(node.body ?? ""));
+  }
+  return out;
+}
+
+/**
+ * The sub-issue's pull requests with the stacked ones (#954): pulls, then each mentioned pull request whose body closes
+ * it, by `#N` or `owner/<its repository>#N`. What GitHub linked stays, whatever the body says.
+ */
+export function stackedOf(s: SubIssue, bodies: Map<string, string>): OpenPull[] {
+  const out = [...(s.pulls ?? [])];
+  for (const p of s.mentioned ?? []) {
+    if (p.repo !== s.repo || out.some((o) => o.repo === p.repo && o.number === p.number)) continue;
+    if (closesIn(bodies.get(key(p)), `${OWNER}/${s.repo}`).includes(s.number)) out.push(p);
   }
   return out;
 }
@@ -170,6 +223,7 @@ export function readinessOf(subs: SubIssue[], stacks: Stack[], heads: Map<string
     const v = classify(s);
     if (v.kind !== "open") return { kind: v.kind };
     const pulls = (s.pulls ?? []).filter((p) => p.repo === s.repo);
+    if (s.mentionsCut) return { kind: "waiting", why: `${OWNER}/${s.repo}#${s.number} を参照する PR と Issue が多く、積んだ sub PR を読み切れない`, pulls };
     if (pulls.length === 0) return { kind: "waiting", why: "sub PR がまだ無い", pulls };
     const st = stacks.find((x) => x.repo === s.repo);
     if (st?.problem) return { kind: "waiting", why: st.problem, pulls };
