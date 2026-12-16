@@ -177,6 +177,7 @@ import {
   autoMergeStep,
   branchOf,
   bumpOf,
+  CHUSAI_SKIP_LABEL,
   classify,
   clip,
   closedBotPull,
@@ -550,6 +551,23 @@ async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: 
   if (!labels.includes(want)) await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [want] });
   for (const other of others) await takeOff(pr, other);
   console.log(`labeled #${pr.number} ${want}`);
+}
+
+let chusaiLabelMade: Promise<void> | undefined;
+/**
+ * Puts chusai:skip on the pull request when it is not on (#905), making the label when the repository has none yet.
+ * Every run, not only when it opens one: a person may take it off, and the pull requests opened before #905 have none.
+ */
+async function skipChusai(pr: Pull, dryRun: boolean) {
+  if ((pr.labels ?? []).some((l) => l.name === CHUSAI_SKIP_LABEL.name)) return;
+  if (dryRun) return console.log(`would label #${pr.number} ${CHUSAI_SKIP_LABEL.name}`);
+  await (chusaiLabelMade ??= (async () => {
+    if (await labelExists(CHUSAI_SKIP_LABEL.name)) return;
+    await app.rest("POST", `${REPO}/labels`, CHUSAI_SKIP_LABEL);
+    console.log(`made the label ${CHUSAI_SKIP_LABEL.name}`);
+  })());
+  await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [CHUSAI_SKIP_LABEL.name] });
+  console.log(`labeled #${pr.number} ${CHUSAI_SKIP_LABEL.name}`);
 }
 
 /** Takes a label off the pull request; one taken off already is fine. */
@@ -1208,6 +1226,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     console.log(`updated ${open.html_url}`);
   }
   if (!pr || !headSha) return; // a dry run for a parent with no pull request yet
+  // First, so that Chusai's run on a push to main right after the opening finds it on.
+  await skipChusai(pr, dryRun);
 
   // Out of draft once every sub-issue is on main (or ready, for a parent that waits for an approval, #897), unless held
   // (#180).

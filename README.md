@@ -47,6 +47,7 @@ bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分�
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
+| PR に main を取り込み、衝突を直す（Chusai。`epic/` のブランチの PR は扱わない） | [`chusai.yml`](.github/workflows/chusai.yml)（[4rtofl/Chusai](https://github.com/4rtofl/Chusai) の workflow を呼ぶ。検証のコマンドは [`.github/chusai.json`](.github/chusai.json)） | chusai-bot | `CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`（Org のもの） |
 
 ## Issue のラベル
 
@@ -223,6 +224,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。この bot が、人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけです。Gasho.Epic の sub PR は、上の「sub PR の自動マージ」でマージされます（#866）。ほかの PR は、今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
+- bot は、PR にラベル `chusai:skip` を付けます（#905）。Chusai（[`chusai.yml`](.github/workflows/chusai.yml)）が main を取り込んで push しても、bot が次に作り直すと消えるので、Chusai はこのラベルの PR を扱いません。PR を開いた直後に付け、外されていれば、bot が動くたびに付け直します。`epic/` のブランチの PR のイベント（開いた・push した など）では、`chusai.yml` の job は動きません
 - bot は、API の上限（1 時間に 5,000 回）に当たらないよう、動いたきっかけに関わる親だけを作り直します（#91）。親の Issue が変わったときはその親（と、それがつながる親）、sub-issue の知らせではその sub-issue の親、`epic/<n>` の PR の CI が終わったとき・レビューが付いたとき・`hold` を付け外ししたときは親 n、main が進んだときは PR が開いている親です。すべての親を作り直すのは、10 分ごとの見直しと、手で動かしたときだけです
 - GitHub には、sub-issue を親につないだとき・外したときに動くきっかけがありません。Issue を親につないだとき（取りかかる人が sub-issue を立ててつないだときも）は、bot が 10 分ごとにすべての親を見直して拾います（Cloudflare の Worker が、10 分ごとに「Epic」を起動します。[`infra/release-trigger`](infra/release-trigger)）。すぐにやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべての親）
 - bot は、使った API の回数と残りの回数を、実行のログと Summary に出します。API の上限に当たったときは、その時点で作り直しを止め、終えなかった親を出して成功で終えます。残りは、次の 10 分ごとの見直しが作り直します

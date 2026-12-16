@@ -75,6 +75,13 @@ export function parentOfBranch(ref: string): number | undefined {
 /** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
 export const HOLD_LABEL = "hold";
 
+/**
+ * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json
+ * keeps the default). The bot puts it on every Epic pull request (#905): it builds epic/<n> again from main every run, so
+ * a merge Chusai pushed there would be dropped.
+ */
+export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
+
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
 

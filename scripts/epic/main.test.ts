@@ -15,7 +15,7 @@ import { describe, it } from "node:test";
 import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS } from "./pair.ts";
-import { MARKER } from "./plan.ts";
+import { CHUSAI_SKIP_LABEL, MARKER } from "./plan.ts";
 import { REVERT_PARENT, REVERT_SUB_ISSUES } from "./revert.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
@@ -165,11 +165,15 @@ function fake(o: {
    * sub PRs (headsQuery), and the rules of Gasho.Hub's main (`ci` required by default).
    */
   premerge?: { heads?: unknown; rules?: Reply };
+  /** The pull request has no chusai:skip on (#905): it has by default. */
+  noChusaiSkip?: boolean;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
   const queries: string[] = [];
   const pull: Record<string, any> | undefined = o.pull && { number: 9, state: "open", title: "t", body: "", merged_at: null, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/9`, node_id: "PR_9", labels: [], requested_reviewers: [], user: { login: "gasho-epic[bot]", type: "Bot" }, head: { sha: NEW, ref: "epic/x", repo: { full_name: "4rtofl/Gasho.Epic" } }, ...o.pull };
+  // An open pull request has chusai:skip on from the bot's earlier runs (#905), unless the test says otherwise
+  if (pull && !o.noChusaiSkip) pull.labels = [...pull.labels, { name: CHUSAI_SKIP_LABEL.name }];
   const route: Route = (req, path, body) => {
     const json = body ? JSON.parse(body) : undefined;
     if (req.method !== "GET" && path !== "/graphql") writes.push({ method: req.method ?? "", path, body: json });
@@ -355,6 +359,29 @@ describe("main.ts", () => {
     assert.match(r.stdout, /auto-merge of #9: left as it is \(Draft である\)/);
     // No sub-issues to read: the only GraphQL request is the one about auto-merge
     assert.equal(r.asked.filter((a) => a === "POST /graphql").length, 1);
+  });
+
+  it("puts chusai:skip on the pull request it opens before anything else, and on an open one without it (#905)", async () => {
+    const body = "### 背景\n\nb\n\n### 変更の大きさ\n\npatch（直す・整える。版の z を上げる）\n\n### UI/UX の変更\n\nなし";
+    const gh = fake({ parents: [issue(73, [], 0, body)], subs: [] });
+    const r = await run("issues", { action: "opened", issue: { ...issue(73, [], 0, body), parent_issue_url: null } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const writes = gh.asked().map((w) => `${w.method} ${w.path}`);
+    const opened = writes.indexOf(`POST ${EPIC}/pulls`);
+    assert.deepEqual(writes.slice(opened + 1, opened + 3), [`POST ${EPIC}/labels`, `POST ${EPIC}/issues/9/labels`]);
+    assert.deepEqual(gh.posted(`${EPIC}/labels`), [CHUSAI_SKIP_LABEL]);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["chusai:skip"] }]);
+
+    const without = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("OPEN")], pull: { draft: true }, noChusaiSkip: true, repoLabels: ["chusai:skip"] });
+    const w = await run("workflow_dispatch", { inputs: { issue: "73" } }, without.route);
+    assert.equal(w.code, 0, w.stderr);
+    assert.deepEqual(without.posted("/issues/9/labels"), [{ labels: ["chusai:skip"] }]);
+    assert.deepEqual(without.posted(`${EPIC}/labels`), [], "the label is there already");
+
+    const already = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("OPEN")], pull: { draft: true } });
+    const a = await run("workflow_dispatch", { inputs: { issue: "73" } }, already.route);
+    assert.equal(a.code, 0, a.stderr);
+    assert.deepEqual(already.posted("/issues/9/labels"), []);
   });
 
   it("opens its own pull request past one a person opened on epic/<n> and closed (#68, #69)", async () => {
