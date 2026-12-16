@@ -251,17 +251,17 @@ submodule は、追加したときや最後に更新したときのコミット�
 親の Issue にラベル `ui-ux`（UI/UX の変更がある。Issue のテンプレートの申告で bot が付ける。「[Issue のラベル](#issue-のラベル)」）がある Epic の PR は、レビューの振り分け（`review:auto`・`review:human`）をせず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve でマージします（#611・#619・#711・#887。中身は [`scripts/epic/pair.ts`](scripts/epic/pair.ts)）。UI/UX の変わる PR を、マージの前に人が触って確かめるためです。
 
 - `bump:*` によりません。`bump:patch` でも Approve を待ちます
-- sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が PR にラベル `review:ui-ux` を付け（無ければ作ります。`review:auto`・`review:human` が付いていれば外します）、PR の本文に節「レビュー（UI/UX の変更）」を出します
+- sub-issue がすべて main に入ると（承認の要る Epic では、sub-issue のすべてに、そろったマージ前の sub PR があると。上の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」。bot が Draft を外すとき）、bot が PR にラベル `review:ui-ux` を付け（無ければ作ります。`review:auto`・`review:human` が付いていれば外します）、PR の本文に節「レビュー（UI/UX の変更）」を出します
 - 待つ人数は、`scripts/epic/pair.ts` の `NEEDED` です（#711 で 2 から 1 にしました）。ラベルの名前と節の見出しには人数を入れないので、人数を変えても変わりません
 - ラベルは、#711 までは `review:two-approvals` でした。bot は、`review:ui-ux` がまだ無く `review:two-approvals` があると、作る代わりに `review:two-approvals` の名前を `review:ui-ux` に変えます（色はそのまま、説明は今の人数に）。名前を変えると、付いている PR がすべて一度に変わるので、検証ステージ（Discord の知らせ）は古い名前の PR を見落としません。両方が付いた PR からは、bot が次に見直したときに `review:two-approvals` を外します。検証ステージは、古い名前も `review:ui-ux` と同じに読みます
 - bot は、レビューから除く人を決めます（#887）。親の Issue に Assign された人です（bot は除きません）。Assign が無ければ、親の Issue を立てた人（起票者）です。起票者が bot なら、誰も除きません。除くと Org の人が誰も残らない（全員が Assign されている）ときも、誰も除きません
 - bot は、除いた残りの Org の人からランダムに 1 人を選び、その人にだけレビューを依頼します（#887）。今の中身にその人がもうレビューしていれば、依頼し直しません
-  - 選んだ人は、PR の本文の隠しコメント（下の `gasho-epic-two-approvals` の `reviewer`）に書きます。10 分ごとの見直しや head の更新では選び直さず、同じ人に依頼します。sub-issue が足されて sub-issue がすべて main に入った状態でなくなっても、本文に残します
+  - 選んだ人は、PR の本文の隠しコメント（下の `gasho-epic-two-approvals` の `reviewer`）に書きます。10 分ごとの見直しや head の更新では選び直さず、同じ人に依頼します。sub-issue が足されて、sub-issue がそろった状態でなくなっても、本文に残します
   - 選び直すのは、選んだ人が除く人になった（Assign された）ときと、Org の人でなくなったときだけです
   - 選んだとき（はじめて選ぶときと選び直すとき）は、ほかの Org の人に出ているレビューの依頼を取り消します。#887 より前に 2 人に依頼した PR では、依頼済みの人から選びます。選んだあとに人が出した依頼は取り消しません
 - `epic-acceptance` は、除いた人以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります。依頼した人でなくても数えます。自動マージは有効にしておくので、通るとマージされます
   - 除いた人の Approve は数えません（Epic の PR を開くのは bot なので、GitHub はその人の Approve を止めません。bot が数えません）。誰も除かないときは、Org の人の誰の Approve も数えます
-  - main が進んで bot がコミットを作り直しても、中身（main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します（#745）
+  - main が進んで bot がコミットを作り直しても、中身（sub PR ごとの差分の組。#897 より前は、main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前のコミットへの Approve を数えます。Chusai が衝突せずに main を取り込んだだけなら中身は変わらず、衝突を解いて差分が変わると変わります。中身が変わったら、Approve し直します（#745）
   - Changes requested を付けた Org の人がいると（除いた人も含みます）、その人が Approve し直すまで通りません
 - Org の人は、Org 4rtofl のメンバー（`orgs/4rtofl/members` の全ページ）から bot を除いた人です（#644）。Gasho Epic の App に Organization permissions の Members（Read-only）があれば、メンバーであることを公開していない人も入ります。レビューの `author_association` は使いません（Org の非公開メンバーは、見る側によって `MEMBER` と出ないことがあるため）。依頼先も、数える人も、この 1 つの集合から決めます
   - App にまだ Members の権限が無く、Members の読み取りだけのトークン（`epic.yml` の `MEMBERS_TOKEN`）を作れなかったときと、メンバーの一覧を読めない（403・404）ときは、前の読み方に戻ります：Gasho.Epic の collaborators（`affiliation=all`）から、outside collaborators（`affiliation=outside`）と bot を除いた人です。この一覧には、公開していないメンバーが出ないことがあります（#630）。bot は動きを止めず、ログと workflow の notice で「Members の読み取りが無いので、公開していないメンバーを数えられない」と知らせます。Members の権限の無いトークンでは、メンバーの一覧を読みません（公開しているメンバーだけが 200 で返り、取りこぼしに気づけないため）。ほかの失敗（API の上限・5xx・ネットワーク）は、bot のほかの読み取りと同じく、戻さずに扱います（上限なら止めて次の補いに任せ、ほかは実行を落とす）
@@ -284,7 +284,7 @@ sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`r
 
 - 対象は、`ui-ux` のある親のすべての Epic の PR です。上の、sub-issue がすべて Gasho.GPUI にある親（`review:ui-ux` の Approve を待たない親）も入ります。`ui-ux` の無い親は、今までと変わりません
 - 画面を変えた sub PR は、本文に画像（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR は、本文に `画面の変更：なし` の行を書きます（`画面の変更: なし`・`- 画面の変更：なし`・`` `画面の変更：なし` `` のような書き方も読みます）。コードブロック・`` ` `` の中・HTML のコメントの中は読みません
-- bot が読むのは、sub-issue を閉じて main に入った sub PR です。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。決まりが入った時刻は、`scripts/epic/shots.ts` が入った main のいちばん古いコミット（`SHOTS_FILE` を変えた直近 100 件のうち）の日時で、bot が 1 回の実行で 1 度だけ読みます。それより前にマージされた sub PR は、節に「数えない sub PR」として名前だけ出ます
+- bot が読むのは、sub-issue を閉じて main に入った sub PR と、承認の要る Epic（上の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）のマージ前の sub PR です（#897）。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。決まりが入った時刻は、`scripts/epic/shots.ts` が入った main のいちばん古いコミット（`SHOTS_FILE` を変えた直近 100 件のうち）の日時で、bot が 1 回の実行で 1 度だけ読みます。それより前にマージされた sub PR は、節に「数えない sub PR」として名前だけ出ます
 - PR の本文の節「スクリーンショット」に、sub PR ごとの画像を並べます。bot は、https の画像だけを、URL・alt・width を取り出して `<img>` に書き直して出します（1 つの sub PR につき 10 枚まで。ほかは枚数だけ出します）。画像の中身（本当にその画面か、新しいか）は見ません。見るのはレビューする人です
 - 画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあると、sub-issue がすべて main に入っても、`epic-acceptance` は failure になり、説明にその sub PR が出ます。Approve など、ほかの条件はそのままで、そろっていても通りません。節には、その sub PR の名前と直し方が出ます
 - sub PR の本文は、マージのあとでも直せます。bot は、読んだ中身を PR の本文の隠しコメント `<!-- gasho-epic-shots {...} -->` に残します。足りない sub PR があるあいだは、head が変わらなくても、作り直すたびに（10 分ごとの見直しでも）その sub PR の本文を読み直すので、直すと次の作り直しで止めが外れます。すべてそろったら、今までどおり head か数える sub PR が変わったときだけ読み直します（#90）。読むのは GraphQL の 1 回で、数える sub PR の本文をまとめて読みます
