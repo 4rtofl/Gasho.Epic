@@ -43,7 +43,7 @@ bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分�
 | bot | ワークフロー | App | secret |
 |---|---|---|---|
 | Issue のラベル（label・sync） | [`triage.yml`](.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| sub PR の自動マージ | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| sub PR の自動マージとステータス `epic-approved`（Commit statuses の権限が要る。#896） | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
@@ -105,7 +105,7 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 
 レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの submodule の更新の PR（`epic/<親の番号>`。下の「bot が更新する」）でまとめてします（#175）。sub PR は、必須のチェックが通ると、人が見ずにマージされます（#180）。中身は [`.github/workflows/sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。このリポジトリ（Gasho.Epic）では [`.github/workflows/sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が、自分の PR（bot の `epic/` のブランチのものを除く）で呼びます（#866）。
 
-- 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、このリポジトリの親につながった sub-issue のものです。`bump:*` は問いません。ほかの PR は、人が見てマージします
+- 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、このリポジトリの親につながった sub-issue のものです。`bump:*` は問いません。ただし、承認の要る Epic の sub PR は、その Epic の PR が承認されるまで待ちます（下の「[承認の要る Epic の sub PR](#承認の要る-epic-の-sub-prepic-approved)」）。ほかの PR は、人が見てマージします
 - 対象なら、bot（Gasho Triage）が自動マージを有効にします。必須のチェックが通るとマージされ、閉じた sub-issue から、下の submodule の更新に進みます。チェックが落ちればマージされません。チェックがもう通っていれば、すぐにマージします
 - 本文の書き換えなどで対象でなくなると、bot は自分が有効にした自動マージを外します。人が有効にした自動マージには触りません
 - 既定のブランチのルールセットに必須のチェックが無いと、有効にしたとたんに CI を待たずにマージされるので、対象にしません（#33）
@@ -114,6 +114,31 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 - Claude は呼びません。Approve も必須にしません。ルールセットは 1 つ（PR と必須のチェック）のままで、bot はバイパスしません
 - sub PR を止めたいときは、Draft にするか、自動マージを外します（bot は、push や本文の書き換え、Ready for review で動いたときに、また有効にします）
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>` で、対象かどうかと、bot がすることが見られます（何も書き換えません）
+
+### 承認の要る Epic の sub PR（`epic-approved`）
+
+承認の要る Epic の sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（#894・#896）。main には承認済みのものしか無くなるので、15 分ごとのリリースに承認前の中身が出ません。
+
+- 承認の要る Epic は、Epic の PR が承認を求めるものです：親の Issue が `bump:minor`・`bump:major`（`bump:*` が無いものも）か、`ui-ux` のもの。`ui-ux` でも sub-issue がすべて Gasho.GPUI にある親は、`bump:*` で決めます（#677）。判定は [`scripts/lib/epic-approval.ts`](scripts/lib/epic-approval.ts) の 1 か所にあり、Epic の bot も同じものを使います
+- bot（Gasho Triage）は、PR が動くたびに、PR の head にコミットのステータス `epic-approved` を付けます
+  - 承認の要る Epic の sub PR（閉じる Issue のどれかの親が、承認の要る Epic のもの）：pending（「Epic の PR #N の承認を待つ」）。必須のチェックが通っても、自動マージを有効にしません。bot が前に有効にした自動マージは外します。新しく pending を付けたとき（Chusai が main を取り込んで head が変わったときなど）は、Gasho.Epic に `sub-issue-changed` を送り、Epic の bot を待たせずに動かします
+  - それ以外の PR（承認の要らない Epic の sub PR、sub PR でない PR）：すぐ success（「Epic の PR の承認は要らない」）。自動マージは今までどおりです
+  - Gasho.Epic の PR には付けません。Gasho.Epic の main は、gitlink のほかはリリースに出ないためです（#866 の sub PR も関門の対象にしません）
+- success にするのは Epic の bot だけです。Epic の PR が今の中身で承認されると、Epic の bot が、その Epic の sub PR の head に success（「Epic の PR #N が承認された」）を付け、sub PR を見直させます（[`scripts/sub-pr/run.ts`](scripts/sub-pr/run.ts) の `approveSubPr`）。base が main の sub PR は、そこで自動マージが有効になります。承認が外れたとき（中身が変わった、Request changes）に pending に戻すのも Epic の bot です（#897）。sub PR の bot は、Epic の bot の success を上書きしません。自分が付けた「承認は要らない」の success だけは、親の `bump:*` が変わって承認が要るようになったとき、pending に戻します
+- 積んだ sub PR（同じ Epic の同じリポジトリで、base が前の sub PR のブランチのもの）にも、base によらず同じステータスを付けます。ただ、base が main でないあいだは、自動マージを有効にしません（有効にすると、下の sub PR のブランチへマージされ、sub-issue が閉じないため）。下の sub PR が main に入り、GitHub が base を main に付け替えると（`pull_request` の `edited`）、bot が見直して自動マージを有効にします
+- ステータスを書くには、Gasho Triage の App に Commit statuses（Read and write）の権限が要ります。ワークフローは、その権限だけのトークンを別に作り、作れないときも止まりません。権限が無いあいだは、`epic-approved` を付けず、承認の要らない PR は今までどおり自動でマージし、承認の要る Epic の sub PR は自動マージを有効にしません（job の summary に「付けられない」と出ます）
+- 各リポジトリのルールセットが `epic-approved` を必須のチェックにすると（#894 の 3〜8 つめの作業）、人のマージも承認まで止まります。必須にする前に、開いている PR に付け直します（下）
+
+ルールセットに足すときや、権限を足したあとで、開いている PR に一度に付け直すには、各リポジトリのワークフローを PR ごとに手で動かします。判定と付け方は、PR が動いたときと同じです。
+
+```sh
+repo=4rtofl/Gasho.Hub   # 付け直すリポジトリ
+for n in $(gh pr list -R "$repo" --state open --json number -q '.[].number'); do
+  gh workflow run sub-pr-auto-merge.yml -R "$repo" -f pr="$n"
+done
+```
+
+`plan` では、`epic-approved` の判定（`gate`）と、今のステータスと、付けるもの（`status`）も見られます。
 
 入れるリポジトリでは、次を用意します。
 
@@ -147,7 +172,7 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 
 2. secret の `TRIAGE_APP_PRIVATE_KEY`（Gasho Triage の秘密鍵。入っている）
 3. リポジトリの設定の「Allow auto-merge」
-4. 既定のブランチのルールセット（PR と必須のチェック）
+4. 既定のブランチのルールセット（PR と必須のチェック。必須のチェックに `epic-approved` も入れる。#894）
 
 前は、閉じる Issue がすべて `bump:patch` の PR だけを、Claude がレビューしてから自動マージしていました（#6 の作業 7 の patch review）。#180 で、すべてのリポジトリがこのやり方に切り替え、patch review は消しました。
 
