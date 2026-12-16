@@ -252,7 +252,7 @@ describe("texts", () => {
     const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（UI/UX の変更）\n\nY" });
     assert.match(pair, /## レビュー（UI\/UX の変更）[\s\S]*## マージ/);
     assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
-    assert.match(pair, /今の中身にその人たちのうち 1 人の Approve が付くまで通りません/);
+    assert.match(pair, /bot が、親の Issue に Assign された人（Assign が無ければ立てた人）を除いた Org の人から 1 人を選び、レビューを依頼します。`epic-acceptance` は、今の中身に、除いた人以外の Org の人のうち 1 人の Approve が付くまで通りません/);
     assert.doesNotMatch(pair, /人が見ずに|自動で|2 人/);
     assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（UI/);
     // #677: one left out of the approvals says why, and goes on by its bump:*

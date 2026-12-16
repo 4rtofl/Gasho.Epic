@@ -358,7 +358,7 @@ export function prBody(
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   if (pair) {
     lines.push(
-      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が親の Issue を立てた人以外の Org の人にレビューを依頼します。\`${CONTEXT}\` は、今の中身にその人たちのうち ${NEEDED} 人の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて main に入ると、bot が、親の Issue に Assign された人（Assign が無ければ立てた人）を除いた Org の人から 1 人を選び、レビューを依頼します。\`${CONTEXT}\` は、今の中身に、除いた人以外の Org の人のうち ${NEEDED} 人の Approve が付くまで通りません（依頼した人でなくても数えます）。自動マージは有効にしておくので、通るとマージします。`,
       SAME_CONTENT,
     );
   } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
