@@ -5,6 +5,8 @@ import { appJwt, dispatch, type Env, importPrivateKey, installationToken, runCro
 
 const EVERY15 = "*/15 * * * *";
 const EVERY10 = "*/10 * * * *";
+/** Gasho.Senju's Release, five minutes after the others, in a cron of its own (4rtofl/Gasho.Epic#822). */
+const SENJU = "5,20,35,50 * * * *";
 // Not in wrangler.jsonc: a cron with several workflows, one that may be missing, as one may be added later.
 const MULTI = "30 3 * * *";
 const CLIENT_ID = "Iv23liFXQyM9f7I8rrbi";
@@ -189,10 +191,15 @@ test("a refused dispatch does not keep the other from being dispatched, and the 
 	await assert.rejects(runCron(EVERY15, env, github({ "4rtofl/Gasho.Daemon": 404 }).fetcher, () => undefined), /Gasho\.Daemon release.yml failed: HTTP 404/);
 });
 
-test("wrangler.jsonc dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
+/** The vars and the crons of wrangler.jsonc, its comments left out. */
+function wranglerConfig() {
 	const jsonc = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-	const config = JSON.parse(jsonc.replace(/^\s*\/\/.*$/gm, "")) as { triggers: { crons: string[] }; vars: Env };
-	assert.deepEqual(config.triggers.crons, [EVERY15, EVERY10]);
+	return JSON.parse(jsonc.replace(/^\s*\/\/.*$/gm, "")) as { triggers: { crons: string[] }; vars: Env };
+}
+
+test("wrangler.jsonc dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's in a cron of its own and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
+	const config = wranglerConfig();
+	assert.deepEqual(config.triggers.crons, [EVERY15, SENJU, EVERY10]);
 	assert.deepEqual(config.vars.DISPATCHES, {
 		[EVERY15]: [
 			{ repo: "4rtofl/Gasho.Daemon", workflow: "release.yml", ref: "main" },
@@ -201,8 +208,42 @@ test("wrangler.jsonc dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.
 			{ repo: "4rtofl/Gasho.Plugins", workflow: "release.yml", ref: "main" },
 			{ repo: "4rtofl/Gasho.GPUI", workflow: "release.yml", ref: "main" },
 		],
+		// Until Gasho.Senju's release.yml is on its main (after #783 is approved), GitHub's 404 is logged only.
+		[SENJU]: [{ repo: "4rtofl/Gasho.Senju", workflow: "release.yml", ref: "main", mayBeMissing: true }],
 		[EVERY10]: [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
 	});
 	assert.equal(config.vars.GITHUB_APP_CLIENT_ID, CLIENT_ID);
 	assert.equal(config.vars.GITHUB_APP_INSTALLATION_ID, INSTALLATION_ID);
+});
+
+test("while the App has no Gasho.Senju, only Gasho.Senju's cron fails: the other Releases and Gasho.Epic's bot are still dispatched (4rtofl/Gasho.Epic#822)", async () => {
+	const config = wranglerConfig();
+	const live: Env = { ...config.vars, GITHUB_APP_PRIVATE_KEY: PEM };
+	/** GitHub, with an App whose Repository access has every repository but Gasho.Senju: it refuses a token for it. */
+	const withoutSenju = () => {
+		const gh = github();
+		const fetcher = (async (url: string, init: RequestInit) => {
+			if (url === TOKEN_URL && (JSON.parse(init.body as string) as { repositories: string[] }).repositories.includes("Gasho.Senju")) {
+				return new Response('{"message":"There is at least one repository that does not exist or is not accessible to the parent installation."}', { status: 422 });
+			}
+			return gh.fetcher(url, init);
+		}) as typeof fetch;
+		return { ...gh, fetcher };
+	};
+
+	const every15 = withoutSenju();
+	await runCron(EVERY15, live, every15.fetcher);
+	assert.deepEqual(every15.tokenRequests[0]!.body, { repositories: ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web", "Gasho.Plugins", "Gasho.GPUI"], permissions: { actions: "write" } });
+	assert.equal(every15.urls.length, 5);
+	const every10 = withoutSenju();
+	await runCron(EVERY10, live, every10.fetcher);
+	assert.deepEqual(every10.urls, ["https://api.github.com/repos/4rtofl/Gasho.Epic/actions/workflows/epic.yml/dispatches"]);
+	const senju = withoutSenju();
+	await assert.rejects(runCron(SENJU, live, senju.fetcher), /installation token of Gasho\.Senju failed: HTTP 422/);
+	assert.deepEqual(senju.urls, []);
+
+	// Once the App has it, and before release.yml is on Gasho.Senju's main: the 404 is logged, and the cron succeeds.
+	const logs: string[] = [];
+	await runCron(SENJU, live, github({ "4rtofl/Gasho.Senju": 404 }).fetcher, (s) => logs.push(s));
+	assert.deepEqual(logs, ["4rtofl/Gasho.Senju has no release.yml yet (HTTP 404); not dispatched"]);
 });

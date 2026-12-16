@@ -15,6 +15,7 @@ import {
   closedBotPull,
   mergeableNow,
   nextSeries,
+  APP_RELEASES,
   parseVersions,
   versionsText,
   classify,
@@ -304,6 +305,12 @@ describe("bumpOf", () => {
 
 describe("nextSeries", () => {
   const now = { series: "1.3", issue: 6 };
+  it("tells a series came out by gasho-daemon, gasho-hub and gasho-web only, never by Gasho.Senju (#822)", () => {
+    // Gasho.Senju puts out <series>.0 at its first release, whatever the others did: were it counted,
+    // a bump:minor after it would raise the series before gasho-daemon put out <series>.0, and that version would be
+    // skipped.
+    assert.deepEqual(APP_RELEASES.map((a) => a.repo), ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web"]);
+  });
   it("raises y for minor and x for major once the series came out", () => {
     assert.deepEqual(nextSeries(now, "minor", 20, true), { series: "1.4", issue: 20 });
     assert.deepEqual(nextSeries(now, "major", 20, true), { series: "2.0", issue: 20 });

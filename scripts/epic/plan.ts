@@ -24,7 +24,7 @@ export const MARKER = "<!-- gasho-epic-submodules -->";
 export const VERSIONS = "versions.json";
 
 export interface Versions {
-  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile and GPUI release in. */
+  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile, GPUI and gasho-senju release in. */
   series: string;
   /** The Gasho.Epic issue that set the series: the releases name it. */
   issue: number;
@@ -39,7 +39,11 @@ export function parseVersions(text: string): Versions {
 
 export const versionsText = (v: Versions) => `${JSON.stringify({ series: v.series, issue: v.issue }, null, 2)}\n`;
 
-/** The apps whose releases tell whether a series came out: the repository and the prefix of its tags. */
+/**
+ * The apps whose releases tell whether a series came out: the repository and the prefix of its tags. Not GPUI, nor
+ * Gasho.Senju (#822): its first release is <series>.0 whatever the others did, and counting it would let a bump:minor
+ * raise the series before gasho-daemon put out <series>.0, skipping that version.
+ */
 export const APP_RELEASES = [
   { repo: "Gasho.Daemon", prefix: "daemon-v" },
   { repo: "Gasho.Hub", prefix: "hub-v" },
