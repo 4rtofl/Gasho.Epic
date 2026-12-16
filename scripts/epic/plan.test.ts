@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { sameContent } from "./content.ts";
+import { REVERT_WAIT_NOTE } from "./revert.ts";
 import {
   MARKER,
   acceptance,
@@ -15,6 +16,7 @@ import {
   closedPullStep,
   mergeableNow,
   nextSeries,
+  APP_RELEASES,
   parseVersions,
   versionsText,
   classify,
@@ -30,7 +32,6 @@ import {
   reviewersToRequest,
   issueParents,
   scopeOf,
-  usageLines,
   parentOfBranch,
   parseGitmodules,
   prBody,
@@ -287,6 +288,17 @@ describe("texts", () => {
     assert.match(lane("auto", false), /bot が CODEOWNERS にレビューを依頼します/);
     assert.match(prBody(parent, [], [], []), /sub-issue はまだありません/);
   });
+  it("says it waits for the reverts, whatever the bump:* and ui-ux, without asking bump:patch for an approval (#899)", () => {
+    const carry = { section: "### 一緒に出るほかの変更", wait: REVERT_WAIT_NOTE, earlier: [] };
+    const wait = /revert した sub PR を、その revert なしで運ぶので（上の「一緒に出るほかの変更」）、マージしません。この PR の承認があっても、`bump:patch` でも、`epic-acceptance` は通りません。/;
+    const patch = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, carry);
+    assert.match(patch, /## マージ[\s\S]*`bump:patch` なので、Draft が外れたあと[\s\S]*revert した sub PR を/);
+    assert.match(patch, wait);
+    assert.doesNotMatch(patch, /CODEOWNERS にレビューを依頼|自動レビュー|carry:ok/);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "minor", undefined, undefined, undefined, undefined, carry), wait);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "Y" }, undefined, undefined, carry), wait);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { ...carry, wait: undefined }), /revert なしで運ぶ/);
+  });
 });
 
 describe("versions.json", () => {
@@ -316,6 +328,12 @@ describe("bumpOf", () => {
 
 describe("nextSeries", () => {
   const now = { series: "1.3", issue: 6 };
+  it("tells a series came out by gasho-daemon, gasho-hub and gasho-web only, never by Gasho.Senju (#822)", () => {
+    // Gasho.Senju puts out <series>.0 at its first release, whatever the others did: were it counted,
+    // a bump:minor after it would raise the series before gasho-daemon put out <series>.0, and that version would be
+    // skipped.
+    assert.deepEqual(APP_RELEASES.map((a) => a.repo), ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web"]);
+  });
   it("raises y for minor and x for major once the series came out", () => {
     assert.deepEqual(nextSeries(now, "minor", 20, true), { series: "1.4", issue: 20 });
     assert.deepEqual(nextSeries(now, "major", 20, true), { series: "2.0", issue: 20 });
@@ -518,15 +536,5 @@ describe("issueParents", () => {
     assert.deepEqual(issueParents({ repo: "Gasho.Epic", number: 91 }, 90), [91, 90]);
     assert.deepEqual(issueParents({ repo: "Gasho.Hub", number: 5 }, 73), [73]);
     assert.deepEqual(issueParents({ repo: "Gasho.Hub", number: 5 }, undefined), []);
-  });
-});
-
-describe("usageLines", () => {
-  it("the requests and what was left of each limit", () => {
-    const lines = usageLines([
-      { name: "App", usage: { calls: 12, limits: { graphql: { limit: 5000, remaining: 4990, reset: 0 }, core: { limit: 5000, remaining: 4321, reset: 3600 } } } },
-      { name: "Statuses", usage: { calls: 0, limits: {} } },
-    ]);
-    assert.deepEqual(lines, ["App: 12 API request(s); core 4321/5000 left until 01:00 UTC, graphql 4990/5000 left until 00:00 UTC", "Statuses: 0 API request(s)"]);
   });
 });

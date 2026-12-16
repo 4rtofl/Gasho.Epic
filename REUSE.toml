@@ -5,3 +5,9 @@ version = 1
 path = "**/*.json"
 SPDX-FileCopyrightText = "2026 4rtofl"
 SPDX-License-Identifier = "MPL-2.0"
+
+# The release-trigger Worker, moved from 4rtofl/Gasho.Legacy (#813) as it was, so that it stays the same as the deployed one.
+[[annotations]]
+path = ["infra/release-trigger/src/**", "infra/release-trigger/test/**", "infra/release-trigger/wrangler.jsonc"]
+SPDX-FileCopyrightText = "2026 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"

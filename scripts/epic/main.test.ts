@@ -12,10 +12,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { contentComment } from "./content.ts";
+import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS } from "./pair.ts";
-import { MARKER } from "./plan.ts";
+import { CHUSAI_SKIP_LABEL, MARKER } from "./plan.ts";
+import { REVERT_PARENT, REVERT_SUB_ISSUES } from "./revert.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
 type Route = (req: IncomingMessage, path: string, body: string) => Reply | undefined;
@@ -43,7 +44,7 @@ const rateLimited: Reply = {
 };
 
 /** Runs main.ts for the event against a server that answers with the route; returns what it asked and printed. */
-async function run(name: string, event: unknown, route: Route, extra: Record<string, string> = {}) {
+async function run(name: string, event: unknown, route: Route, extra: Record<string, string> = {}, args: string[] = []) {
   const asked: string[] = [];
   const server = createServer((req, res) => {
     let body = "";
@@ -75,7 +76,7 @@ async function run(name: string, event: unknown, route: Route, extra: Record<str
     GITHUB_STEP_SUMMARY: join(dir, "summary.md"),
   };
   const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
-    execFile(process.execPath, [join(import.meta.dirname, "main.ts")], { env }, (error, stdout, stderr) => {
+    execFile(process.execPath, [join(import.meta.dirname, "main.ts"), ...args], { env }, (error, stdout, stderr) => {
       resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, stdout, stderr });
     });
   });
@@ -112,6 +113,20 @@ const hubSub = (state: "OPEN" | "CLOSED") => ({
   },
 });
 
+/** #894's sub-issues as the query of the reverts reads them (#899): the six open, but those closed by the closers given. */
+const revertSubIssues = (closed: Record<string, unknown[]> = {}) => ({
+  repository: {
+    issue: {
+      subIssues: {
+        nodes: REVERT_SUB_ISSUES.map(({ repo, number }) => {
+          const by = closed[`${repo}#${number}`];
+          return { number, state: by ? "CLOSED" : "OPEN", stateReason: by ? "COMPLETED" : null, repository: { name: repo }, timelineItems: { nodes: (by ?? []).map((closer) => ({ closer })) } };
+        }),
+      },
+    },
+  },
+});
+
 /**
  * A small Gasho.Epic for reconcile: parents, their sub-issues, and at most one pull request (#9 on epic/<n>, its head at
  * NEW). Remembers what was written.
@@ -125,7 +140,12 @@ function fake(o: {
   /** The files of the sub PR Gasho.Hub#6 (#216). */
   files?: unknown[];
   /** Gasho.Hub as a submodule at OLD, and what else goes in when it moves to the sub PR's commit (#239). */
-  carried?: { compare: unknown; commits: unknown; epics: unknown };
+  carried?: { compare: unknown; commits: unknown };
+  /**
+   * The reverts (#899): the closers of #894's revert sub-issues by `<repo>#<number>` (all open by default), how the
+   * query of them answers (a Reply, e.g. an error), and the answer to the merge commits of what they revert.
+   */
+  reverts?: { closed?: Record<string, unknown[]>; reply?: Reply; reverted?: unknown };
   /** Gasho.Hub as a submodule that main points at the sub PR's commit already, put there by #233 (#239). */
   inMain?: boolean;
   /** How orgs/4rtofl/members answers (#644): MEMBERS by default. */
@@ -144,11 +164,22 @@ function fake(o: {
   shotsSince?: string;
   /** The bodies of the sub PRs, by `<repo>#<number>` (#811): none by default. */
   subBodies?: Record<string, string | null>;
+  /**
+   * Gasho.Hub as a submodule at OLD, for a parent that waits for an approval (#897): the answer to the heads of its open
+   * sub PRs (headsQuery), and the rules of Gasho.Hub's main (`ci` required by default).
+   */
+  premerge?: { heads?: unknown; rules?: Reply };
+  /** The pull request has no chusai:skip on (#905): it has by default. */
+  noChusaiSkip?: boolean;
+  /** The bodies of the pull requests that mention a sub-issue, by `<repo>#<number>` (premerge.ts mentionedQuery, #954). */
+  mentionedBodies?: Record<string, string>;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
   const queries: string[] = [];
   const pull: Record<string, any> | undefined = o.pull && { number: 9, state: "open", title: "t", body: "", merged_at: null, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/9`, node_id: "PR_9", labels: [], requested_reviewers: [], user: { login: "gasho-epic[bot]", type: "Bot" }, head: { sha: NEW, ref: "epic/x", repo: { full_name: "4rtofl/Gasho.Epic" } }, ...o.pull };
+  // An open pull request has chusai:skip on from the bot's earlier runs (#905), unless the test says otherwise
+  if (pull && !o.noChusaiSkip) pull.labels = [...pull.labels, { name: CHUSAI_SKIP_LABEL.name }];
   const route: Route = (req, path, body) => {
     const json = body ? JSON.parse(body) : undefined;
     if (req.method !== "GET" && path !== "/graphql") writes.push({ method: req.method ?? "", path, body: json });
@@ -161,9 +192,23 @@ function fake(o: {
     if (path === "/graphql") {
       const q: string = json.query;
       queries.push(q);
+      if (q.includes(`issue(number: ${REVERT_PARENT})`)) return o.reverts?.reply ?? { body: { data: revertSubIssues(o.reverts?.closed) } };
       if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
+      if (q.includes("StackedBodies")) {
+        const data: Record<string, Record<string, unknown>> = {};
+        for (const part of q.split(/(?=r\d+: repository)/).slice(1)) {
+          const [, alias, repo] = /^(r\d+): repository\(owner: "4rtofl", name: "([^"]+)"\)/.exec(part)!;
+          data[alias] = {};
+          for (const [, n] of part.matchAll(/p(\d+): pullRequest/g)) {
+            const body = o.mentionedBodies?.[`${repo}#${n}`];
+            data[alias][`p${n}`] = body === undefined ? null : { number: Number(n), body };
+          }
+        }
+        return { body: { data } };
+      }
+      if (q.includes("statusCheckRollup")) return { body: { data: o.premerge?.heads ?? {} } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
-      if (q.includes("headRefName")) return { body: { data: o.carried?.epics ?? {} } };
+      if (/p\d+: pullRequest\(number: \d+\) \{ merged mergeCommit/.test(q)) return { body: { data: o.reverts?.reverted ?? {} } };
       if (q.includes("number title body")) {
         // shots.ts bodiesQuery: r<i>: repository(... name: "<repo>") { p<n>: pullRequest(number: <n>) ... }
         const data: Record<string, Record<string, unknown>> = {};
@@ -187,7 +232,13 @@ function fake(o: {
     }
     if (path === `${EPIC}/git/ref/heads/main`) return { body: { object: { sha: MAIN } } };
     if (path === `${EPIC}/git/commits/${MAIN}`) return { body: { tree: { sha: TREE } } };
-    if (path.startsWith(`${EPIC}/git/trees/`)) return { body: { tree: o.carried || o.inMain ? [{ path: "Gasho.Hub", mode: "160000", sha: o.inMain ? "1".repeat(40) : OLD }] : [] } };
+    if (path.startsWith(`${EPIC}/git/trees/`)) return { body: { tree: o.carried || o.inMain || o.premerge ? [{ path: "Gasho.Hub", mode: "160000", sha: o.inMain ? "1".repeat(40) : OLD }] : [] } };
+    if (o.premerge && path.startsWith(`/repos/4rtofl/Gasho.Hub/compare/${OLD}...`)) {
+      const to = path.split("...")[1];
+      return { body: { status: "ahead", total_commits: 1, commits: [{ sha: to }] } };
+    }
+    if (path.startsWith("/repos/4rtofl/Gasho.Hub/rules/branches/main?")) return o.premerge?.rules ?? { body: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }, { context: "epic-approved" }] } }] };
+    if (/^\/repos\/4rtofl\/Gasho\.Hub\/statuses\/[0-9a-f]{40}$/.test(path)) return { body: {} };
     if (path === `${EPIC}/commits?sha=${MAIN}&path=Gasho.Hub&per_page=100`) {
       const message = "submodule を更新する: Gasho.Hub（#232） (#233)\n\n- Gasho.Hub: aaaaaaa → 1111111（4rtofl/Gasho.Hub#6）\n";
       return { body: [{ sha: "c".repeat(40), commit: { message, committer: { date: "2026-12-09T00:05:00Z" } } }] };
@@ -198,7 +249,7 @@ function fake(o: {
       return { body: o.shotsSince ? [commit("2026-12-20T00:00:00Z"), commit(o.shotsSince)] : [] };
     }
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${"1".repeat(40)}...1111111`) return { body: { status: "identical" } };
-    if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
+    if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain || o.premerge ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
     if (path === `${EPIC}/git/trees` && req.method === "POST") return { body: { sha: "0".repeat(40) } };
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${OLD}...${"1".repeat(40)}`) return { body: o.carried?.compare };
     if (/^\/repos\/4rtofl\/Gasho\.Hub\/pulls\/\d+\/files/.test(path) && !path.includes("/pulls/6/")) return { body: [] };
@@ -206,6 +257,8 @@ function fake(o: {
     if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
     if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/pulls/6/files")) return { body: o.files ?? [] };
+    // The squash merge commit of a sub PR, for the key of its diff (content.ts diffKey, #897): the sub PR's files
+    if (/^\/repos\/4rtofl\/Gasho\.(Hub|GPUI)\/commits\/[0-9a-f]{40}$/.test(path)) return { body: { files: o.files ?? [] } };
     if (path.startsWith("/repos/4rtofl/Gasho.GPUI/pulls/6/files")) return { body: o.files ?? [] };
     if (path.startsWith("/repos/4rtofl/Gasho.GPUI/releases?")) return { body: [{ draft: false }] };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/releases?")) return { body: [{ draft: false }] };
@@ -326,6 +379,29 @@ describe("main.ts", () => {
     assert.match(r.stdout, /auto-merge of #9: left as it is \(Draft である\)/);
     // No sub-issues to read: the only GraphQL request is the one about auto-merge
     assert.equal(r.asked.filter((a) => a === "POST /graphql").length, 1);
+  });
+
+  it("puts chusai:skip on the pull request it opens before anything else, and on an open one without it (#905)", async () => {
+    const body = "### 背景\n\nb\n\n### 変更の大きさ\n\npatch（直す・整える。版の z を上げる）\n\n### UI/UX の変更\n\nなし";
+    const gh = fake({ parents: [issue(73, [], 0, body)], subs: [] });
+    const r = await run("issues", { action: "opened", issue: { ...issue(73, [], 0, body), parent_issue_url: null } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const writes = gh.asked().map((w) => `${w.method} ${w.path}`);
+    const opened = writes.indexOf(`POST ${EPIC}/pulls`);
+    assert.deepEqual(writes.slice(opened + 1, opened + 3), [`POST ${EPIC}/labels`, `POST ${EPIC}/issues/9/labels`]);
+    assert.deepEqual(gh.posted(`${EPIC}/labels`), [CHUSAI_SKIP_LABEL]);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["chusai:skip"] }]);
+
+    const without = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("OPEN")], pull: { draft: true }, noChusaiSkip: true, repoLabels: ["chusai:skip"] });
+    const w = await run("workflow_dispatch", { inputs: { issue: "73" } }, without.route);
+    assert.equal(w.code, 0, w.stderr);
+    assert.deepEqual(without.posted("/issues/9/labels"), [{ labels: ["chusai:skip"] }]);
+    assert.deepEqual(without.posted(`${EPIC}/labels`), [], "the label is there already");
+
+    const already = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("OPEN")], pull: { draft: true } });
+    const a = await run("workflow_dispatch", { inputs: { issue: "73" } }, already.route);
+    assert.equal(a.code, 0, a.stderr);
+    assert.deepEqual(already.posted("/issues/9/labels"), []);
   });
 
   it("opens its own pull request past one a person opened on epic/<n> and closed (#68, #69)", async () => {
@@ -533,72 +609,165 @@ describe("main.ts", () => {
   });
 
   // #239: what goes into the gitlink with the pull request. Gasho.Hub moves from OLD to the sub PR's commit (1…), past
-  // Gasho.Hub#7 (commit 3…), which closed a sub-issue of #80, whose Epic pull request is #81.
-  const carriedFrom = (labels: string[], epic: Record<string, unknown>) => ({
-    compare: { status: "ahead", total_commits: 2, commits: [{ sha: "3".repeat(40) }, { sha: "1".repeat(40) }] },
+  // Gasho.Hub#7 (commit 3…), which closed a sub-issue of #80. With `revert`, compare lists Gasho.Hub#12 (commit 4…) too.
+  const H7 = "3".repeat(40);
+  const H12 = "4".repeat(40);
+  const carriedFrom = (revert = false) => ({
+    compare: { status: "ahead", total_commits: revert ? 3 : 2, commits: [{ sha: H7 }, ...(revert ? [{ sha: H12 }] : []), { sha: "1".repeat(40) }] },
     commits: {
       r0: {
-        [`c${"3".repeat(40)}`]: {
+        [`c${H7}`]: {
           associatedPullRequests: {
             nodes: [
               {
                 number: 7,
                 merged: true,
-                mergeCommit: { oid: "3".repeat(40) },
+                mergeCommit: { oid: H7 },
                 baseRepository: { name: "Gasho.Hub" },
-                closingIssuesReferences: { nodes: [{ number: 8, repository: { name: "Gasho.Hub" }, parent: { number: 80, state: "OPEN", repository: { name: "Gasho.Epic", owner: { login: "4rtofl" } }, labels: { nodes: labels.map((name) => ({ name })) } } }] },
+                closingIssuesReferences: { nodes: [{ number: 8, repository: { name: "Gasho.Hub" }, parent: { number: 80, repository: { name: "Gasho.Epic", owner: { login: "4rtofl" } } } }] },
               },
             ],
           },
         },
+        [`c${H12}`]: { associatedPullRequests: { nodes: [{ number: 12, merged: true, mergeCommit: { oid: H12 }, baseRepository: { name: "Gasho.Hub" }, closingIssuesReferences: { nodes: [] } }] } },
       },
     },
-    epics: { repository: { e80: { nodes: [{ number: 81, state: "OPEN", isDraft: false, headRefOid: "b".repeat(40), body: MARKER, author: { login: "gasho-epic" }, labels: { nodes: [] }, reviews: { nodes: [] }, ...epic }] } } },
   });
+  /** Gasho.Hub#12 closed #894's sub-issue Gasho.Hub#281 and reverted Gasho.Hub#7 (#899): its body has the line, and it merged into main as 4…. */
+  const pr = (number: number, base: string, oid: string, body: string) => ({ __typename: "PullRequest", number, merged: true, baseRefName: base, mergeCommit: { oid }, repository: { name: "Gasho.Hub" }, body });
+  const reverted = {
+    closed: {
+      "Gasho.Hub#281": [
+        // one into another branch, and one whose line is another repository's, count for nothing
+        pr(13, "dev", "5".repeat(40), "Reverts 4rtofl/Gasho.Hub#6"),
+        pr(14, "main", "6".repeat(40), "Reverts 4rtofl/Gasho.Web#6"),
+        pr(12, "main", H12, "Closes #281\n\nReverts 4rtofl/Gasho.Hub#7\n"),
+      ],
+    },
+    reverted: { r0: { p7: { merged: true, mergeCommit: { oid: H7 } } } },
+  };
 
-  it("bump:patch that carries another Epic's bump:minor work waiting for its approval waits for an approval itself (#239)", async () => {
-    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
+  it("bump:patch that carries another Epic's sub PR waits for nothing, and says what goes in with it (#899)", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom() });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body, /## submodule[\s\S]*### 一緒に出るほかの変更[\s\S]*\*\*承認前\*\*[\s\S]*- #81（#80 の Epic の PR、`bump:minor`、承認待ち）：4rtofl\/Gasho\.Hub#7/);
-    assert.match(body, /## レビューの振り分け/);
-    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
-    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
-    assert.equal(status.state, "pending");
-    assert.match(status.description, /Approve を待つ/);
-    assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge stays on while it waits");
-    // The carried sub PR's diff is read for the route, as the own one's is
-    assert.ok(r.asked.includes("GET /repos/4rtofl/Gasho.Hub/pulls/7/files?per_page=100&page=1"), r.asked.join("\n"));
-    assert.match(r.stdout, /#73: carries 1 pull request\(s\) and 0 bare commit\(s\); waiting for an approval: #80/);
-
-    // Same head next time: nothing is looked up again, and it still waits
-    const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [{ login: "4rna-y" }], body }, files: SMALL, carried: carriedFrom(["bump:minor"], {}) });
-    const a = await run("workflow_run", ciDone, again.route);
-    assert.equal(a.code, 0, a.stderr);
-    assert.ok(!again.queries.some((q) => (q.includes("associatedPullRequests") && !q.includes("subIssues")) || q.includes("headRefName")), "worked out only when the head changes");
-    assert.ok(!a.asked.some((x) => x.includes("/files")), "the route is kept too");
-    assert.equal((again.posted("/statuses/") as { state: string }[])[0].state, "pending");
-  });
-
-  it("bump:patch that carries only bump:patch work merges on its own as before (#239)", async () => {
-    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(["bump:patch"], {}) });
-    const r = await run("workflow_run", ciDone, gh.route);
-    assert.equal(r.code, 0, r.stderr);
-    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body, /\*\*承認の要らないもの\*\*[\s\S]*4rtofl\/Gasho\.Hub#7/);
+    assert.match(body, /## submodule[\s\S]*### 一緒に出るほかの変更[\s\S]*\*\*ほかの Epic の sub PR\*\*\n\n- #80：4rtofl\/Gasho\.Hub#7/);
+    assert.doesNotMatch(body, /承認前|carry:ok|revert/);
     assert.match(body, /`bump:patch` なので、Draft が外れたあと/);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
     assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")));
     assert.ok(!r.asked.some((a) => a.includes("/reviews") || a.includes("/files")), r.asked.join("\n"));
+    assert.ok(!gh.queries.some((q) => /headRefName: "epic\//.test(q)), "where the other Epics stand is not read (#899)");
+    assert.match(r.stdout, /#73: carries 1 pull request\(s\) and 0 bare commit\(s\)\n/);
+
+    // Same head next time: the commits are not looked up again
+    const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body }, carried: carriedFrom() });
+    const a = await run("workflow_run", ciDone, again.route);
+    assert.equal(a.code, 0, a.stderr);
+    assert.ok(!again.queries.some((q) => q.includes("associatedPullRequests") && !q.includes("subIssues")), "the commits only when the head changes");
+    assert.equal((again.posted("/statuses/") as { state: string }[])[0].state, "success");
   });
 
-  it("bump:patch carrying work of an Epic whose head commit is approved merges on its own (#239)", async () => {
-    const approved = { reviews: { nodes: [{ author: { login: "4rna-y", __typename: "User" }, state: "APPROVED", commit: { oid: "b".repeat(40) }, body: "", submittedAt: "2026-12-09T00:00:00Z" }] } };
-    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(["bump:minor"], approved) });
+  it("does not wait for a draft Epic whose sub PR it carries, nor for a carry:ok, and reads a body from before #899 (#899)", async () => {
+    // What #863 wrote: #80's Epic pull request was a draft, waited for
+    const old =
+      '<!-- gasho-epic-carry {"head":"' + NEW + '","key":"x","pulls":[],"commits":[],"epics":[{"parent":80,"pr":81,"kind":"pending","why":"Draft","hold":false}],"unchecked":[],"earlier":[]} -->';
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, body: old }, carried: carriedFrom() });
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
     assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.doesNotMatch(body, /"epics"|承認前/);
+  });
+
+  it("bump:minor approved by a code owner passes while it carries another Epic's sub PR (#899)", async () => {
+    const gh = fake({
+      parents: [issue(73, ["bump:minor"], 1)],
+      subs: [hubSub("CLOSED")],
+      pull: { draft: false, requested_reviewers: [] },
+      files: SMALL,
+      reviews: [{ user: { login: "4rna-y" }, state: "APPROVED", commit_id: NEW }],
+      carried: carriedFrom(),
+    });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+  });
+
+  it("waits while it carries a sub PR reverted out of main without its revert, and says which (#899)", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: reverted });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [status] = gh.posted("/statuses/") as { state: string; description: string }[];
+    assert.deepEqual(status, { ...status, state: "pending", description: "4rtofl/Gasho.Hub#7 の revert を待つ（revert 前の中身を運ぶ）" });
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(
+      body,
+      /### 一緒に出るほかの変更\n\n\*\*revert を待つもの\*\*（承認前のまま main に入り、revert した sub PR。#894）\n\n- 4rtofl\/Gasho\.Hub#7：4rtofl\/Gasho\.Hub#12 で revert した。Gasho\.Hub の行き先 `1111111` はその revert より前なので/,
+    );
+    assert.match(body, /## マージ[\s\S]*revert した sub PR を、その revert なしで運ぶので（上の「一緒に出るほかの変更」）、マージしません/);
+    assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge stays on while it waits");
+    assert.match(r.stdout, /reverted out of main: Gasho\.Hub#7 by #12\n/);
+    assert.match(r.stdout, /#73: carries without their reverts: Gasho\.Hub#7 \(reverted by #12\)/);
+    assert.ok(!gh.queries.some((q) => q.includes("search(")), "no search: its index lags, and it may leave results out");
+    assert.match(gh.queries.find((q) => q.includes("p7: pullRequest"))!, /r0: repository\(owner: "4rtofl", name: "Gasho\.Hub"\) \{\s*p7: pullRequest\(number: 7\)/);
+    assert.ok(!gh.queries.some((q) => q.includes("p6: pullRequest")), "the reverts of another branch or repository are not read");
+
+    // Approved, bump:minor waits all the same
+    const minor = fake({
+      parents: [issue(73, ["bump:minor"], 1)],
+      subs: [hubSub("CLOSED")],
+      pull: { draft: false, requested_reviewers: [] },
+      files: SMALL,
+      reviews: [{ user: { login: "4rna-y" }, state: "APPROVED", commit_id: NEW }],
+      carried: carriedFrom(),
+      reverts: reverted,
+    });
+    assert.equal((await run("workflow_run", ciDone, minor.route)).code, 0);
+    assert.deepEqual((minor.posted("/statuses/") as { state: string; description: string }[])[0], {
+      ...(minor.posted("/statuses/") as object[])[0],
+      state: "pending",
+      description: "4rtofl/Gasho.Hub#7 の revert を待つ（revert 前の中身を運ぶ）",
+    });
+  });
+
+  it("does not wait when it carries the revert too (#899)", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(true), reverts: reverted });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal((gh.posted("/statuses/") as { state: string }[])[0].state, "success");
+    assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /revert を待つ/);
+  });
+
+  it("reads the reverts once a run, however many parents it works out (#899)", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1), issue(74, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: reverted });
+    const r = await run("workflow_dispatch", {}, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /parents: #73 #74 \(all\)/);
+    assert.equal(gh.queries.filter((q) => q.includes("issue(number: 894)")).length, 1);
+    assert.equal(gh.queries.filter((q) => q.includes("p7: pullRequest")).length, 1);
+    assert.deepEqual((gh.posted("/statuses/") as { state: string }[]).map((s) => s.state), ["pending", "pending"]);
+  });
+
+  it("fails closed when the reverts cannot be read: no status is written, and the run fails (#899)", async () => {
+    const cases: { why: string; reverts: NonNullable<Parameters<typeof fake>[0]["reverts"]> }[] = [
+      { why: "the query failed", reverts: { reply: { body: { errors: [{ message: "Something went wrong" }] } } } },
+      { why: "a sub-issue closed with no revert", reverts: { closed: { "Gasho.Hub#281": [] } } },
+      { why: "the reverted pull request not read", reverts: { closed: reverted.closed, reverted: { r0: { p7: null } } } },
+    ];
+    for (const c of cases) {
+      const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: c.reverts });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.notEqual(r.code, 0, c.why);
+      assert.deepEqual(gh.posted("/statuses/"), [], `${c.why}: the status written before stays`);
+      assert.ok(!gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), c.why);
+    }
+    // rate-limited: the run stops there without failing, and writes nothing either
+    const limited = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: { reply: { body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] } } } });
+    const l = await run("workflow_run", ciDone, limited.route);
+    assert.equal(l.code, 0, l.stderr);
+    assert.deepEqual(limited.posted("/statuses/"), []);
   });
 
   it("says which Epic pull request put a sub PR in main's gitlink first, and does not look for it again (#239)", async () => {
@@ -684,16 +853,20 @@ describe("main.ts", () => {
 
   // #745: the bot builds the pull request again on a newer main; what it holds (the sub PRs and their merge commits) is the same
   const OLD = "a".repeat(40);
+  // The key from before #897 (the sub PRs on main and their merge commits): an approval of a commit with it still counts
+  // while no sub PR is open
   const KEY = reviewKey([{ repo: "Gasho.Hub", number: 6, commit: "1".repeat(40) }]);
+  // A `ui-ux` parent waits for an approval: the key it writes now is of the sub PRs' diffs (#897)
+  const DIFF_KEY = contentKeyOf([{ repo: "Gasho.Hub", number: 6, key: diffKey(SMALL) }]);
   const withTable = (key: string) => ({ draft: false, requested_reviewers: [], body: `old body\n${contentComment([{ commit: OLD, key }])}` });
 
   it("keeps the key of the head's content in the body, after the earlier heads", async () => {
     const fresh = uiux();
     assert.equal((await run("workflow_run", ciDone, fresh.route)).code, 0);
-    assert.match((fresh.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${NEW}","${KEY}"\\]\\] -->`));
+    assert.match((fresh.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${NEW}","${DIFF_KEY}"\\]\\] -->`));
     const kept = uiux({ pull: withTable("0".repeat(16)) });
     assert.equal((await run("workflow_run", ciDone, kept.route)).code, 0);
-    assert.match((kept.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${OLD}","0{16}"\\],\\["${NEW}","${KEY}"\\]\\] -->`));
+    assert.match((kept.patched("/pulls/9")[0] as { body: string }).body, new RegExp(`<!-- gasho-epic-content \\[\\["${OLD}","0{16}"\\],\\["${NEW}","${DIFF_KEY}"\\]\\] -->`));
   });
 
   it("a ui-ux pull request built again counts an approval of an earlier commit with the same content, and asks no one", async () => {
@@ -1051,6 +1224,230 @@ describe("main.ts", () => {
       assert.match(pr, /### 4rtofl\/Gasho\.GPUI#6/);
       assert.match(pr, /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので/);
     }
+  });
+
+  // #894, #897: a parent that waits for an approval points at its sub PRs before they are on main, and its sub PRs go
+  // into main once it is approved.
+  const H = "4".repeat(40);
+  const H2 = "5".repeat(40);
+  const openPull = (number: number, head: string, o: { base?: string; headRef?: string; draft?: boolean } = {}) => ({
+    number,
+    state: "OPEN",
+    isDraft: o.draft ?? false,
+    headRefOid: head,
+    headRefName: o.headRef ?? `feat/${number}`,
+    baseRefName: o.base ?? "main",
+    repository: { name: "Gasho.Hub" },
+  });
+  /** An open sub-issue of Gasho.Hub with the open pull requests that close it. */
+  const hubOpen = (prs: ReturnType<typeof openPull>[], number = 5) => ({ ...hubSub("OPEN"), number, closedByPullRequestsReferences: { nodes: prs } });
+  /** The heads query's answer: each sub PR's checks (`ci`), epic-approved and Chusai's comment. */
+  const heads = (prs: { number: number; head: string; ci?: string; approved?: { state: string; description: string }; chusai?: boolean }[]) => ({
+    r0: Object.fromEntries(
+      prs.map((p) => [
+        `p${p.number}`,
+        {
+          headRefOid: p.head,
+          commits: {
+            nodes: [
+              {
+                commit: {
+                  oid: p.head,
+                  statusCheckRollup: {
+                    contexts: {
+                      nodes: [
+                        { __typename: "CheckRun", name: "ci", status: p.ci === "PENDING" ? "IN_PROGRESS" : "COMPLETED", conclusion: p.ci === "PENDING" ? null : (p.ci ?? "SUCCESS") },
+                        ...(p.approved ? [{ __typename: "StatusContext", context: "epic-approved", state: p.approved.state, description: p.approved.description }] : []),
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          comments: { nodes: p.chusai ? [{ author: { login: "chusai[bot]" }, body: `<!-- chusai state=needs-human head=${p.head} main=${"c".repeat(40)} -->` }] : [] },
+        },
+      ]),
+    ),
+  });
+  const pre = (o: Partial<Parameters<typeof fake>[0]> = {}, pulls = [openPull(6, H)], ci = "SUCCESS") =>
+    uiux({ subs: [hubOpen(pulls)], pull: { draft: true, requested_reviewers: [] }, premerge: { heads: heads(pulls.map((p) => ({ number: p.number, head: p.headRefOid, ci }))) }, ...o });
+  const hubStatuses = (gh: ReturnType<typeof fake>) => gh.asked().filter((w) => w.method === "POST" && w.path.startsWith("/repos/4rtofl/Gasho.Hub/statuses/"));
+  const epicStatus = (gh: ReturnType<typeof fake>) => {
+    const [s] = gh.posted(`${EPIC}/statuses/${NEW}`) as { state: string; description: string }[];
+    return { state: s.state, description: s.description };
+  };
+
+  it("a parent that waits for an approval points at its ready sub PR's head, marks the pull request ready and asks for the review, and does not pass", async () => {
+    const gh = pre();
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    const [tree] = gh.posted(`${EPIC}/git/trees`) as { tree: { path: string; sha: string }[] }[];
+    assert.deepEqual(tree.tree, [{ path: "Gasho.Hub", mode: "160000", type: "commit", sha: H }]);
+    const [commit] = gh.posted(`${EPIC}/git/commits`) as { message: string }[];
+    assert.match(commit.message, /承認を待つあいだ、submodule をマージ前の sub PR の head に向ける[\s\S]*Gasho\.Hub: aaaaaaa → 4444444（マージ前の 4rtofl\/Gasho\.Hub#6）/);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /承認の要る Epic なので、sub PR は、この PR の承認まで各リポジトリの main に入りません/);
+    assert.match(body, /- \[ \] 4rtofl\/Gasho\.Hub#5：hub（マージ前の 4rtofl\/Gasho\.Hub#6。必須のチェックが通った）/);
+    assert.match(body, /<!-- gasho-epic-diffs /);
+    assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")), "out of draft once the sub PRs are ready");
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["totosuki", "yu1sh"] }]);
+    const status = epicStatus(gh);
+    assert.equal(status.state, "pending");
+    assert.match(status.description, /review:ui-ux/);
+    assert.deepEqual(hubStatuses(gh), [], "not approved: the sub PR is left alone");
+  });
+
+  it("stays a draft while a sub PR's required checks have not passed, and says which", async () => {
+    const gh = pre({}, [openPull(6, H)], "PENDING");
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.deepEqual(gh.posted("/requested_reviewers"), []);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#5：hub（4rtofl\/Gasho\.Hub#6：必須のチェックを待つ：ci）/);
+    assert.match(epicStatus(gh).description, /そろった sub-issue：0\/1/);
+  });
+
+  it("two sub PRs of one repository on main wait to be stacked; stacked, it points at the top one", async () => {
+    const two = pre({ subs: [hubOpen([openPull(6, H)]), hubOpen([openPull(7, H2)], 15)], premerge: { heads: heads([{ number: 6, head: H }, { number: 7, head: H2 }]) } });
+    assert.equal((await run("workflow_run", ciDone, two.route)).code, 0);
+    assert.match((two.patched("/pulls/9")[0] as { body: string }).body, /#6・#7 の base がどれも main。積んでください/);
+    assert.ok(!two.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    const stacked = pre({ subs: [hubOpen([openPull(6, H)]), hubOpen([openPull(7, H2, { base: "feat/6" })], 15)], premerge: { heads: heads([{ number: 6, head: H }, { number: 7, head: H2 }]) } });
+    assert.equal((await run("workflow_run", ciDone, stacked.route)).code, 0);
+    assert.deepEqual((stacked.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H2]);
+    assert.ok(stacked.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  // #954: GitHub links no Closes of a sub PR whose base is not main. The bot finds it from the pull requests that
+  // mention the sub-issue, reading their bodies.
+  const mentioning = (prs: ReturnType<typeof openPull>[], total = prs.length) => ({ totalCount: total, nodes: prs.map((p) => ({ source: { __typename: "PullRequest", ...p } })) });
+  const stackedSubs = (mentions = mentioning([openPull(7, H2, { base: "feat/6" })])) => [hubOpen([openPull(6, H)]), { ...hubOpen([], 15), mentions }];
+  const stackedHeads = heads([{ number: 6, head: H }, { number: 7, head: H2 }]);
+
+  it("finds a stacked sub PR from the Closes in its body, points at it and looks at its checks (Mobile#80)", async () => {
+    const gh = pre({ subs: stackedSubs(), premerge: { heads: stackedHeads }, mentionedBodies: { "Gasho.Hub#7": "出し直しです。\n\nCloses #15\n" } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H2]);
+    const { body } = gh.patched("/pulls/9")[0] as { body: string };
+    assert.match(body, /- \[ \] 4rtofl\/Gasho\.Hub#15：hub（マージ前の 4rtofl\/Gasho\.Hub#7。必須のチェックが通った）/);
+    assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.equal(gh.queries.filter((q) => q.includes("StackedBodies")).length, 1);
+    assert.match(gh.queries.find((q) => q.includes("statusCheckRollup")) ?? "", /p7: pullRequest/, "the stacked sub PR's checks are read");
+  });
+
+  it("does not take a pull request that mentions a sub-issue without closing it, and waits on the stacked one's checks", async () => {
+    const no = pre({ subs: stackedSubs(), premerge: { heads: stackedHeads }, mentionedBodies: { "Gasho.Hub#7": "#15 の続き。`Closes #15` は書かない" } });
+    assert.equal((await run("workflow_run", ciDone, no.route)).code, 0);
+    assert.deepEqual((no.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
+    assert.match((no.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#15：hub（sub PR がまだ無い）/);
+
+    const red = pre({ subs: stackedSubs(), premerge: { heads: heads([{ number: 6, head: H }, { number: 7, head: H2, ci: "PENDING" }]) }, mentionedBodies: { "Gasho.Hub#7": "Closes #15" } });
+    assert.equal((await run("workflow_run", ciDone, red.route)).code, 0);
+    assert.match((red.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#15：hub（4rtofl\/Gasho\.Hub#7：必須のチェックを待つ：ci）/);
+    assert.ok(!red.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("reads no bodies when no pull request GitHub did not link mentions a sub-issue, as for sub PRs on main", async () => {
+    const gh = pre({ subs: [{ ...hubOpen([openPull(6, H)]), mentions: mentioning([openPull(6, H)]) }] });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.ok(!gh.queries.some((q) => q.includes("StackedBodies")));
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
+  });
+
+  it("waits for a sub-issue mentioned more often than was read", async () => {
+    const gh = pre({ subs: [{ ...hubOpen([openPull(6, H)]), mentions: mentioning([], 51) }] });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#5 を参照する PR と Issue が多く、積んだ sub PR を読み切れない/);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("waits while Chusai asks a person about a sub PR's head, and names it", async () => {
+    const gh = pre({ premerge: { heads: heads([{ number: 6, head: H, chusai: true }]) } });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#6 で Chusai が main の取り込みに人の判断を求めている/);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("approved, it puts epic-approved on the sub PRs (plan shows it), and still does not pass while it points at them", async () => {
+    const approved = { pull: { draft: false, requested_reviewers: [] }, reviews: [review("totosuki")] };
+    const dry = pre(approved);
+    const p = await run("workflow_run", ciDone, dry.route, {}, ["plan", "73"]);
+    assert.equal(p.code, 0, p.stderr);
+    assert.match(p.stdout, new RegExp(`would set epic-approved of 4rtofl/Gasho\\.Hub#6 at 4444444 to success`));
+    assert.match(p.stdout, /would set epic-acceptance on fffffff: pending 承認済み。sub PR を main に入れるのを待つ（残り：4rtofl\/Gasho\.Hub#6）/);
+    // Without the token for the sub PRs, nothing is written and the status says why
+    const none = pre(approved);
+    assert.equal((await run("workflow_run", ciDone, none.route)).code, 0);
+    assert.deepEqual(hubStatuses(none), []);
+    assert.deepEqual(epicStatus(none), { state: "pending", description: "承認済み。sub PR の `epic-approved` を書くトークン（SUB_PR_TOKEN）が無いので、bot は sub PR を main に入れられない" });
+  });
+
+  it("says in the body and the status what it waits for when the App may not write the sub PRs' epic-approved", async () => {
+    const gh = pre({ pull: { draft: false, requested_reviewers: [] }, reviews: [review("totosuki")] });
+    // The sub PR bot's first read with the Triage token (scripts/sub-pr/run.ts load) is refused
+    const route: Route = (req, path, body) =>
+      req.headers.authorization?.includes("triage") ? { status: 403, body: { message: "Resource not accessible by integration" } } : gh.route(req, path, body);
+    const r = await run("workflow_run", ciDone, route, { SUB_PR_TOKEN: "triage" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /\*\*承認済みですが、sub PR を main に入れられずに待っています\*\*：4rtofl\/Gasho\.Hub#6 の `epic-approved` を書けなかった（[\s\S]*403[\s\S]*Commit statuses の権限を確かめる/);
+    assert.equal(epicStatus(gh).state, "pending");
+    assert.match(epicStatus(gh).description, /^承認済み。4rtofl\/Gasho\.Hub#6 の `epic-approved` を書けなかった/);
+  });
+
+  it("puts a sub PR's epic-approved back to pending once the approval no longer stands", async () => {
+    const gh = pre({
+      pull: { draft: false, requested_reviewers: [] },
+      reviews: [review("totosuki", "CHANGES_REQUESTED")],
+      premerge: { heads: heads([{ number: 6, head: H, approved: { state: "SUCCESS", description: "Epic の PR #9 が承認された" } }]) },
+    });
+    const r = await run("workflow_run", ciDone, gh.route, { SUB_PR_TOKEN: "triage" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(
+      hubStatuses(gh).map((w) => [w.path, w.body.state, w.body.context, w.body.description]),
+      [[`/repos/4rtofl/Gasho.Hub/statuses/${H}`, "pending", "epic-approved", "Epic の PR #9 の承認を待つ"]],
+    );
+    assert.equal(epicStatus(gh).state, "pending");
+  });
+
+  it("counts the approval after Chusai takes main into the sub PR with no conflict, and not when the diff changed", async () => {
+    // The first run, at H, wrote the key of the sub PR's diff for the head NEW; the approval was of NEW, which is OLD now
+    const first = pre({ pull: { draft: false, requested_reviewers: [] } });
+    assert.equal((await run("workflow_run", ciDone, first.route)).code, 0);
+    const body = (first.patched("/pulls/9")[0] as { body: string }).body.replaceAll(NEW, OLD);
+    const after = (files: unknown[]) =>
+      pre({ pull: { draft: false, requested_reviewers: [], body }, reviews: [review("totosuki", "APPROVED", OLD)], files, premerge: { heads: heads([{ number: 6, head: H2 }]) } }, [openPull(6, H2)]);
+    const same = after([{ ...SMALL[0], patch: "@@ -40,2 +40,3 @@ other context\n ctx\n+x" }]);
+    const r = await run("workflow_run", ciDone, same.route, {}, ["plan", "73"]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /承認済み。sub PR を main に入れるのを待つ/, "same lines added: the approval stands");
+    assert.match(r.stdout, /would set epic-approved of 4rtofl\/Gasho\.Hub#6 at 5555555 to success/);
+    const changed = after([{ ...SMALL[0], patch: "@@ -1 +1 @@\n+y" }]);
+    const c = await run("workflow_run", ciDone, changed.route, {}, ["plan", "73"]);
+    assert.equal(c.code, 0, c.stderr);
+    assert.doesNotMatch(c.stdout, /承認済み/);
+    assert.match(c.stdout, /would ask @totosuki @yu1sh for a review|would ask @yu1sh @totosuki for a review|would ask/);
+  });
+
+  it("once the sub PR is on main, it points at the merge commit, counts the approval of the same diff, and passes", async () => {
+    const first = pre({ pull: { draft: false, requested_reviewers: [] } });
+    assert.equal((await run("workflow_run", ciDone, first.route)).code, 0);
+    const body = (first.patched("/pulls/9")[0] as { body: string }).body.replaceAll(NEW, OLD);
+    const merged = uiux({ subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [], body }, reviews: [review("totosuki", "APPROVED", OLD)], premerge: {} });
+    const r = await run("workflow_run", ciDone, merged.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((merged.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), ["1".repeat(40)]);
+    assert.deepEqual(epicStatus(merged), { state: "success", description: "review:ui-ux：@totosuki が Approve した" });
+    assert.ok(!merged.queries.some((q) => q.includes("statusCheckRollup")), "no open sub PR: no heads to read");
+  });
+
+  it("a bump:patch parent without ui-ux does not read its open sub PRs, and points at main's commits only, as before", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true }, premerge: { heads: heads([{ number: 6, head: H }]) } });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.ok(!gh.queries.some((q) => q.includes("statusCheckRollup")));
+    assert.ok(!gh.asked().some((w) => w.path.includes("/rules/")));
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`) as unknown[]).length, 0, "nothing to move");
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {

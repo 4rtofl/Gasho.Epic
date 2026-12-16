@@ -25,6 +25,11 @@
 #   GASHO_GH_BIN) answers it from /opt/gasho/plugins, and says any other gh command does not reach GitHub. gasho-daemon is
 #   given the same gh, so cloning from GitHub and a plugin's ctx.github say so too. A plugin's daemon part runs with the
 #   image's node.
+# - node is read once in the background at the start (#824): the whole of /usr/local/bin/node, then node -e 0. A
+#   plugin's daemon part has 10 seconds to start before gasho-daemon gives it up (Gasho.Daemon's plugin_host.rs, READY),
+#   and a container just woken reads its first node (about 120 MB) from a disk that has not read it yet, on 1/16 of a
+#   vCPU: so the first plugin put in after a wake did not make it in time. Nothing waits for it, and it failing stops
+#   nothing: a `staging: node …` line says how long it took, or that it failed.
 # - Every start is new: the disk does not outlive a sleep. The daemon puts its sample conversations again.
 #
 # Environment (the Durable Object passes them): GASHO_STAGING_PR, GASHO_STAGING_SHA, GASHO_STAGING_ORIGIN (the
@@ -40,6 +45,16 @@ mkdir -p "$HOME/work" "$XDG_RUNTIME_DIR" /opt/gasho
 chmod 700 "$XDG_RUNTIME_DIR"
 
 log() { echo "staging: $*"; }
+
+# ---- node, read once in the background ----
+warm_node() {
+  local start=${EPOCHREALTIME/./} ok=0 us
+  cat /usr/local/bin/node >/dev/null && /usr/local/bin/node -e 0 && ok=1
+  us=$(( ${EPOCHREALTIME/./} - start ))
+  local took="$(( us / 1000000 )).$(printf '%02d' $(( us / 10000 % 100 )))s"
+  if [ "$ok" = 1 ]; then log "node read in $took"; else log "could not read node ($took): a plugin's daemon part may be slow to start"; fi
+}
+warm_node &
 
 # ---- The build ----
 if [ -f /bundle/bundle.tar.gz ]; then
@@ -67,16 +82,19 @@ export GASHO_GH_BIN=/usr/local/lib/gasho-staging/gh
 # Only the Worker reaches the container: its requests come from addresses that are not a LAN's.
 export GASHO_ALLOW_NETS="0.0.0.0/0,::/0"
 GASHO_HUB_HOST=0.0.0.0 GASHO_HUB_PORT=7742 GASHO_WEB_PORT=7740 /opt/gasho/hub/gasho-hub start &
+hub=$!
 for _ in $(seq 1 100); do curl -fsS -o /dev/null http://127.0.0.1:7742/api/health && break; sleep 0.2; done
 code() { /opt/gasho/hub/gasho-hub pair | sed -n 's/^registration code: //p'; }
 
 # ---- gasho-web ----
 GASHO_WEB_HOST=127.0.0.1 GASHO_WEB_PORT=7740 GASHO_HUB_URL="$GASHO_STAGING_ORIGIN" GASHO_WEB_DIST=/opt/gasho/web/web /opt/gasho/web/gasho-web start &
+web=$!
 
 # ---- gasho-daemon, with the mock agents ----
 /opt/gasho/daemon/gasho-daemon register --server http://127.0.0.1:7742 --code "$(code)" --name "PR #$GASHO_STAGING_PR"
 GASHO_MOCK_AGENTS=1 GASHO_MOCK_AGENTS_FOLDER="$HOME/work" GASHO_HIBERNATE=off \
   /opt/gasho/daemon/gasho-daemon run &
+daemon=$!
 
 # ---- The browser ----
 cookie=$(curl -fsS -D - -o /dev/null -H 'content-type: application/json' -H 'origin: http://127.0.0.1:7742' \
@@ -114,11 +132,13 @@ cat >/tmp/Caddyfile <<EOF
 }
 EOF
 caddy run --config /tmp/Caddyfile --adapter caddyfile &
+caddy=$!
 log "ready: PR #$GASHO_STAGING_PR on :8080"
 
-# One of them stopping stops the container: the Durable Object starts it again on the next request.
+# One of the four stopping stops the container: the Durable Object starts it again on the next request. Only those four:
+# the reading of node is a job too, and it ending must not stop the stage.
 trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM INT
-wait -n
+wait -n "$hub" "$web" "$daemon" "$caddy" || true
 log "a process stopped"
 kill $(jobs -p) 2>/dev/null || true
 exit 1

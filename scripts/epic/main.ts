@@ -17,7 +17,7 @@
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
-// Worker (4rtofl/Gasho's infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
+// Worker (infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
 // sub-issue to a parent, and the workflow runs one at a time and drops all but the newest waiting run, so it also picks
 // up what the dropped runs left. When the App's rate limit runs out, a run stops there and ends without failing: it logs
 // the parents it did not get to, and the next 10-minute run does them. Every run logs the API requests it made.
@@ -40,10 +40,25 @@
 // not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count. What it read is kept
 // in the body; it reads again when the head changes, and every run for the sub PRs that had neither.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
-// each repository before the commit it moves to, in three groups (another Epic's work that waits for its approval,
-// work that needs none, and pull requests tied to no Epic). One that carries work waiting for an approval needs an
-// approval itself, even with bump:patch, and goes through the same review lanes; the carried sub PRs' diffs count in
-// the route and the automatic review as the own ones do. Worked out only when the head changes, and kept in the body.
+// each repository before the commit it moves to, in two groups (other Epics' sub PRs, and pull requests tied to no
+// Epic). Since #894 main takes only approved work, so what it carries waits for nothing (#899: the waiting of #771 and
+// #863, and the code owners' label to let one go, are gone). The carried sub PRs' diffs count in the route and the
+// automatic review of bump:minor and bump:major as the own ones do. The pull requests are worked out only when the head
+// changes and kept in the body.
+// One thing is still waited for (revert.ts, #899): the sub PRs merged before #894 unapproved and reverted since. One
+// that moves a submodule past such a sub PR and not past its revert does not pass `epic-acceptance`, approved itself or
+// not, bump:patch or not, and says which reverts it waits for. The reverts are read once a run, for every parent, from
+// #894's sub-issues; what cannot be read fails the run before the status is written (fails closed).
+// A parent that waits for an approval (scripts/lib/epic-approval.ts approvalNeeded: bump:minor, bump:major, no bump:*,
+// or `ui-ux` but #677's) keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs'
+// `epic-approved`, #896). Meanwhile its pull request points the submodules at the open sub PRs' heads, the top of each
+// repository's stack (premerge.ts, #897), and is marked ready and reviewed once every sub-issue is on main or has a sub PR
+// whose required checks passed. What it holds is the sub PRs' diffs then (content.ts diffKey), which Chusai taking main
+// in and the merge keep. Approved, the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's
+// token (SUB_PR_TOKEN; scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main,
+// from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
+// passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
+// back to pending.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -56,8 +71,12 @@
 //                                        --shots-since=<ISO time>: when the screenshot rule came in, shots.ts)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
-// repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan), EPIC_AUTO_REVIEW (`on`:
-// the automatic side is on), GITHUB_OUTPUT (where `reviews` and `approved` go).
+// repositories), STATUS_TOKEN (Gasho.Epic's commit statuses to read and write, `epic-acceptance`: the Gasho Triage App's
+// token, #965, or the workflow's GITHUB_TOKEN while that cannot be made; not for plan), STATUS_TOKEN_NAME (which of them,
+// for the usage in the summary; GITHUB_TOKEN when missing), SUB_PR_TOKEN (the Gasho
+// Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
+// `epic-approved`; missing, the bot does not touch the sub PRs and says so), EPIC_AUTO_REVIEW (`on`: the automatic side
+// is on), GITHUB_OUTPUT (where `reviews` and `approved` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
@@ -98,7 +117,40 @@ import {
   type PairReview,
   type PairState,
 } from "./pair.ts";
-import { contentComment, parseContentKeys, sameContent, withHead } from "./content.ts";
+import {
+  contentComment,
+  contentKeyOf,
+  diffComment,
+  diffKey,
+  diffsToRead,
+  laneKeyOf,
+  parseContentKeys,
+  parseDiffState,
+  sameContent,
+  withHead,
+  type DiffFile,
+  type DiffPull,
+} from "./content.ts";
+import {
+  EPIC_APPROVED,
+  headsQuery,
+  mentionedOf,
+  mentionedQuery,
+  mergedGate,
+  openPullsOf,
+  parseHeads,
+  parseMentioned,
+  premergeTargets,
+  readiness,
+  readinessOf,
+  requiredOf,
+  stackedOf,
+  stacksOf,
+  type HeadState,
+  type OpenPull,
+  type Stack,
+} from "./premerge.ts";
+import { FREE_DESCRIPTION, approveSubPr, approvedDescription, setEpicApproved, waitDescription } from "../sub-pr/run.ts";
 import { SHOTS_FILE, bodiesQuery, merged, missingOf, parseBodies, parseShotsState, shotsGate, shotsSection, splitBySince, toRead, type ShotsState } from "./shots.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
 import {
@@ -106,24 +158,20 @@ import {
   candidatesAfter,
   carriedForReview,
   carriedOf,
-  carriedParents,
-  carriesPending,
   carryComment,
   carrySection,
   commitsQuery,
   commitsToLookUp,
   emptyCarry,
-  epicVerdict,
-  epicsQuery,
   parseCarry,
   parseCommits,
-  parseEpics,
   type Carry,
   type OwnPull,
   type Range,
 } from "./carry.ts";
+import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
-import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
+import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
 import { declaresSize } from "../triage/plan.ts";
 import {
   CONTEXT,
@@ -132,10 +180,13 @@ import {
   APP_RELEASES,
   VERSIONS,
   acceptance,
+  approvalNeeded,
   autoMergeStep,
   branchOf,
   bumpOf,
+  CHUSAI_SKIP_LABEL,
   classify,
+  clip,
   closedBotPull,
   closedPullStep,
   commitMessage,
@@ -160,7 +211,6 @@ import {
   prTitle,
   scopeOf,
   targets,
-  usageLines,
   versionsText,
   type Acceptance,
   type Approval,
@@ -183,6 +233,10 @@ const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
 let membersClient: GitHub | undefined;
 const members = () => (process.env.MEMBERS_TOKEN ? (membersClient ??= github(process.env.MEMBERS_TOKEN)) : undefined);
 const REPO = `/repos/${OWNER}/${EPIC}`;
+// The token for the sub PRs' `epic-approved` and their auto-merge (#897): the Gasho Triage App's, whose auto-merge the sub
+// PR bot knows as its own (scripts/sub-pr). Missing: the bot leaves the sub PRs alone, and the body says why.
+let subPrClient: GitHub | undefined;
+const subPrApi = () => (process.env.SUB_PR_TOKEN ? (subPrClient ??= github(process.env.SUB_PR_TOKEN)) : undefined);
 
 interface Issue {
   number: number;
@@ -212,6 +266,12 @@ interface Pull {
   head: { sha: string; ref: string; repo: { full_name: string } | null };
 }
 
+/**
+ * The pull requests and issues read that mention a sub-issue (#954): among them, a sub PR stacked on another one's
+ * branch, which GitHub does not link to it. More than these, and the sub-issue waits (premerge.ts readinessOf).
+ */
+const MAX_MENTIONS = 50;
+
 const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -226,6 +286,13 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
               ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName mergeCommit { oid } } } }
             } } }
           }
+          closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
+            nodes { number state isDraft headRefOid headRefName baseRefName repository { name } }
+          }
+          mentions: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: ${MAX_MENTIONS}) {
+            totalCount
+            nodes { ... on CrossReferencedEvent { source { __typename ... on PullRequest { number state isDraft headRefOid headRefName baseRefName repository { name } } } } }
+          }
         }
       }
     }
@@ -237,6 +304,20 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
   return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
     const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
+    const openPull = (p: any): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName });
+    const sameRepoOpen = (p: any) => p?.state === "OPEN" && p.repository?.name === n.repository.name;
+    const linked: OpenPull[] | undefined = n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).filter(sameRepoOpen).map(openPull) : undefined;
+    // The open pull requests of its repository that mention it, but GitHub did not link (#954): the bot's own Epic pull
+    // requests (epic/<n>) are left out, since they close the parent
+    const mentions = (n.mentions?.nodes ?? []) as any[];
+    const mentioned =
+      n.state === "OPEN"
+        ? mentions
+            .map((m) => m?.source)
+            .filter((p) => p?.__typename === "PullRequest" && sameRepoOpen(p) && parentOfBranch(String(p.headRefName)) === undefined && !linked!.some((l) => l.number === p.number))
+            .map(openPull)
+            .filter((p, i, all) => all.findIndex((q) => q.number === p.number) === i)
+        : undefined;
     return {
       repo: n.repository.name,
       number: n.number,
@@ -252,6 +333,10 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
             // the merge commit of the closing pull request, at times (#234): classify finds the pull request in pulls
             ? { kind: "commit", oid: c.oid, pulls: (c.associatedPullRequests?.nodes ?? []).map(pull) }
             : undefined,
+      // The open pull requests that close an open sub-issue, in its repository (#897: premerge.ts)
+      pulls: linked,
+      mentioned: mentioned?.length ? mentioned : undefined,
+      mentionsCut: n.state === "OPEN" && (n.mentions?.totalCount ?? 0) > mentions.length ? true : undefined,
     };
   });
 }
@@ -306,7 +391,7 @@ async function ready(pr: Pull, dryRun: boolean) {
   if (dryRun) return console.log(`would mark #${pr.number} ready for review`);
   const id = pr.node_id ?? (await app.rest<Pull>("GET", `${REPO}/pulls/${pr.number}`)).node_id;
   await app.graphql(`mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }`, { id });
-  console.log(`marked #${pr.number} ready for review: every sub-issue is on main`);
+  console.log(`marked #${pr.number} ready for review: every sub-issue is on main or has its sub PR ready`);
 }
 
 /** Closes the bot's draft of a parent that gets no pull request (#180). */
@@ -402,11 +487,18 @@ const repoReleasedOnce = (repo: string) =>
     )
     .get(repo)!;
 
-/** Daemon's protocol.schema.json before and after a sub PR: at the parent of its merge commit, and at the merge commit. */
-async function schemaAround(repo: string, commit: string): Promise<{ before?: string; after?: string }> {
-  const c = await app.rest<{ parents: { sha: string }[] }>("GET", `/repos/${OWNER}/${repo}/commits/${commit}`);
+/**
+ * Daemon's protocol.schema.json before and after a sub PR: at the parent of its merge commit, and at the merge commit. For
+ * an open one (open: its number, #897), at the merge base with its base branch, and at its head.
+ */
+async function schemaAround(repo: string, commit: string, open?: number): Promise<{ before?: string; after?: string }> {
   const path = `/repos/${OWNER}/${repo}/contents/${PROTOCOL_SCHEMA.path}`;
-  const parent = c.parents[0]?.sha;
+  let parent: string | undefined;
+  if (open !== undefined) {
+    const pull = await app.rest<{ base: { ref: string } }>("GET", `/repos/${OWNER}/${repo}/pulls/${open}`);
+    const cmp = await app.rest<{ merge_base_commit?: { sha: string } }>("GET", `/repos/${OWNER}/${repo}/compare/${encodeURIComponent(pull.base.ref)}...${commit}`);
+    parent = cmp.merge_base_commit?.sha;
+  } else parent = (await app.rest<{ parents: { sha: string }[] }>("GET", `/repos/${OWNER}/${repo}/commits/${commit}`)).parents[0]?.sha;
   return { before: parent ? await app.text(`${path}?ref=${parent}`) : undefined, after: await app.text(`${path}?ref=${commit}`) };
 }
 
@@ -420,13 +512,18 @@ function donePulls(subs: SubIssue[]): OwnPull[] {
   return out;
 }
 
+/** The parent's own sub PRs: those on main, then the open ones of a parent that waits for an approval (#897). */
+function ownPulls(subs: SubIssue[], pre: Premerge | undefined): OwnPull[] {
+  return [...donePulls(subs), ...(pre?.pulls ?? []).map((p) => ({ repo: p.repo, number: p.number, commit: p.head, at: "", open: true }))];
+}
+
 /** The sub PRs the route and the automatic review read: the parent's own, then those it carries along (#239). */
-const reviewPulls = (subs: SubIssue[], carry: Carry | undefined) => [...donePulls(subs).map(({ repo, number, commit }) => ({ repo, number, commit })), ...carriedForReview(carry)];
+const reviewPulls = (own: OwnPull[], carry: Carry | undefined) => [...own.map(({ repo, number, commit, open }) => ({ repo, number, commit, open })), ...carriedForReview(carry)];
 
 /** Works the route out from GitHub (route.ts): the sub PRs' files, the schema, the releases and the pull request's timeline. */
-async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, carry: Carry | undefined): Promise<Routing> {
+async function routeOf(parent: Issue, subs: SubIssue[], own: OwnPull[], bump: ReturnType<typeof bumpOf>, pr: Pull, carry: Carry | undefined): Promise<Routing> {
   const pulls: SubPull[] = [];
-  for (const p of reviewPulls(subs, carry)) {
+  for (const p of reviewPulls(own, carry)) {
     const files = (await app.all<PullFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)).map((f) => ({
       filename: f.filename,
       status: f.status,
@@ -434,7 +531,7 @@ async function routeOf(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof 
       deletions: f.deletions,
       patch: f.patch,
     }));
-    const schema = p.repo === PROTOCOL_SCHEMA.repo && files.some((f) => f.filename === PROTOCOL_SCHEMA.path) ? await schemaAround(p.repo, p.commit) : undefined;
+    const schema = p.repo === PROTOCOL_SCHEMA.repo && files.some((f) => f.filename === PROTOCOL_SCHEMA.path) ? await schemaAround(p.repo, p.commit, "open" in p && !!p.open ? p.number : undefined) : undefined;
     pulls.push({ repo: p.repo, number: p.number, files, schema });
   }
   const released: Record<string, boolean> = {};
@@ -508,6 +605,23 @@ async function setLane(pr: Pull, labels: string[], lane: Lane | "pair", dryRun: 
   if (!labels.includes(want)) await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [want] });
   for (const other of others) await takeOff(pr, other);
   console.log(`labeled #${pr.number} ${want}`);
+}
+
+let chusaiLabelMade: Promise<void> | undefined;
+/**
+ * Puts chusai:skip on the pull request when it is not on (#905), making the label when the repository has none yet.
+ * Every run, not only when it opens one: a person may take it off, and the pull requests opened before #905 have none.
+ */
+async function skipChusai(pr: Pull, dryRun: boolean) {
+  if ((pr.labels ?? []).some((l) => l.name === CHUSAI_SKIP_LABEL.name)) return;
+  if (dryRun) return console.log(`would label #${pr.number} ${CHUSAI_SKIP_LABEL.name}`);
+  await (chusaiLabelMade ??= (async () => {
+    if (await labelExists(CHUSAI_SKIP_LABEL.name)) return;
+    await app.rest("POST", `${REPO}/labels`, CHUSAI_SKIP_LABEL);
+    console.log(`made the label ${CHUSAI_SKIP_LABEL.name}`);
+  })());
+  await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [CHUSAI_SKIP_LABEL.name] });
+  console.log(`labeled #${pr.number} ${CHUSAI_SKIP_LABEL.name}`);
 }
 
 /** Takes a label off the pull request; one taken off already is fine. */
@@ -605,13 +719,27 @@ interface LaneOutcome {
  * the body and worked out again only when the head changes (#90, #91: reading the sub PRs takes API requests). The
  * label goes on before the body is written, so that a run stopped in between leaves the bot's label, not a person's.
  */
-async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<typeof bumpOf>, pr: Pull, head: string, carry: Carry | undefined, dryRun: boolean): Promise<LaneOutcome> {
+async function reviewLane(
+  parent: Issue,
+  subs: SubIssue[],
+  bump: ReturnType<typeof bumpOf>,
+  pr: Pull,
+  head: string,
+  carry: Carry | undefined,
+  own: OwnPull[],
+  diffs: DiffPull[] | undefined,
+  dryRun: boolean,
+): Promise<LaneOutcome> {
   const prev = parseState(pr.body);
-  const key = reviewKey(reviewPulls(subs, carry));
+  // A parent that waits for an approval: the sub PRs by their diffs (content.ts laneKeyOf, #897), so that an answer of
+  // the automatic review stands while Chusai takes main into them. The key of before #897 counts too while none is open.
+  const legacy = reviewKey(reviewPulls(own, carry));
+  const key = diffs ? laneKeyOf(diffs, carriedForReview(carry)) : legacy;
+  const keys = diffs && !own.some((p) => p.open) ? [key, legacy] : [key];
   let routing: Routing;
-  if (prev && prev.head === head && prev.key === key) routing = prev.routing;
+  if (prev && prev.head === head && keys.includes(prev.key)) routing = prev.routing;
   else {
-    routing = await routeOf(parent, subs, bump, pr, carry);
+    routing = await routeOf(parent, subs, own, bump, pr, carry);
     console.log(`#${pr.number}: routed to ${routing.route} (${[...routing.hard.map((h) => h.id), ...routing.score.map((s) => `${s.id}${s.points}`)].join(" ") || "nothing hit"}; ${routing.total} points)`);
   }
   const bot = pr.user?.login ?? "";
@@ -624,7 +752,8 @@ async function reviewLane(parent: Issue, subs: SubIssue[], bump: ReturnType<type
     url: r.html_url,
   }));
   const labels = (pr.labels ?? []).map((l) => l.name);
-  const decision = decideLane({ routing, labels, prev, verdict: verdictOf(reviews, bot, key), now: new Date().toISOString(), active: ACTIVE });
+  const verdict = keys.map((k) => verdictOf(reviews, bot, k)).find((v) => v !== undefined);
+  const decision = decideLane({ routing, labels, prev, verdict, now: new Date().toISOString(), active: ACTIVE });
   await setLane(pr, labels, decision.lane, dryRun);
   const state: LaneState = { head, routing, key, label: decision.lane, person: decision.person, personAt: decision.personAt };
   const owners = await codeownersOnce();
@@ -707,39 +836,169 @@ async function earlierOf(parentNumber: number, own: OwnPull[], statuses: Submodu
 }
 
 /**
- * What the pull request carries along (carry.ts): kept in the body and worked out again only when the head or the own
- * sub PRs change (#90, #91). The commits come from the compares reconcile makes anyway; then one GraphQL request for
- * their pull requests and parents, one for those parents' Epic pull requests, and for the own sub PRs main has already,
- * the commits on main that moved their submodule.
+ * What the pull request carries along (carry.ts). The pull requests are kept in the body and worked out again only when
+ * the head or the own sub PRs change (#90, #91): the commits come from the compares reconcile makes anyway, then one
+ * GraphQL request for their pull requests and parents, and for the own sub PRs main has already, the commits on main
+ * that moved their submodule.
  */
-async function carryOf(parentNumber: number, subs: SubIssue[], statuses: SubmoduleStatus[], head: string, body: string | null | undefined): Promise<Carry> {
+async function carryOf(parentNumber: number, subs: SubIssue[], all: OwnPull[], statuses: SubmoduleStatus[], head: string, body: string | null | undefined): Promise<Carry> {
+  // The open sub PRs (#897) are the parent's own too: their commits are not carried along
   const own = donePulls(subs);
-  const key = reviewKey(own);
+  const key = reviewKey(all);
   const prev = parseCarry(body);
-  if (prev && prev.head === head && prev.key === key) return prev;
-  const carry = emptyCarry(head, key);
-  const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
-  carry.unchecked = ranges.filter((r) => r.missing > 0).map((r) => ({ path: r.path, repo: r.repo, count: r.missing }));
-  const look = commitsToLookUp(ranges, own);
-  if (look.length > 0) {
-    const infos = parseCommits(await app.graphql<any>(commitsQuery(look)), look);
-    const { pulls, commits } = carriedOf(infos, own, parentNumber);
-    carry.pulls = pulls;
-    carry.commits = commits;
-    const parents = carriedParents(infos, pulls);
-    if (parents.length > 0) {
-      const numbers = parents.map((p) => p.number);
-      const epics = parseEpics(await app.graphql<any>(epicsQuery(numbers)), numbers);
-      const owners = await codeownersOnce();
-      carry.epics = parents.map((p) => epicVerdict(p, epics.get(p.number) ?? [], { owners, active: ACTIVE }));
+  let carry: Carry;
+  if (prev && prev.head === head && prev.key === key) carry = prev;
+  else {
+    carry = emptyCarry(head, key);
+    const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
+    carry.unchecked = ranges.filter((r) => r.missing > 0).map((r) => ({ path: r.path, repo: r.repo, count: r.missing }));
+    const look = commitsToLookUp(ranges, all);
+    if (look.length > 0) {
+      const infos = parseCommits(await app.graphql<any>(commitsQuery(look)), look);
+      const { pulls, commits } = carriedOf(infos, all, parentNumber);
+      carry.pulls = pulls;
+      carry.commits = commits;
     }
+    carry.earlier = await earlierOf(parentNumber, own, statuses, prev?.earlier ?? []);
   }
-  carry.earlier = await earlierOf(parentNumber, own, statuses, prev?.earlier ?? []);
-  const pending = carry.epics.filter((e) => e.kind === "pending").map((e) => `#${e.parent}`);
   console.log(
-    `#${parentNumber}: carries ${carry.pulls.length} pull request(s) and ${carry.commits.length} bare commit(s)${pending.length ? `; waiting for an approval: ${pending.join(" ")}` : ""}${carry.unchecked.length ? `; not looked at: ${carry.unchecked.map((u) => u.path).join(" ")}` : ""}${carry.earlier.some((e) => e.by) ? `; in main first: ${carry.earlier.filter((e) => e.by).map((e) => `${e.repo}#${e.pr} by #${e.by}`).join(" ")}` : ""}`,
+    `#${parentNumber}: carries ${carry.pulls.length} pull request(s) and ${carry.commits.length} bare commit(s)${carry.unchecked.length ? `; not looked at: ${carry.unchecked.map((u) => u.path).join(" ")}` : ""}${carry.earlier.some((e) => e.by) ? `; in main first: ${carry.earlier.filter((e) => e.by).map((e) => `${e.repo}#${e.pr} by #${e.by}`).join(" ")}` : ""}`,
   );
   return carry;
+}
+
+// ---- The sub PRs reverted out of main (#899; revert.ts) ----
+
+let revertedCache: Promise<Reverted[]> | undefined;
+/**
+ * The sub PRs reverted out of main, with the merge commits of them and of their reverts: read once a run, for every
+ * parent (two GraphQL requests; one when there is no revert yet). What cannot be read throws (revert.ts
+ * RevertReadError), before the parent's status is written: it fails closed.
+ */
+const revertedOnce = () =>
+  (revertedCache ??= (async () => {
+    const reverts = parseReverts(await app.graphql<any>(REVERTS_QUERY));
+    const reverted = reverts.length > 0 ? parseReverted(await app.graphql<any>(revertedQuery(reverts)), reverts) : [];
+    console.log(`reverted out of main: ${reverted.map((r) => `${r.repo}#${r.number} by #${r.by}`).join(" ") || "none"}`);
+    return reverted;
+  })());
+
+/** The reverted sub PRs the pull request carries without their reverts (revert.ts revertWaits). */
+async function revertWaitsOf(tag: string, statuses: SubmoduleStatus[]): Promise<RevertWait[]> {
+  const ranges = statuses.flatMap((s) => (s.range ? [s.range] : []));
+  if (ranges.length === 0) return [];
+  const reverted = (await revertedOnce()).filter((r) => ranges.some((g) => g.repo === r.repo));
+  if (reverted.length === 0) return [];
+  const waits = await revertWaits(ranges, reverted, (repo, ancestor, commit) => contains(repo, ancestor, commit));
+  if (waits.length > 0) console.log(`${tag}: carries without their reverts: ${waits.map((w) => `${w.repo}#${w.number} (reverted by #${w.by})`).join(" ")}`);
+  return waits;
+}
+
+// ---- Before the sub PRs are on main (#894, #897; premerge.ts) ----
+
+const requiredCache = new Map<string, Promise<string[] | undefined>>();
+/**
+ * The checks a repository's rules require on its default branch, `epic-approved` left out: read once per repository a
+ * run. Undefined when they cannot be read (then every check on a head counts, premerge.ts checksOf).
+ */
+function requiredOnce(repo: string, branch: string): Promise<string[] | undefined> {
+  const k = `${repo}:${branch}`;
+  let got = requiredCache.get(k);
+  if (!got) {
+    got = app.all<unknown>(`/repos/${OWNER}/${repo}/rules/branches/${encodeURIComponent(branch)}`).then(requiredOf, (e) => {
+      if (isRateLimited(e) || !isStatus(e, 403, 404)) throw e;
+      console.log(`could not read the rules of ${repo}'s ${branch} (${e instanceof Error ? e.message : e}): every check on a head counts`);
+      return undefined;
+    });
+    requiredCache.set(k, got);
+  }
+  return got;
+}
+
+/** What the bot reads about the open sub PRs of a parent that waits for an approval. */
+interface Premerge {
+  stacks: Stack[];
+  pulls: OpenPull[];
+  heads: Map<string, HeadState>;
+  required: Map<string, string[] | undefined>;
+}
+
+async function premergeOf(subs: SubIssue[]): Promise<Premerge> {
+  // The sub PRs stacked on another one's branch, from their bodies' Closes (#954): one query, only when a pull request
+  // GitHub did not link mentions an open sub-issue. They go into the sub-issues' pulls, for everything after this.
+  const mentioned = mentionedOf(subs);
+  if (mentioned.length > 0) {
+    const bodies = parseMentioned(await app.graphql<any>(mentionedQuery(mentioned)), mentioned);
+    for (const s of subs) if (s.mentioned) s.pulls = stackedOf(s, bodies);
+  }
+  const stacks = stacksOf(subs);
+  const pulls = openPullsOf(subs);
+  const required = new Map<string, string[] | undefined>();
+  for (const repo of new Set(pulls.map((p) => p.repo))) required.set(repo, await requiredOnce(repo, subs.find((s) => s.repo === repo)?.defaultBranch ?? "main"));
+  const heads = pulls.length > 0 ? parseHeads(await app.graphql<any>(headsQuery(pulls)), pulls) : new Map<string, HeadState>();
+  return { stacks, pulls, heads, required };
+}
+
+/**
+ * The key of each sub PR's diff (content.ts diffKey): its files before the merge, the merge commit's after. Kept in the
+ * body and read again only for a sub PR whose commit changed (#90).
+ */
+async function diffsOf(pulls: { repo: string; number: number; sha: string; open: boolean }[], body: string | null | undefined): Promise<DiffPull[]> {
+  const { read, kept } = diffsToRead(parseDiffState(body), pulls);
+  const got: DiffPull[] = [];
+  for (const p of read) {
+    const files: DiffFile[] = p.open
+      ? await app.all<DiffFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)
+      : ((await app.rest<{ files?: DiffFile[] }>("GET", `/repos/${OWNER}/${p.repo}/commits/${p.sha}`)).files ?? []);
+    got.push({ ...p, key: diffKey(files) });
+  }
+  return pulls.map((p) => got.find((g) => g.repo === p.repo && g.number === p.number) ?? kept.find((k) => k.repo === p.repo && k.number === p.number)!);
+}
+
+/**
+ * The sub PRs' `epic-approved` (#897), once the parent's work is approved with what it holds now (approved): every open
+ * sub PR whose head does not have the Epic bot's success gets it (approveSubPr, which turns on its auto-merge when its base
+ * is main). Not approved (or held), a success on an open sub PR's head goes back to pending: the Epic bot's, as the
+ * approval of that content no longer stands, and the sub PR bot's FREE_DESCRIPTION, left from before the parent waited
+ * for an approval. Without SUB_PR_TOKEN, nothing is written; what blocks it, for the body.
+ */
+async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved: boolean, dryRun: boolean): Promise<string | undefined> {
+  const epic = { parent, number: pr.number, url: pr.html_url };
+  const api = subPrApi();
+  const todo: { p: OpenPull; to: "success" | "pending" }[] = [];
+  for (const p of pre.pulls) {
+    const now = pre.heads.get(`${p.repo}#${p.number}`)?.approved;
+    if (approved && !(now?.state === "success" && now.description === approvedDescription(epic))) todo.push({ p, to: "success" });
+    if (!approved && now?.state === "success") todo.push({ p, to: "pending" });
+  }
+  if (todo.length === 0) return undefined;
+  if (!api && !dryRun) {
+    const why = "sub PR の `epic-approved` を書くトークン（SUB_PR_TOKEN）が無いので、bot は sub PR を main に入れられない";
+    console.log(`#${pr.number}: ${why}`);
+    return why;
+  }
+  let blocked: string | undefined;
+  for (const { p, to } of todo) {
+    const repo = `${OWNER}/${p.repo}`;
+    if (dryRun) {
+      console.log(`would set ${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} to ${to}`);
+      continue;
+    }
+    try {
+      if (to === "success") console.log(await approveSubPr(api!, repo, p.number, p.head, epic));
+      else {
+        await setEpicApproved(api!, repo, p.head, "pending", waitDescription([epic]), pr.html_url);
+        console.log(`${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} back to pending: #${pr.number} is not approved with what it holds now`);
+      }
+    } catch (e) {
+      // The App may not write commit statuses yet (or the sub PR is gone): say so and go on; the next run tries again
+      if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+      const why = `${repo}#${p.number} の \`${EPIC_APPROVED}\` を書けなかった（${e instanceof Error ? e.message.slice(0, 120) : e}）。Gasho Triage の App の Commit statuses の権限を確かめる`;
+      console.log(`::warning::#${pr.number}: ${why}`);
+      blocked ??= why;
+    }
+  }
+  return blocked;
 }
 
 // ---- The screenshots of a `ui-ux` parent's sub PRs (#811; shots.ts) ----
@@ -765,13 +1024,14 @@ const shotsSinceOnce = () =>
  * What the counted sub PRs of a `ui-ux` parent have in their bodies (shots.ts): kept in the body, and read again only
  * for what may have changed (toRead; #90). Undefined while the rule is not on main.
  */
-async function shotsOf(tag: string, subs: SubIssue[], head: string, body: string | null | undefined): Promise<{ state: ShotsState; before: OwnPull[] } | undefined> {
+async function shotsOf(tag: string, own: OwnPull[], head: string, body: string | null | undefined): Promise<{ state: ShotsState; before: OwnPull[] } | undefined> {
   const since = await shotsSinceOnce();
   if (!since) {
     console.log(`${tag}: ${SHOTS_FILE} is not on main yet; the screenshots are not looked at`);
     return undefined;
   }
-  const { counted, before } = splitBySince(donePulls(subs), since);
+  // An open sub PR (#897, at "") counts: it is not on main yet, so it came after the rule
+  const { counted, before } = splitBySince(own, since);
   const key = reviewKey(counted);
   const { read, kept } = toRead(parseShotsState(body), head, key, counted);
   const got = read.length > 0 ? parseBodies(await app.graphql<any>(bodiesQuery(read)), read) : [];
@@ -865,10 +1125,18 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
+  // A parent that waits for an approval (#894, #897): its sub PRs stay out of main until it is approved, and the pull
+  // request points at their heads meanwhile (premerge.ts). Every other parent goes on its sub PRs on main, as before.
+  const subRepos = subs.map((s) => s.repo);
+  const waits = approvalNeeded({ labels, subRepos, total });
+  const pre = waits ? await premergeOf(subs) : undefined;
+
   const changes: Change[] = [];
   const kept: { path: string; why: string }[] = [];
+  const diverged: string[] = [];
   const subStatuses: SubmoduleStatus[] = [];
-  for (const t of targets(subs, submodules)) {
+  const tgts = pre ? premergeTargets(subs, submodules, pre.stacks) : targets(subs, submodules);
+  for (const t of tgts) {
     const now = entries.find((e) => e.path === t.path && e.mode === "160000")?.sha;
     if (!now) {
       kept.push({ path: t.path, why: "main に、この submodule が無い" });
@@ -884,8 +1152,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     const range: Range | undefined =
       cmp.status === "ahead" ? { path: t.path, repo: t.repo, from: now, to: t.commit, commits: listed, missing: Math.max(0, (cmp.total_commits ?? listed.length) - listed.length) } : undefined;
     subStatuses.push({ path: t.path, repo: t.repo, status: cmp.status, range });
-    if (cmp.status === "ahead") changes.push({ path: t.path, repo: t.repo, from: now, to: t.commit, pr: t.pr });
-    else if (cmp.status === "diverged") kept.push({ path: t.path, why: `main の \`${now.slice(0, 7)}\` と \`${t.commit.slice(0, 7)}\` が分かれている` });
+    if (cmp.status === "ahead") changes.push({ path: t.path, repo: t.repo, from: now, to: t.commit, pr: t.pr, premerge: t.premerge });
+    // An open sub PR made before main's gitlink moved on has not got it (#897): pointed at for the review all the same,
+    // since the merge commit on main it goes to at last has both
+    else if (cmp.status === "diverged" && t.premerge) {
+      changes.push({ path: t.path, repo: t.repo, from: now, to: t.commit, pr: t.pr, premerge: true });
+      diverged.push(t.path);
+    } else if (cmp.status === "diverged") kept.push({ path: t.path, why: `main の \`${now.slice(0, 7)}\` と \`${t.commit.slice(0, 7)}\` が分かれている` });
     // behind or identical: main already points at a later commit, which has this work too
   }
 
@@ -895,7 +1168,11 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const series: SeriesChange | undefined = next && { from: now.series, to: next.series };
 
   const subsDone = acceptance(subs);
-  console.log(`${tag}: ${changes.length} submodule(s) to move, ${subsDone.state} (${subsDone.description})`);
+  // What starts the review: every sub-issue on main, or, for a parent that waits for an approval, on main or with a
+  // sub PR ready (premerge.ts readiness)
+  const allReady = pre ? readiness(subs, readinessOf(subs, pre.stacks, pre.heads, pre.required)) : subsDone;
+  const pointsPremerge = tgts.some((t) => t.premerge);
+  console.log(`${tag}: ${changes.length} submodule(s) to move${pointsPremerge ? " (to sub PRs not on main yet)" : ""}, ${subsDone.state} (${subsDone.description})${pre ? `; ready: ${allReady.state} (${allReady.description})` : ""}`);
 
   const branch = branchOf(parentNumber);
   const message = commitMessage(parent, changes, series);
@@ -930,28 +1207,60 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
   // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: people approve it (#619), unless its
   // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
-  // bump:patch that carries another Epic's work waiting for its approval needs an approval too, and is routed (#239).
-  const carry = headSha ? await carryOf(parentNumber, subs, subStatuses, headSha, open?.body) : undefined;
-  const need = needsApproval(bump, carriesPending(carry));
-  const subRepos = subs.map((s) => s.repo);
+  // The parent's own sub PRs: those on main, and for a parent that waits for an approval, the open ones (#897)
+  const own = ownPulls(subs, pre);
+  const carry = headSha ? await carryOf(parentNumber, subs, own, subStatuses, headSha, open?.body) : undefined;
+  // The sub PRs reverted out of main that it carries without their reverts (#899): it waits for them
+  const reverts = await revertWaitsOf(tag, subStatuses);
+  const need = needsApproval(bump);
   const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
   const needsPair = isUiUx(labels) && !exempt;
-  const ripe = !!open && !!headSha && subsDone.state === "success";
+  const ripe = !!open && !!headSha && allReady.state === "success";
   // What the pull request holds (#745): the sub PRs on main and their merge commits. The bot keeps the key of every head
   // it puts there in the body, so that an approval of an earlier commit with the same content still counts. The carried
   // pull requests are left out of it: with the same own sub PRs, what it carries only gets fewer as main moves (#239).
-  const contentKey = reviewKey(donePulls(subs));
+  // A parent that waits for an approval holds its sub PRs' diffs instead (content.ts diffKey, #897): Chusai taking main
+  // into a sub PR, and the sub PR going into main, keep them. The key of the merge commits (legacy) still counts while no
+  // sub PR is open, so that the approvals of the pull requests from before #897 stand.
+  const legacy = reviewKey(donePulls(subs));
+  const diffs = pre && ripe ? await diffsOf(own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open })), open?.body) : undefined;
+  const contentKey = diffs ? contentKeyOf(diffs) : legacy;
+  const accepted = diffs && !own.some((p) => p.open) ? [contentKey, legacy] : [contentKey];
   const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
-  const current = sameContent(headSha ?? "", contentKey, contentKeys);
+  const current = sameContent(headSha ?? "", accepted, contentKeys);
   const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, current, dryRun) : undefined;
-  const lane = ripe && !needsPair && need ? await reviewLane(parent, subs, bump, open!, headSha!, carry, dryRun) : undefined;
-  // A `ui-ux` parent (one left out by #677 too): the screenshots of its sub PRs on main (#811).
-  const shots = headSha && isUiUx(labels) ? await shotsOf(tag, subs, headSha, open?.body) : undefined;
+  const lane = ripe && !needsPair && need ? await reviewLane(parent, subs, bump, open!, headSha!, carry, own, diffs, dryRun) : undefined;
+  // A `ui-ux` parent (one left out by #677 too): the screenshots of its sub PRs on main (#811), and of the open ones of
+  // a parent that waits for an approval (#897)
+  const shots = headSha && isUiUx(labels) ? await shotsOf(tag, own, headSha, open?.body) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
+
+  // A parent that waits for an approval (#897): approved with what it holds now (the approval gates and the screenshots
+  // pass, out of draft or marked ready now, no `hold`), its sub PRs get `epic-approved` and go into main; not approved,
+  // a success on them goes back to pending. Done before the body is written, so that the body says what blocks it.
+  const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
+  let release: { approved: boolean; blocked?: string } | undefined;
+  if (pre && open && headSha) {
+    let g: Acceptance = allReady;
+    if (pair) g = pairGate(allReady, pair.approval, pair.author);
+    else if (need && allReady.state === "success") {
+      const { approval: got, owners } = await approval(open, headSha, current, false, true);
+      g = gate(allReady, true, got, owners);
+      if (lane) g = laneGate(allReady, g, lane.decision, { active: ACTIVE, approval: got });
+    }
+    g = shotsGate(allReady, g, shots?.state);
+    const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
+    const approved = g.state === "success" && !holdNow && !draftAfter;
+    release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun) };
+  }
 
   const title = prTitle(parent);
   const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
-  const carryText = carry && { section: changes.length > 0 ? carrySection(carry, bump) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
+  const carryText = carry && {
+    section: changes.length > 0 ? carrySection(carry, revertSection(reverts)) : carryComment(carry),
+    wait: reverts.length > 0 ? REVERT_WAIT_NOTE : undefined,
+    earlier: carry.earlier,
+  };
   const body = prBody(
     parent,
     subs,
@@ -962,9 +1271,10 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     lane?.text,
     pairText,
     exempt ? pairExemptNote(subRepos) : undefined,
-    contentKeys.length ? contentComment(contentKeys) : undefined,
+    [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : ""].filter(Boolean).join("\n") || undefined,
     carryText,
     shots && { section: shotsSection(shots.state, shots.before) },
+    pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged, blocked: release?.approved ? release.blocked : undefined },
   );
   let pr = open;
   if (dryRun) {
@@ -983,34 +1293,46 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     console.log(`updated ${open.html_url}`);
   }
   if (!pr || !headSha) return; // a dry run for a parent with no pull request yet
+  // First, so that Chusai's run on a push to main right after the opening finds it on.
+  await skipChusai(pr, dryRun);
 
-  // Out of draft once every sub-issue is on main, unless held (#180).
+  // Out of draft once every sub-issue is on main (or ready, for a parent that waits for an approval, #897), unless held
+  // (#180).
   const hold = (pr.labels ?? []).some((l) => l.name === HOLD_LABEL);
   const draft = pr.draft ?? false;
-  if (markReady({ draft, hold }, subsDone)) {
+  if (markReady({ draft, hold }, allReady)) {
     await ready(pr, dryRun);
     pr = { ...pr, draft: false };
   } else if (draft) console.log(`#${pr.number} stays a draft${hold ? ` (\`${HOLD_LABEL}\`)` : ""}`);
 
-  // bump:minor and bump:major (and bump:patch carrying work that waits, #239) wait for a code owner's approval of the
-  // head commit (#180). review:auto with the automatic side on waits for the automatic review instead (#216).
-  let a: Acceptance = subsDone;
+  // bump:minor and bump:major wait for a code owner's approval of the head commit (#180). review:auto with the automatic
+  // side on waits for the automatic review instead (#216). Whatever the approvals, it waits while it carries a sub PR
+  // reverted out of main without its revert (#899).
+  // A parent that waits for an approval goes through the same gates from readiness (ready); then, approved (all but the
+  // merge passes), its sub PRs go into main, and `epic-acceptance` waits for them (mergedGate, #897).
+  let a: Acceptance = allReady;
   if (pair) {
     await askPair(pr, headSha, pair, dryRun);
-    a = pairGate(subsDone, pair.approval, pair.author);
+    a = pairGate(allReady, pair.approval, pair.author);
     if (pair.state.approved) approvedQueue.push({ pr: pr.number, parent: parentNumber, head: headSha, by: pair.state.by });
-  } else if (need && subsDone.state === "success") {
+  } else if (need && allReady.state === "success") {
     const { approval: got, owners } = await approval(pr, headSha, current, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);
-    a = gate(subsDone, true, got, owners);
+    a = gate(allReady, true, got, owners);
     if (lane) {
-      a = laneGate(subsDone, a, lane.decision, { active: ACTIVE, approval: got });
+      a = laneGate(allReady, a, lane.decision, { active: ACTIVE, approval: got });
       if (needsAutoReview(lane.decision, pr.draft ?? false)) {
         reviewQueue.push({ pr: pr.number, parent: parentNumber, key: lane.state.key, head: headSha });
         console.log(`#${pr.number}: the automatic review is to look at it${ACTIVE ? "" : " (side by side: its answer goes in a comment only)"}`);
       }
     }
   }
-  a = shotsGate(subsDone, a, shots?.state);
+  a = shotsGate(allReady, a, shots?.state);
+  if (pre) {
+    // A revert waited for does not hold the sub PRs back (release above): their merge into main takes the revert in.
+    a = revertGate(allReady, a, reverts);
+    a = mergedGate(a, subsDone, pointsPremerge, pre.pulls);
+    if (release?.blocked && release.approved) a = { state: "pending", description: clip(`承認済み。${release.blocked}`) };
+  } else a = revertGate(subsDone, a, reverts);
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
   await autoMerge(pr.number, headSha, hold, dryRun);
@@ -1080,7 +1402,7 @@ function writeReviewQueue() {
 
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
-  if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
+  if (statusClient) clients.push({ name: `${process.env.STATUS_TOKEN_NAME || "GITHUB_TOKEN"} (statuses)`, usage: statusClient.usage() });
   if (membersClient) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
   summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }

@@ -8,7 +8,8 @@
 //   node scripts/staging/main.ts plan <pr> [--label]   GITHUB_OUTPUT: action, pr, sha, reason. --label puts `staging` on
 //                                                      when the bot makes it a target (staging.yml only: write access)
 //   node scripts/staging/main.ts approved              GITHUB_OUTPUT: prs, the open `staging` pull requests whose head
-//                                                      got their approvals (#611, #711), as a JSON array of numbers
+//                                                      got their approvals (#611, #711), as a JSON array of
+//                                                      {pr, sha} (the head, so that the workflow need not read it)
 //   node scripts/staging/main.ts status <sha> <state> <description> [<url>]
 //                                                      the commit status `staging` on <sha>
 //   node scripts/staging/main.ts comment <pr> up <sha> <stage origin>
@@ -18,15 +19,22 @@
 //                                                      failure is a ::warning, and the exit code stays 0. Going up, a
 //                                                      `review:ui-ux` pull request also tells Discord (#706,
 //                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS. It asks
-//                                                      again who requested changes, once fixed (#740)
+//                                                      again who requested changes, once fixed (#740). It writes
+//                                                      in the comment when it told each reviewer (#875)
+//   node scripts/staging/main.ts remind                the open `review:ui-ux` pull requests up on the stage that
+//                                                      Discord was told of: reminds who has sent no review a day
+//                                                      after Discord last told them (#875, remindPlan), and writes
+//                                                      the time. DISCORD_WEBHOOK_URL, DISCORD_MENTIONS. A failure is
+//                                                      a ::warning, and the exit code stays 0
 //
-// Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
+// Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name); GH_TOKEN_NAME, which token GH_TOKEN is. Every command ends with
+// the API requests it made and what was left of the limit, in the log and the job summary (#966).
 
 import { appendFileSync } from "node:fs";
 import { hasPairLabel } from "../epic/pair.ts";
-import { env, github, isStatus } from "../lib/github.ts";
-import { digitRuns, discordMessage, discordPlan, parseMentions, rereviewPlan, reviewersToTell, trustedReviewer, type DiscordMessage, type FullReview, type RereviewPlan, type SubIssue } from "./discord.ts";
-import { approvedHead, botComment, commentBody, commentWrite, LABEL, parentOf, plan, stageUrl, STATUS, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
+import { env, github, isStatus, reportUsage, tokenName } from "../lib/github.ts";
+import { digitRuns, discordMessage, discordPlan, parseMentions, remindMessage, remindPlan, rereviewPlan, reviewersToTell, stamp, trustedReviewer, type DiscordMessage, type FullReview, type RereviewPlan, type SubIssue } from "./discord.ts";
+import { approvedHead, botComment, commentBody, commentUrl, commentWrite, discordMarkOf, LABEL, parentOf, plan, SKIP_LABEL, stageUrl, STATUS, withDiscordMark, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const gh = github(env("GH_TOKEN"));
 const repo = env("GITHUB_REPOSITORY");
@@ -116,7 +124,10 @@ async function cmdPlan(number: number, label: boolean) {
 
 async function cmdApproved() {
   const open = await gh.all<ApiPull>(`/repos/${repo}/pulls?state=open`);
-  const prs = open.map(toPull).filter((p) => p.labels.includes(LABEL.name) && parentOf(p) !== undefined && approvedHead(p)).map((p) => p.number);
+  const prs = open
+    .map(toPull)
+    .filter((p) => p.labels.includes(LABEL.name) && parentOf(p) !== undefined && approvedHead(p))
+    .map((p) => ({ pr: p.number, sha: p.headSha }));
   output({ prs: JSON.stringify(prs) });
 }
 
@@ -219,8 +230,8 @@ async function cmdComment(number: number, next: CommentState) {
     if (next.state === "down") return void (await writeComment(number, comments, next));
     const pull = await gh.rest<ApiPullFull>("GET", `/repos/${repo}/pulls/${number}`);
     const labels = pull.labels.map((l) => l.name);
-    const { due, told, rereviewed } = discordPlan(comments, labels);
-    const before = { ...next, discord: told, rereviewed };
+    const { due, told, rereviewed, toldAt } = discordPlan(comments, labels);
+    const before = { ...next, discord: told, rereviewed, toldAt };
     const hook = process.env.DISCORD_WEBHOOK_URL;
     if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（README の「検証ステージ」）`);
     // Asking again is for a `review:ui-ux` pull request, as the first message: with it out (told) or due now.
@@ -253,7 +264,8 @@ async function cmdComment(number: number, next: CommentState) {
       ...(againWho.length ? { again: { reviewers: againWho, fixes: again.fixes } } : {}),
     });
 
-    const id = await writeComment(number, comments, { ...next, discord: true, rereviewed: again.rereviewed });
+    // The time each one asked was told, for the reminder a day later (#875).
+    const id = await writeComment(number, comments, { ...next, discord: true, rereviewed: again.rereviewed, toldAt: stamp(toldAt, [...reviewers, ...againWho], Date.now()) });
     const failed = await postDiscord(hook, message);
     const named = (names: string[]) => names.map((r) => (ids.has(r.toLowerCase()) ? `@${r}` : r));
     if (!failed) {
@@ -272,16 +284,91 @@ async function cmdComment(number: number, next: CommentState) {
   }
 }
 
-const [cmd, ...args] = process.argv.slice(2);
-if (cmd === "plan" && /^\d+$/.test(args[0] ?? "")) await cmdPlan(Number(args[0]), args.includes("--label"));
-else if (cmd === "approved") await cmdApproved();
-else if (cmd === "status" && args.length >= 3) await cmdStatus(args[0], args[1], args[2], args[3]);
-else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "up" && args.length === 4) {
-  await cmdComment(Number(args[0]), { state: "up", sha: args[2], url: stageUrl(args[3], Number(args[0])) });
-} else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "down" && args.length === 3) {
-  await cmdComment(Number(args[0]), { state: "down", reason: args[2] });
-} else {
-  console.error("usage: main.ts plan <pr> [--label] | approved | status <sha> <state> <description> [<url>] | comment <pr> up <sha> <stage origin> | comment <pr> down <reason>");
-  process.exit(2);
+/**
+ * The reminder a day later (#875): every open `review:ui-ux` Epic pull request whose bot comment shows the link with the
+ * mark that Discord was told (and whose head has not got its approvals: the job `approved` takes it down). Whom to
+ * remind is remindPlan's. As going up, the comment comes first and the post only then; a post that fails puts the mark
+ * back as it was (the clocks started stay), so the next run tries once more. The comment is read again just before it
+ * is written, and left for the next run if a run of the stage rewrote it meanwhile.
+ */
+async function cmdRemind() {
+  const hook = process.env.DISCORD_WEBHOOK_URL;
+  if (!hook) return void console.log("Discord: no STAGING_DISCORD_WEBHOOK_URL, so no reminders");
+  for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
+  const { ids, invalid } = parseMentions(process.env.DISCORD_MENTIONS);
+  let warned = false;
+  let open: ApiPullFull[];
+  try {
+    open = await gh.all<ApiPullFull>(`/repos/${repo}/pulls?state=open`);
+  } catch (e) {
+    return warn(`Discord で知らせ直す PR を読めなかった：${e instanceof Error ? e.message : String(e)}`);
+  }
+  const targets = open.filter((p) => {
+    const pr = toPull(p);
+    return parentOf(pr) !== undefined && hasPairLabel(pr.labels) && pr.labels.includes(LABEL.name) && !pr.labels.includes(SKIP_LABEL) && !approvedHead(pr);
+  });
+  for (const pull of targets) {
+    const number = pull.number;
+    try {
+      const mine = botComment(await gh.all<Comment>(`/repos/${repo}/issues/${number}/comments`));
+      const mark = discordMarkOf(mine);
+      const url = mine && commentUrl(mine);
+      if (!mine || !mark.told || !url) continue;
+      const reviews = await gh.all<ApiReview>(`/repos/${repo}/pulls/${number}/reviews`);
+      const now = Date.now();
+      const p = remindPlan({
+        requested: (pull.requested_reviewers ?? []).map((u) => u.login),
+        reviews: reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id, submittedAt: r.submitted_at ?? null })),
+        head: pull.head.sha,
+        toldAt: mark.toldAt,
+        now,
+      });
+      if (!p.due.length && !p.start.length) continue;
+      const before = withDiscordMark(mine, mark.rereviewed, stamp(mark.toldAt, p.start, now));
+      const after = withDiscordMark(mine, mark.rereviewed, stamp(mark.toldAt, [...p.start, ...p.due], now));
+      const fresh = await gh.rest<Comment>("GET", `/repos/${repo}/issues/comments/${mine.id}`);
+      if (fresh.body !== mine.body || before === undefined || after === undefined) {
+        console.log(`Discord: the comment on #${number} changed meanwhile; the next run reminds`);
+        continue;
+      }
+      await gh.rest("PATCH", `/repos/${repo}/issues/comments/${mine.id}`, { body: after });
+      if (p.start.length) console.log(`Discord: started the clocks on #${number}: ${p.start.join(", ")}`);
+      if (!p.due.length) continue;
+
+      if (invalid.length && !warned) {
+        warned = true;
+        warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
+      }
+      const message = remindMessage({ number, title: pull.title, prUrl: pull.html_url, stageUrl: url, reviewers: p.due, ids });
+      const failed = await postDiscord(hook, message);
+      if (!failed) {
+        console.log(`Discord: reminded of #${number}: ${p.due.map((r) => (ids.has(r.toLowerCase()) ? `@${r}` : r)).join(", ")} (@ is a mention)`);
+        continue;
+      }
+      warn(`#${number} のレビューを Discord で頼み直せなかった（${failed}）。次の回に、もう一度送る`);
+      await gh.rest("PATCH", `/repos/${repo}/issues/comments/${mine.id}`, { body: before });
+      console.log(`comment on #${number}: put the times back as they were`);
+    } catch (e) {
+      warn(`#${number} を Discord で知らせ直せなかった：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
 }
-console.log(`GitHub API: ${gh.usage().calls} requests`);
+
+const [cmd, ...args] = process.argv.slice(2);
+try {
+  if (cmd === "plan" && /^\d+$/.test(args[0] ?? "")) await cmdPlan(Number(args[0]), args.includes("--label"));
+  else if (cmd === "approved") await cmdApproved();
+  else if (cmd === "remind") await cmdRemind();
+  else if (cmd === "status" && args.length >= 3) await cmdStatus(args[0], args[1], args[2], args[3]);
+  else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "up" && args.length === 4) {
+    await cmdComment(Number(args[0]), { state: "up", sha: args[2], url: stageUrl(args[3], Number(args[0])) });
+  } else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "down" && args.length === 3) {
+    await cmdComment(Number(args[0]), { state: "down", reason: args[2] });
+  } else {
+    console.error("usage: main.ts plan <pr> [--label] | approved | remind | status <sha> <state> <description> [<url>] | comment <pr> up <sha> <stage origin> | comment <pr> down <reason>");
+    process.exit(2);
+  }
+} finally {
+  // Also when a request failed (the rate limit, #963): what this command used and what is left, by token (#966).
+  reportUsage(`staging ${cmd}`, [{ name: tokenName(), usage: gh.usage() }]);
+}

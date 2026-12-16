@@ -3,18 +3,28 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # sub PR の自動マージ（#180。親は #175）。中身は scripts/sub-pr/。各リポジトリの .github/workflows/sub-pr-auto-merge.yml
-# が、自分の PR で、これを呼ぶ（README の「sub PR の自動マージ」）。前の patch-review.yml に代わった。
+# が、自分の PR で、これを呼ぶ（README の「sub PR の自動マージ」）。Gasho.Epic 自身の PR では、
+# .github/workflows/sub-pr-auto-merge-epic.yml が呼ぶ（#866）。前の patch-review.yml に代わった。
 #
 # - 対象：同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの。無ければ、有効にしたとたんに
 #   CI を待たずにマージされるので。#33）への、Draft でない PR で、閉じる Issue がすべてそのリポジトリの Issue で、Gasho.Epic
 #   の親につながった sub-issue のもの。bump:* は問わない。ほかの PR は、人が見てマージする
+# - Gasho.Epic の PR だけは、変えたファイルも見る（#866）。.github/CODEOWNERS（と CODEOWNERS・docs/CODEOWNERS）・
+#   scripts/sub-pr/ の下・scripts/lib/ の下・ルートの package.json と package-lock.json・
+#   .github/workflows/sub-pr-auto-merge*.yml のどれかを変える PR と、変えたファイルを読み切れない PR は対象にせず、人が
+#   マージする。理由は job の summary に出る。ほかのリポジトリでは、同じ名前のファイルでも外さない
 # - 対象なら、Gasho Triage の App が自動マージを有効にする。必須のチェックがもう通っていれば、すぐにマージする。App の
 #   トークンでマージするので、マージで動くほかのワークフロー（epic-notify など）も動く
 # - 本文の書き換えなどで対象でなくなれば、bot が有効にした自動マージを外す。人が有効にした自動マージには触らない
 # - Claude は呼ばない。レビューは、Gasho.Epic の submodule の更新の PR（epic/<親の番号>）でまとめてする（#175）
+# - PR の head に、コミットのステータス epic-approved を付ける（#896。親は #894）。承認の要る Epic（bump:minor・bump:major、
+#   ui-ux。判定は scripts/lib/epic-approval.ts）の sub PR には pending を付け、その Epic の PR が承認されるまで自動マージを
+#   有効にしない。success は、承認のあとに Epic の bot が付ける。ほかの PR には、すぐ success を付ける。Gasho.Epic の PR には
+#   付けない。base の付け替え（積んだ sub PR の下が main に入ったとき）でも動く
 #
 # pull_request_target は使わない（public なリポジトリでは GitHub が止める）。呼ぶ側は pull_request で呼ぶ。fork からの PR
-# には secret が渡らないので、動かない。PR のコードは取ってこず、Gasho.Epic の main の scripts/ だけを動かす。
+# には secret が渡らないので、動かない。PR のコードは取ってこず、Gasho.Epic の main の scripts/ だけを動かす。対象かどうかを
+# 決めるコードを PR が書き換えても、その PR の判定には効かない。
 name: Sub PR auto-merge
 
 on:
@@ -33,11 +43,11 @@ permissions: {}
 
 jobs:
   auto-merge:
-    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない
+    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない（本文と base の書き換えでは動く）
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       (github.event.action != 'edited' || github.event.changes.body != null))
+       (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -62,16 +72,31 @@ jobs:
           client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
           private-key: ${{ secrets.app-private-key }}
           owner: 4rtofl
-          # 閉じる Issue の親（Gasho.Epic の Issue）を読むので、Gasho.Epic も入れる
+          # 閉じる Issue の親（Gasho.Epic の Issue）を読むので、Gasho.Epic も入れる。Gasho.Epic 自身の PR では 1 つだけにする
+          # （空の行は action が飛ばす）
           repositories: |
-            ${{ github.event.repository.name }}
+            ${{ github.event.repository.name != 'Gasho.Epic' && github.event.repository.name || '' }}
             Gasho.Epic
           # 閉じる Issue と親を読み、自動マージを有効にしてマージする
           permission-contents: write
           permission-pull-requests: write
           permission-issues: read
+      # epic-approved を読み書きするトークン（#896）。App に Commit statuses の権限が無いと作れないので、上のトークンと分け、
+      # 失敗しても止めない。無いときは、epic-approved を付けず、承認の要る Epic の sub PR の自動マージを有効にしない
+      # （ほかの PR は今までどおり）。Gasho.Epic の PR には付けないので、作らない
+      - id: statuses
+        if: github.event.repository.name != 'Gasho.Epic'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.app-private-key }}
+          owner: 4rtofl
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write
       - run: node scripts/sub-pr/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          STATUS_TOKEN: ${{ steps.statuses.outputs.token }}
           SUB_PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
           MERGE_METHOD: ${{ inputs.merge-method }}
