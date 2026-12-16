@@ -174,7 +174,7 @@ export const SIZE: { below: number; points: number }[] = [
 ];
 /** S2: released repositories touched. */
 export const REPOS = { two: 1, threeOrMore: 2 };
-/** S3: only repositories with no release yet (GPUI and Mobile today). It goes away by itself once they release. */
+/** S3: only repositories with no release yet (Mobile and Senju today). It goes away by itself once they release. */
 export const UNRELEASED_ONLY = -2;
 /** S4: more than this many product lines in released repositories, and tests less than this share of them. */
 export const FEW_TESTS = { over: 200, share: 0.15, points: 1 };

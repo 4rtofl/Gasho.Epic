@@ -27,7 +27,7 @@ function rust(filename: string, product: number, tests: number, lines: string[] 
 
 const pull = (repo: string, number: number, files: PullFile[], schema?: SubPull["schema"]): SubPull => ({ repo, number, files, schema });
 
-const RELEASED = { "Gasho.Daemon": true, "Gasho.Hub": true, "Gasho.Web": true, "Gasho.Plugins": true, "Gasho.GPUI": false, "Gasho.Mobile": false };
+const RELEASED = { "Gasho.Daemon": true, "Gasho.Hub": true, "Gasho.Web": true, "Gasho.Plugins": true, "Gasho.GPUI": false, "Gasho.Mobile": false, "Gasho.Senju": false };
 
 const input = (over: Partial<RouteInput>): RouteInput => ({
   bump: "minor",
@@ -338,6 +338,16 @@ describe("route", () => {
     assert.equal(points(route(input({ pulls: [gpui, pull("Gasho.Hub", 2, [file("a.go", 1, 0)])] }))).S3, undefined);
     // Only Gasho.Epic's documents: not a change of an app at all.
     assert.equal(points(route(input({ pulls: [pull("Gasho.Epic", 3, [file("README.md", 1, 0)])] }))).S3, undefined);
+  });
+
+  it("counts Gasho.Senju as a repository with no release until its first senju-v tag (#822)", () => {
+    const senju = pull("Gasho.Senju", 12, [file("scripts/release.ts", 400, 0), file("scripts/release.test.ts", 200, 0)]);
+    const before = route(input({ pulls: [senju] }));
+    assert.equal(points(before).S3, -2);
+    assert.equal(points(before).S1, undefined);
+    const after = route(input({ pulls: [senju], released: { ...RELEASED, "Gasho.Senju": true } }));
+    assert.equal(points(after).S3, undefined);
+    assert.equal(points(after).S1, 1);
   });
 
   it("adds a point when tests are less than 15% of more than 200 product lines (S4)", () => {

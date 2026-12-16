@@ -192,13 +192,13 @@ done
 
 どのリポジトリも、版は x.y.z です。x は大型の変更（言語・フレームワークの刷新など）、y は機能の追加、z は軽微な修正で上げます。y が上がれば z を 0 に、x が上がれば y と z を 0 に戻します（#6）。
 
-- アプリ（gasho-daemon・gasho-hub・gasho-web・Mobile・GPUI）は、x.y を揃えます。揃える x.y（系列）は、このリポジトリの [`versions.json`](versions.json) にあります。`series` が系列で、`issue` はその系列にした Issue です
+- アプリ（gasho-daemon・gasho-hub・gasho-web・Mobile・GPUI・gasho-senju）は、x.y を揃えます。揃える x.y（系列）は、このリポジトリの [`versions.json`](versions.json) にあります。`series` が系列で、`issue` はその系列にした Issue です
 - 各リポジトリの `scripts/release.ts` は、リリースのたびに `https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/versions.json` を読みます
   - 系列が、最後のリリースの x.y より新しければ、`<系列>.0` を出します。そのリポジトリに変更が無くても出します
   - 同じなら、変更があるときだけ z を上げます。`enhancement` のラベルで y は上げません
   - 古いとき、読めないときは、リリースを止めます
 - z は揃えません。各リポジトリが自分の修正ごとに上げます
-- Mobile・GPUI は、最初のリリースから系列に合わせます
+- Mobile・GPUI・gasho-senju は、最初のリリースから系列に合わせます（最初のリリースは `<系列>.0`）
 - 揃えないもの：Gasho.Plugins の各プラグインと plugin-sdk（Gasho.Web の `plugin-sdk-v*`）。それぞれの版で数えます。上げ方の決まりは同じです
 
 ### 系列を上げる
@@ -207,7 +207,7 @@ done
 
 - `bump:minor` は y を上げ、`bump:major` は x を上げて y を 0 にします。`bump:patch` では上げません
 - 系列が上がるのは、その PR が main に入ったとき、つまり sub-issue の作業がすべて各リポジトリの main に入ったあとです
-- 上げるのは、今の系列がもう出たとき（gasho-daemon・gasho-hub・gasho-web のどれかが `<系列>.0` を出したとき）だけです。まだ出ていなければ、その親の作業も今の系列に入るので、`bump:minor` では上げません。`bump:major` は、今の系列が x.0 なら上げず、それ以外なら x を上げます。リリースの前に `bump:minor` の Issue がいくつ入っても、y は 1 つしか上がらず、出ない版はできません
+- 上げるのは、今の系列がもう出たとき（gasho-daemon・gasho-hub・gasho-web のどれかが `<系列>.0` を出したとき）だけです。GPUI・gasho-senju の `<系列>.0` は数えません（`scripts/epic/plan.ts` の `APP_RELEASES`）。gasho-senju は、最初のリリースで、ほかより先に `<系列>.0` を出すことがあり、数えると gasho-daemon などが `<系列>.0` を出す前に系列が上がって、その版が飛ぶためです（#822）。まだ出ていなければ、その親の作業も今の系列に入るので、`bump:minor` では上げません。`bump:major` は、今の系列が x.0 なら上げず、それ以外なら x を上げます。リリースの前に `bump:minor` の Issue がいくつ入っても、y は 1 つしか上がらず、出ない版はできません
 - 最初の系列は 1.3 です（#14）
 
 ## submodule の更新
@@ -328,7 +328,7 @@ sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`r
 |---|---|
 | S1 リリース済みのリポジトリでの本体の変更行 | 300 未満 0／1,000 未満 +1／3,000 未満 +2／それ以上 +3 |
 | S2 触ったリリース済みのリポジトリの数 | 2 つ +1／3 つ以上 +2 |
-| S3 リリースの無いリポジトリ（今は GPUI・Mobile）だけを触った | −2（リリースのタグの有無で決めるので、リリースが出たら外れる） |
+| S3 リリースの無いリポジトリ（今は Mobile・Senju）だけを触った | −2（リリースのタグの有無で決めるので、リリースが出たら外れる） |
 | S4 試験が少ない（リリース済みの本体が 200 行を超え、試験が本体の 15% 未満） | +1 |
 | S5 protocol に足しただけ／S6 plugin-sdk に足しただけ | 各 +1 |
 | S7 セッションの中核（Daemon `daemon/src/{launch,managed,sessions,hibernate,asleep,screen,daemon}`、Hub `go/internal/{relay,ws,store}`） | +1 |
@@ -446,7 +446,7 @@ git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
 1. sub PR が、各リポジトリの main に入る。この時点では、リリースに出ない
 2. bot が、Epic の PR（`epic/<親の番号>`）で submodule を sub PR のマージのコミットに進める
 3. Epic の PR が、`bump:*` とレビューの振り分けに従ってマージされ、main の gitlink が進む
-4. Cloudflare の Worker（[`infra/release-trigger`](infra/release-trigger)）が、15 分ごとに、リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins）の `release.yml` を起動する。Gasho.Mobile は、まだリリースを出していない
+4. Cloudflare の Worker（[`infra/release-trigger`](infra/release-trigger)）が、15 分ごとに、リリースを出すリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.GPUI・Gasho.Plugins・Gasho.Senju）の `release.yml` を起動する。Gasho.Senju だけは別の Cron で、5 分ずらして起動する（#822。[`infra/release-trigger` の README](infra/release-trigger/README.md#gashosenju-の-release)）。Gasho.Mobile は、まだリリースを出していない
 5. 各リポジトリの `scripts/release.ts` が、`https://api.github.com/repos/4rtofl/Gasho.Epic/contents/<submodule のパス>` から gitlink を読み、前のタグから gitlink のコミットまでを見て、上の「版」の決まりで次の版があれば、gitlink のコミットにタグを打ってタグだけを push し、リリースを出す。各リポジトリの main にはコミットを push しない
 
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink のコミットの祖先でないときは、何も出さずに成功で終わり、gitlink が進むのを待ちます
