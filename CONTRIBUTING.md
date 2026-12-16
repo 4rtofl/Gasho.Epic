@@ -257,7 +257,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 - pending のあいだ、bot は自動マージを有効にしません。Epic の PR が今の中身で承認されると、Epic の bot が `epic-approved` を success（「Epic の PR #N が承認された」）にし、自動マージで main に入れます。承認が外れたとき（中身が変わった、Request changes、`hold` を付けた）は、pending に戻します
 - `epic-approved` は bot だけが付けます。手で付けたり、success にしたりしません
 - 積んだ sub PR（上の「[sub-issue を立てる](#sub-issue-を立てる)」）は、base が main でないあいだは、承認のあとでも自動マージを有効にしません。下の sub PR が main に入り、GitHub が base を main に付け替えると、bot が有効にします
-- 待つあいだに main が進んで衝突したとき、また main と合わせると検証が落ちるときは、Chusai（[4rtofl/Chusai](https://github.com/4rtofl/Chusai)。PR のブランチに main を取り込み、衝突と食い違いを Claude Code で直して push する、4rtofl の GitHub App）が直します。8 つのリポジトリのすべてに入っています（`chusai.yml`。Gasho.Mobile・Gasho.Senju・Gasho.Epic は [#904](https://github.com/4rtofl/Gasho.Epic/issues/904) で入れた）。push の前に流す検証のコマンドは、各リポジトリの `.github/chusai.json` にあります
+- 待つあいだに main が進んで衝突したとき、また main と合わせると検証が落ちるときは、Chusai（[4rtofl/Chusai](https://github.com/4rtofl/Chusai)。PR のブランチに main を取り込み、衝突と食い違いを Claude Code で直して push する、4rtofl の GitHub App）が直します。入っているのは Gasho.Senju のほかの 7 つのリポジトリです（`chusai.yml`。Gasho.Mobile・Gasho.Epic は [#904](https://github.com/4rtofl/Gasho.Epic/issues/904) で入れた）。Gasho.Senju には、コードを入れる [#782](https://github.com/4rtofl/Gasho.Epic/issues/782) で入れます。それまでは、衝突したら人が直します。push の前に流す検証のコマンドは、各リポジトリの `.github/chusai.json` にあります
   - Chusai が扱うのは、base が main の PR だけです。積んだ sub PR の上のものは、base が main に付け替わってから扱われます
   - Chusai が衝突せずに main を取り込んだだけなら、Epic の PR の中身（下の「Approve の数え方」）は変わらず、Approve はそのまま数えます。Chusai が衝突を解いて sub PR の差分が変わると、中身が変わり、Approve し直しになります
   - Chusai が直せず、人の判断を求めたとき（sub PR にコメントが付きます）は、Epic の PR の本文に、どの sub PR を待っているかが出ます。その sub PR を人が直して push します
