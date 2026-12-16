@@ -102,8 +102,11 @@ export const buildPrefix = (pr: number, sha?: string) => (sha ? `pr/${pr}/${sha}
  * the stage is gone (`down`).
  */
 const COMMENT = "gasho-staging";
-/** Who writes it: staging.yml uses GITHUB_TOKEN. */
-export const COMMENT_AUTHOR = "github-actions[bot]";
+/**
+ * Who writes it: staging.yml writes with the Gasho Triage App's token (#965), and with GITHUB_TOKEN while that token
+ * cannot be made; the comments from before #965 are GITHUB_TOKEN's. Either one's is the bot's comment.
+ */
+export const COMMENT_AUTHORS: readonly string[] = ["gasho-triage[bot]", "github-actions[bot]"];
 
 /**
  * `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). `rereviewed`: the ids of the
@@ -204,7 +207,7 @@ export const commentState = (c: Comment): CommentState["state"] | undefined =>
 
 /** The bot's one comment: only the bot's own counts, as a person may have quoted or copied it, marker and all. */
 export const botComment = (comments: Comment[]) =>
-  comments.find((c) => c.user?.type === "Bot" && c.user.login === COMMENT_AUTHOR && commentState(c) !== undefined);
+  comments.find((c) => c.user?.type === "Bot" && COMMENT_AUTHORS.includes(c.user.login) && commentState(c) !== undefined);
 
 /**
  * What to write so that the pull request's comments say `next`: a new comment, the bot's one rewritten, or nothing.

@@ -138,4 +138,11 @@ describe("the comment with the link", () => {
     assert.equal(commentWrite(others, down), undefined);
     assert.deepEqual(commentWrite(others, up), { body: commentBody(up) });
   });
+  it("takes the Gasho Triage App's comment for its own, and keeps rewriting one from before #965", () => {
+    const app = { login: "gasho-triage[bot]", type: "Bot" };
+    assert.deepEqual(commentWrite([by(app, commentBody(up), 5)], down), { id: 5, body: commentBody(down) });
+    assert.equal(commentWrite([by(app, commentBody(up))], up), undefined);
+    const next: CommentState = { ...up, sha: "b".repeat(40) };
+    assert.deepEqual(commentWrite([by(bot, commentBody(up), 3), by(app, commentBody(up), 5)], next), { id: 3, body: commentBody(next) });
+  });
 });

@@ -15,6 +15,12 @@
 # - ビルドの前に、その PR がリリースされるときの版を submodule のソースに書き込む（scripts/staging/version.ts。#688）。決められない・書き込めない・
 #   ビルドしたものの版が違うときは落ちる。タグは公開のリポジトリから読むので、鍵は要らない
 # - 同じ PR の前の実行は取り消す。取り消された実行のあとの staging.yml は、何も上げない
+# - 判定（job plan）が GitHub を読むトークンは、Gasho Epic の App（#86）の読み取りだけのもの（#965）。Actions のトークン
+#   （GITHUB_TOKEN）の API の上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って落ちていたため（#963）。
+#   読むだけなので、ステータスを書く staging.yml（Gasho Triage）と App を分ける。作れないとき（fork の PR には secret が
+#   渡らない・App の権限が足りない）は、落ちずに warning を出し、GITHUB_TOKEN で続ける
+# - staging.yml は、対象にした PR にラベル `staging` を App のトークンで付ける。GITHUB_TOKEN と違い、それでもこの
+#   ワークフローが動くので、bot が付け外しした `staging` では動かない（#965。上げ直しは staging.yml が今の実行で続ける）
 name: Staging build
 
 on:
@@ -30,10 +36,12 @@ concurrency:
 
 jobs:
   plan:
-    # ラベルは staging・staging:skip のときだけ
+    # ラベルは staging・staging:skip のときだけ。bot が付け外しした staging では動かない（#965）
     if: >-
       startsWith(github.head_ref, 'epic/') &&
-      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || startsWith(github.event.label.name, 'staging'))
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+        (startsWith(github.event.label.name, 'staging') &&
+          (github.event.label.name != 'staging' || github.event.sender.type != 'Bot')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -47,11 +55,22 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # PR と親の Issue と sub-issue を読むだけのトークン（#965。冒頭の、判定のトークンの説明）。作れなければ GITHUB_TOKEN で続ける
+      - id: app
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
+          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
+          permission-pull-requests: read
+          permission-issues: read
+      - if: steps.app.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Epic の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。fork の PR には secret が渡らない。ほかは App の権限（Pull requests・Issues）と secret の EPIC_APP_PRIVATE_KEY を確かめる）"
       - id: plan
         run: node scripts/staging/main.ts plan "$PR"
         env:
           PR: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
 
   build:
     needs: plan
@@ -71,7 +90,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      # トークンを渡すのは、この手順だけ。落ちても build.sh はプラグインなしで続ける
+      # トークンを渡すのは、この手順だけ。落ちても build.sh はプラグインなしで続ける。GitHub Packages を読むのは
+      # GITHUB_TOKEN のまま（#965。REST の API の呼び出しではなく、どちらの App にも Packages の権限が無い。この job は PR の
+      # コードを動かすので、App の鍵も渡さない）
       - name: Gasho.Plugins の依存
         continue-on-error: true
         run: scripts/staging/plugins-deps.sh

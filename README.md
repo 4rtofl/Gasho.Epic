@@ -46,8 +46,18 @@ bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分�
 | sub PR の自動マージとステータス `epic-approved`（Commit statuses の権限が要る。#896） | [`sub-pr-auto-merge.yml`](.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](.github/workflows/staging.yml) | なし（`GITHUB_TOKEN`） | 「[検証ステージ](#検証ステージ)」の鍵 |
+| 検証ステージ（ラベル `staging`・ステータス `staging`・URL のコメント・Discord への知らせ。Commit statuses の権限が要る。#965） | [`staging.yml`](.github/workflows/staging.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` と「[検証ステージ](#検証ステージ)」の鍵 |
+| 検証ステージに上げるかの判定（読むだけ。#965） | [`staging-build.yml`](.github/workflows/staging-build.yml) の `plan` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+| Epic の PR とほかの PR のステータス `epic-acceptance`（Commit statuses の権限が要る。#965） | [`epic.yml`](.github/workflows/epic.yml) の `epic`（`STATUS_TOKEN`）と `other-pull-request` | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
+| `stable.json` の確かめ（必須のチェック `scripts` の中。リリースとタグを読むだけ。#965） | [`ci.yml`](.github/workflows/ci.yml) の `scripts` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | PR に main を取り込み、衝突を直す（Chusai。`epic/` のブランチの PR は扱わない） | [`chusai.yml`](.github/workflows/chusai.yml)（[4rtofl/Chusai](https://github.com/4rtofl/Chusai) の workflow を呼ぶ。検証のコマンドは [`.github/chusai.json`](.github/chusai.json)） | chusai-bot | `CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`（Org のもの） |
+
+Actions のトークン（`GITHUB_TOKEN`）で GitHub の API を呼ぶ所は、なるべく App のトークンにしています（#965）。`GITHUB_TOKEN` の上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って CI・Staging・Epic の bot が落ちていたためです（#963）。
+
+- ステータスを書く所は、Commit statuses の権限がある Gasho Triage に、読むだけの所は Gasho Epic にして、1 つの App の枠に寄せすぎないようにしています。トークンは、要る権限とリポジトリだけに絞ります
+- App のトークンを作れないとき（App の権限が足りない、secret が無い、fork からの PR で secret が渡らない）は、落ちずに warning（題は「トークン」）を出し、`GITHUB_TOKEN` で続けます。job の `permissions` は、その戻り先のためです
+- `GITHUB_TOKEN` のままなのは、Staging build の artifact を取る所（`staging.yml` の `download-artifact`。どちらの App にも Actions の権限が無い）と、GitHub Packages からプラグインの SDK を入れる所（`staging-build.yml` の「Gasho.Plugins の依存」。REST の API の呼び出しではなく、PR のコードを動かす job に App の鍵を渡さない）です
+- App が書くので、検証ステージのコメントの書き手は `gasho-triage[bot]` になります（戻ったときと #965 の前は `github-actions[bot]`。どちらも bot のコメントとして書き換えます）。App のトークンで付けたラベル `staging` ではワークフローが動くので、Staging build は、bot が付け外しした `staging` では動きません
 
 ## Issue のラベル
 
@@ -496,7 +506,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 - `review:ui-ux`（#619・#711。古い名前の `review:two-approvals` も同じに読みます）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルにも Webhook で知らせます（#706。[`scripts/staging/discord.ts`](scripts/staging/discord.ts)）。「レビューをお願いします」と、PR の番号と題、ステージの URL、PR の URL を送り、今レビューを頼まれている人のうち、今のコミットにまだ Approve していない人をメンションします（対応の secret に無い人は、メンションせずに GitHub の名前を書きます。誰もいなければメンションなし）。通知が飛ぶのはメンションした人だけで、題に `@everyone` などがあっても飛びません
   - 送ったことは、bot のコメントの最後の隠し行 `<!-- gasho-staging discord -->` に残します。上げ直してコメントを書き換えても残るので、コミットが進んでも送りません。破棄でコメントが「破棄しました」になると消えるので、また上がると送ります。目印の無い、#706 より前のコメントの PR は、次に上がったときに 1 回送ります
 - Request changes を受けた `review:ui-ux` の PR に直しが入ると、Request changes した人に、Discord でもう一度レビューを頼みます（#740）。送るのは、Org の人の Request changes が残ったまま（その人の、コメントでない最後のレビューが Request changes）の PR が、次の 3 つがそろって上がったときです：その Request changes のあとに親の sub-issue が閉じた、親の sub-issue が全部閉じている、上がったコミット（committer の日時）がその sub-issue の閉じたあとに作られた（Epic の bot は各リポジトリの main からコミットを作るので、直しが入っています）。コミットが変わっただけでは送りません。「直しが入りました。もう一度レビューをお願いします」と、PR の番号と題、直した sub-issue、ステージの URL、PR の URL を送り、Request changes が残っている人をメンションします（対応の secret に無い人は GitHub の名前で書きます）
-  - Org の人は、bot でなく、レビューの `author_association` が OWNER・MEMBER・COLLABORATOR の人、今レビューを頼まれている人、対応の secret に載っている人です。`GITHUB_TOKEN` では Org の非公開メンバーを読めず、そのレビューは `author_association` が NONE に見えるためです。公開リポジトリでは誰でも Request changes できるので、どれにも当たらない人のものは数えません
+  - Org の人は、bot でなく、レビューの `author_association` が OWNER・MEMBER・COLLABORATOR の人、今レビューを頼まれている人、対応の secret に載っている人です。検証ステージのトークン（Gasho Triage の App のもの。作れないときは `GITHUB_TOKEN`）では Org の非公開メンバーを読めず、そのレビューは `author_association` が NONE に見えるためです。公開リポジトリでは誰でも Request changes できるので、どれにも当たらない人のものは数えません
   - 1 つの Request changes に 1 回です。送った Request changes のレビューの id を、隠し行に `<!-- gasho-staging discord {"rereviewed":[…]} -->` と残します。値の無い隠し行は、まだ送り直していないと読みます。同じ人がまた Request changes して直れば、また送ります。はじめての知らせと同じときに当たれば、1 通にまとめます（先に頼み直す行、次の行にほかの人へのレビューの依頼）。送れなかったときは、送ったことにせず、次に上がったときにもう一度送ります
   - コメントを書いてから送ります。コメントが書けなければ送りません（上げ直しのたびに送り続けないため）。送るのに失敗したら（429・500 など）、warning を出し、目印を消して、次に上がったときにもう一度送ります
   - `review:ui-ux` の無い PR（人が `staging` を付けた PR など）には送りません
@@ -544,7 +554,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 
 Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません（はじめての知らせ・頼み直し・24 時間後の知らせのどれでも）。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
 
-鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
+鍵は、PR のコードが動く job（Staging build の `build`）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。Staging build の判定（`plan`）は、main の scripts だけを動かし、Gasho Epic の App の読み取りだけのトークン（Pull requests・Issues）で PR と親を読みます（#965）。
 
 ### 管理ダッシュボード
 
