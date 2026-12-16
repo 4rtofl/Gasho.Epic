@@ -3,9 +3,28 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { chusaiAsks, checksOf, headsQuery, mergedGate, openPullsOf, parseHeads, premergeTargets, readiness, readinessOf, requiredOf, stacksOf, type HeadState, type OpenPull } from "./premerge.ts";
-import type { SubIssue } from "./plan.ts";
+import {
+  chusaiAsks,
+  checksOf,
+  headsQuery,
+  mentionedOf,
+  mentionedQuery,
+  mergedGate,
+  openPullsOf,
+  parseHeads,
+  parseMentioned,
+  premergeTargets,
+  readiness,
+  readinessOf,
+  requiredOf,
+  stackedOf,
+  stacksOf,
+  type HeadState,
+  type OpenPull,
+} from "./premerge.ts";
+import { parseGitmodules, type SubIssue } from "./plan.ts";
 
 const pull = (number: number, base = "main", o: Partial<OpenPull> = {}): OpenPull => ({
   repo: "Gasho.Daemon",
@@ -237,5 +256,90 @@ describe("headsQuery and parseHeads", () => {
       chusai: false,
     });
     assert.equal(heads.has("Gasho.Daemon#11"), false);
+  });
+});
+
+describe("the stacked sub PRs GitHub does not link (#954)", () => {
+  const bottom = pull(79, "main", { headRef: "feat/63-reapply" });
+  const top = pull(80, "feat/63-reapply", { headRef: "feat/69-reapply" });
+  const mentioned = (s: SubIssue, ps: OpenPull[]): SubIssue => ({ ...s, mentioned: ps });
+
+  it("takes a mentioned pull request whose body closes the sub-issue, by #N or owner/name#N", () => {
+    const s = mentioned(open(69, []), [top]);
+    assert.deepEqual(stackedOf(s, new Map([["Gasho.Daemon#80", "Closes #69"]])).map((p) => p.number), [80]);
+    assert.deepEqual(stackedOf(s, new Map([["Gasho.Daemon#80", "fixes: 4rtofl/Gasho.Daemon#69"]])).map((p) => p.number), [80]);
+  });
+
+  it("leaves one whose body does not close it, closes another sub-issue or another repository's, or was not read", () => {
+    const s = mentioned(open(69, []), [top]);
+    for (const body of ["#69 の続き", "Closes #70", "Closes 4rtofl/Gasho.Web#69", "`Closes #69`"]) assert.deepEqual(stackedOf(s, new Map([["Gasho.Daemon#80", body]])), [], body);
+    assert.deepEqual(stackedOf(s, new Map()), []);
+  });
+
+  it("keeps what GitHub linked, whatever the body says", () => {
+    const s = mentioned(open(63, [bottom]), [top]);
+    assert.deepEqual(stackedOf(s, new Map([["Gasho.Daemon#80", ""]])).map((p) => p.number), [79]);
+  });
+
+  it("stacks the found one on the one below (Mobile#79 and #80)", () => {
+    const subs = [open(63, [bottom]), mentioned(open(69, []), [top])];
+    const bodies = new Map([["Gasho.Daemon#80", "Closes #69"]]);
+    for (const s of subs) if (s.mentioned) s.pulls = stackedOf(s, bodies);
+    const [st] = stacksOf(subs);
+    assert.deepEqual(st.pulls.map((p) => p.number), [79, 80]);
+    assert.equal(premergeTargets(subs, SUBMODULES, [st])[0].commit, top.head);
+  });
+
+  it("asks for the bodies of the open sub-issues that count only, each once", () => {
+    const gone: SubIssue = { ...mentioned(open(2, []), [pull(12, "feat/x")]), state: "CLOSED", stateReason: "COMPLETED" };
+    const subs = [mentioned(open(69, []), [top]), mentioned(open(70, []), [top]), gone];
+    const ps = mentionedOf(subs);
+    assert.deepEqual(ps.map((p) => p.number), [80]);
+    const q = mentionedQuery(ps);
+    assert.match(q, /^query StackedBodies/);
+    assert.match(q, /r0: repository\(owner: "4rtofl", name: "Gasho\.Daemon"\) \{ p80: pullRequest\(number: 80\) \{ number body \} \}/);
+    assert.deepEqual([...parseMentioned({ r0: { p80: { number: 80, body: "Closes #69" } } }, ps)], [["Gasho.Daemon#80", "Closes #69"]]);
+    assert.deepEqual([...parseMentioned({ r0: { p80: null } }, ps)], []);
+  });
+
+  it("a sub-issue mentioned more often than was read waits", () => {
+    const s: SubIssue = { ...open(69, [pull(80)]), mentionsCut: true };
+    const [r] = readinessOf([s], stacksOf([s]), new Map([["Gasho.Daemon#80", green("ci")]]), new Map([["Gasho.Daemon", ["ci"]]]));
+    assert.equal(r.kind, "waiting");
+    assert.match((r as { why: string }).why, /読み切れない/);
+  });
+});
+
+describe("Gasho.Senju's stack before the approval (#822)", () => {
+  // Gasho.Senju#6 ← #8 ← #9 ← #11 ← #12, closing Gasho.Senju#1 to #5, as for #782. The required checks are those of
+  // Gasho.Senju's ruleset (29536654) on 2026-12-17.
+  const senju = (number: number, base: string, headRef: string) => pull(number, base, { repo: "Gasho.Senju", headRef });
+  const stack = [
+    senju(6, "main", "feat/1-core-x11"),
+    senju(8, "feat/1-core-x11", "feat/2-windows"),
+    senju(9, "feat/2-windows", "feat/3-macos"),
+    senju(11, "feat/3-macos", "feat/4-wayland"),
+    senju(12, "feat/4-wayland", "feat/5-release"),
+  ];
+  const subs = stack.map((p, i) => open(i + 1, [p], "Gasho.Senju"));
+  const required = new Map([["Gasho.Senju", ["fmt", "clippy (linux-x64)", "test (linux-x64)"]]]);
+  const real = parseGitmodules(readFileSync(new URL("../../.gitmodules", import.meta.url), "utf8"));
+
+  it("points the submodule Gasho.Senju of this repository's .gitmodules at the top of the stack", () => {
+    const stacks = stacksOf(subs);
+    assert.deepEqual(stacks.map((s) => [s.repo, s.problem, s.pulls.map((p) => p.number)]), [["Gasho.Senju", undefined, [6, 8, 9, 11, 12]]]);
+    assert.deepEqual(premergeTargets(subs, real, stacks), [
+      { path: "Gasho.Senju", repo: "Gasho.Senju", commit: stack[4].head, pr: 12, issues: [1, 2, 3, 4, 5], premerge: true },
+    ]);
+  });
+
+  it("is ready once the required checks of each sub PR passed, while epic-approved still waits", () => {
+    const head = (): HeadState => ({ checks: [...green(...required.get("Gasho.Senju")!).checks, { name: "epic-approved", state: "pending" }], chusai: false });
+    const heads = new Map(stack.map((p) => [`Gasho.Senju#${p.number}`, head()]));
+    const r = readinessOf(subs, stacksOf(subs), heads, required);
+    assert.deepEqual(r.map((x) => x.kind), ["ready", "ready", "ready", "ready", "ready"]);
+    assert.equal(readiness(subs, r).state, "success");
+    heads.set("Gasho.Senju#9", { checks: green("fmt", "clippy (linux-x64)").checks, chusai: false });
+    assert.match((readinessOf(subs, stacksOf(subs), heads, required)[2] as { why: string }).why, /Gasho\.Senju#9：必須のチェックを待つ：test \(linux-x64\)/);
   });
 });

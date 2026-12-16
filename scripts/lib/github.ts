@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A small GitHub client shared by the bots in scripts/: REST, every page of a list, raw file text, and GraphQL. It counts
-// the requests it makes and keeps what the last responses said about the rate limit (4rtofl/Gasho.Epic#91).
+// the requests it makes and keeps what the last responses said about the rate limit (4rtofl/Gasho.Epic#91); usageLines
+// and reportUsage put them in the log and the job summary, by token (#966).
+
+import { appendFileSync } from "node:fs";
 
 const API = process.env.GITHUB_API_URL ?? "https://api.github.com";
 
@@ -128,4 +131,33 @@ export function github(token: string): GitHub {
     },
     usage: () => usage,
   };
+}
+
+/** The lines that close a run's log and its job summary (#91): the API requests made and what was left of the limits. */
+export function usageLines(clients: { name: string; usage: Usage }[]): string[] {
+  const lines: string[] = [];
+  for (const { name, usage } of clients) {
+    const limits = Object.entries(usage.limits)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([resource, l]) => `${resource} ${l.remaining}/${l.limit} left until ${new Date(l.reset * 1000).toISOString().slice(11, 16)} UTC`);
+    lines.push(`${name}: ${usage.calls} API request(s)${limits.length ? `; ${limits.join(", ")}` : ""}`);
+  }
+  return lines;
+}
+
+/**
+ * Which token GH_TOKEN is, for the usage lines: GH_TOKEN_NAME as the workflow names it (GITHUB_TOKEN, an App's), or
+ * GH_TOKEN. The tokens look alike (ghs_…), and each counts against its own limit (#963).
+ */
+export const tokenName = () => process.env.GH_TOKEN_NAME || "GH_TOKEN";
+
+/**
+ * Puts the usage lines in the log and as a list in the job summary (GITHUB_STEP_SUMMARY), each after what (the command
+ * that made the requests), so that the steps of a job that run a script several times read one list (#966).
+ */
+export function reportUsage(what: string, clients: { name: string; usage: Usage }[]) {
+  const lines = usageLines(clients).map((l) => `${what}: ${l}`);
+  for (const l of lines) console.log(`GitHub API: ${l}`);
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (file) appendFileSync(file, lines.map((l) => `- ${l}\n`).join(""));
 }

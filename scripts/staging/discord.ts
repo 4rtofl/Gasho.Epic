@@ -115,8 +115,9 @@ export interface SubIssue {
 }
 
 /**
- * Whether a reviewer is one of the people of the organization, as far as GITHUB_TOKEN can tell. It cannot read the
- * private members (orgs/…/members), and a private member's review shows author_association NONE (#648). So: not a bot,
+ * Whether a reviewer is one of the people of the organization, as far as staging.yml's token (the Gasho Triage App's,
+ * #965, or GITHUB_TOKEN) can tell. It cannot read the private members (orgs/…/members), and a private member's review
+ * shows author_association NONE (#648). So: not a bot,
  * and one of: author_association OWNER, MEMBER or COLLABORATOR; asked for a review now (only those with write access
  * and the Epic bot ask, and the bot asks only the people of the organization, again with every new commit); in
  * STAGING_DISCORD_MENTIONS (which the maintainers keep).

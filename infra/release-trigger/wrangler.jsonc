@@ -2,15 +2,15 @@
 	"$schema": "node_modules/wrangler/config-schema.json",
 	// GitHub Actions のワークフローを、Cloudflare の Cron から workflow_dispatch で動かす。
 	// 今は Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Plugins・Gasho.GPUI の Release（.github/workflows/release.yml。Gasho.Web のものはプラグインの SDK も公開する。
-	// どれも Gasho.Epic の main の submodule が指すコミットから出す。4rtofl/Gasho.Epic#232）を15分ごとに、Gasho.Epic の Epic
-	// （.github/workflows/epic.yml。submodule の更新の bot）を10分ごとに動かす。
+	// どれも Gasho.Epic の main の submodule が指すコミットから出す。4rtofl/Gasho.Epic#232）を15分ごとに、Gasho.Senju の Release を
+	// 15分ごとに（ほかの Release の5分あと。4rtofl/Gasho.Epic#822）、Gasho.Epic の Epic（.github/workflows/epic.yml。submodule の更新の bot）を10分ごとに動かす。
 	// GitHub Actions の schedule は動かないことがあるため。README.md を参照
 	"name": "gasho-release-trigger",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-11-01",
 	"workers_dev": false,
 	"triggers": {
-		"crons": ["*/15 * * * *", "*/10 * * * *"]
+		"crons": ["*/15 * * * *", "5,20,35,50 * * * *", "*/10 * * * *"]
 	},
 	"observability": {
 		"enabled": true
@@ -29,6 +29,10 @@
 				{ "repo": "4rtofl/Gasho.Plugins", "workflow": "release.yml", "ref": "main" },
 				{ "repo": "4rtofl/Gasho.GPUI", "workflow": "release.yml", "ref": "main" }
 			],
+			// Gasho.Senju は、ほかの Release と別の Cron にする（4rtofl/Gasho.Epic#822）。App の Repository access に Gasho.Senju が
+			// まだ無いので、同じ Cron に置くと、その Cron のトークンをもらえず、ほかの5つの Release も起動しなくなる。別の Cron なら、落ちるのは
+			// この Cron だけになる。mayBeMissing は、Gasho.Senju の main に release.yml が入ったら外す
+			"5,20,35,50 * * * *": [{ "repo": "4rtofl/Gasho.Senju", "workflow": "release.yml", "ref": "main", "mayBeMissing": true }],
 			// Gasho.Epic の bot は、Release と別の Cron にする。トークンは Cron ごとにもらうので、こちらが失敗しても Release は止まらない
 			"*/10 * * * *": [{ "repo": "4rtofl/Gasho.Epic", "workflow": "epic.yml", "ref": "main" }]
 		}

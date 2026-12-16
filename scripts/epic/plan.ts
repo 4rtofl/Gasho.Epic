@@ -24,7 +24,7 @@ export const MARKER = "<!-- gasho-epic-submodules -->";
 export const VERSIONS = "versions.json";
 
 export interface Versions {
-  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile and GPUI release in. */
+  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile, GPUI and gasho-senju release in. */
   series: string;
   /** The Gasho.Epic issue that set the series: the releases name it. */
   issue: number;
@@ -39,7 +39,11 @@ export function parseVersions(text: string): Versions {
 
 export const versionsText = (v: Versions) => `${JSON.stringify({ series: v.series, issue: v.issue }, null, 2)}\n`;
 
-/** The apps whose releases tell whether a series came out: the repository and the prefix of its tags. */
+/**
+ * The apps whose releases tell whether a series came out: the repository and the prefix of its tags. Not GPUI, nor
+ * Gasho.Senju (#822): its first release is <series>.0 whatever the others did, and counting it would let a bump:minor
+ * raise the series before gasho-daemon put out <series>.0, skipping that version.
+ */
 export const APP_RELEASES = [
   { repo: "Gasho.Daemon", prefix: "daemon-v" },
   { repo: "Gasho.Hub", prefix: "hub-v" },
@@ -76,10 +80,11 @@ export function parentOfBranch(ref: string): number | undefined {
 export const HOLD_LABEL = "hold";
 
 /**
- * The label a code owner puts on an Epic pull request to let its sub PRs on main go out before it merges (#863): the
- * Epic pull requests that carry them then do not wait for it (epicVerdict in carry.ts).
+ * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json
+ * keeps the default). The bot puts it on every Epic pull request (#905): it builds epic/<n> again from main every run, so
+ * a merge Chusai pushed there would be dropped.
  */
-export const CARRY_OK_LABEL = "carry:ok";
+export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
 
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
@@ -170,6 +175,14 @@ export interface SubIssue {
    * request points at their heads before they are on main (premerge.ts).
    */
   pulls?: OpenPull[];
+  /**
+   * The open pull requests of its repository that mention it and are not in pulls (#954): one stacked on another sub
+   * PR's branch, whose Closes GitHub does not link. Their bodies are read for a parent that waits for an approval only
+   * (premerge.ts stackedOf), and those that close it go into pulls.
+   */
+  mentioned?: OpenPull[];
+  /** More pull requests and issues mention it than were read, so a stacked sub PR of it may be missing (#954). */
+  mentionsCut?: boolean;
 }
 
 export type Verdict =
@@ -320,12 +333,13 @@ export interface LaneText {
 
 /**
  * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
- * whether any of it waits for another Epic's approval (then it does not merge until that is approved, #863), and the
+ * why it does not merge when it carries a sub PR reverted out of main without its revert (revert.ts, #899), and the
  * own sub PRs another Epic pull request put in main first.
  */
 export interface CarryText {
   section: string;
-  pending: boolean;
+  /** The paragraph for 「マージ」 (REVERT_WAIT_NOTE), when it waits for reverts. */
+  wait?: string;
   earlier: { repo: string; pr: number; by: number }[];
 }
 
@@ -444,11 +458,7 @@ export function prBody(
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
   }
-  if (carry?.pending) {
-    lines.push(
-      `ほかの Epic の承認前のものを運ぶので（上の「一緒に出るほかの変更」）、それらが承認されるまでマージしません。この PR の承認があっても、\`bump:patch\` でも、\`${CONTEXT}\` は通りません。その Epic の PR に承認が付くか、マージされるか、code owner が \`${CARRY_OK_LABEL}\` を付けると、bot が次に動いたとき（10 分ごとの見直しでも）に待つのをやめます。`,
-    );
-  }
+  if (carry?.wait) lines.push(carry.wait);
   if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
@@ -627,14 +637,3 @@ export function issueParents(scope: { repo: string; number: number }, parent: nu
   return out;
 }
 
-/** The lines that close a run's log and its job summary (#91): the API requests it made and what was left of the limits. */
-export function usageLines(clients: { name: string; usage: { calls: number; limits: Record<string, { limit: number; remaining: number; reset: number }> } }[]): string[] {
-  const lines: string[] = [];
-  for (const { name, usage } of clients) {
-    const limits = Object.entries(usage.limits)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([resource, l]) => `${resource} ${l.remaining}/${l.limit} left until ${new Date(l.reset * 1000).toISOString().slice(11, 16)} UTC`);
-    lines.push(`${name}: ${usage.calls} API request(s)${limits.length ? `; ${limits.join(", ")}` : ""}`);
-  }
-  return lines;
-}
