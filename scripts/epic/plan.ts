@@ -121,6 +121,24 @@ export function closedBotPull<P extends { body: string | null; merged_at: string
  */
 export type Stance = { kind: "handled" } | { kind: "close"; why: string } | { kind: "skip"; why: string };
 
+/**
+ * What the bot does with its latest pull request when it was closed without merging (closedBotPull), for a parent it
+ * handles (#816). One the bot closed itself (closeDraft: a parent whose sub-issues were all in Gasho.Epic, say) is
+ * reopened once the parent has a pull request again, as when a sub-issue in another repository is linked; reconcile
+ * opens a new one when it cannot be reopened (the branch is gone). One a person closed stays closed (#68). Who closed
+ * it is the `closed_by` of the pull request read as an issue; the bot is the author of its own pull requests. Without
+ * `closed_by` (not known), it stays closed too.
+ */
+export type ClosedStep = { kind: "reopen" } | { kind: "leave"; why: string };
+
+export function closedPullStep(pull: { author: string; closedBy: string | null | undefined }, stance: Stance): ClosedStep {
+  if (stance.kind !== "handled") return { kind: "leave", why: `親には PR を開かない：${stance.why}` };
+  const by = pull.closedBy ?? "";
+  if (!by) return { kind: "leave", why: "誰が閉じたかがわからない" };
+  if (!pull.author || by.toLowerCase() !== pull.author.toLowerCase()) return { kind: "leave", why: `${by} が閉じた` };
+  return { kind: "reopen" };
+}
+
 export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[]; declared: boolean }): Stance {
   if (isEpicGames(parent)) return { kind: "close", why: "[EpicGames] の親（sub-issue が Gasho.Epic の Issue）には PR を開かない" };
   if (parent.state !== "open") {
