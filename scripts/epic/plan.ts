@@ -337,6 +337,8 @@ export interface PremergeText {
   readiness: Readiness[];
   /** The submodules pointed at a sub PR's head that has not got main's gitlink in it (compare: diverged). */
   diverged: string[];
+  /** Why the bot could not put `epic-approved` on the sub PRs (no token, or the App may not write it), when it could not. */
+  blocked?: string;
 }
 
 /** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and (lane) how it is reviewed. */
@@ -417,6 +419,7 @@ export function prBody(
       "この PR は Draft で開き、sub-issue のすべてに必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと、bot が Draft を外してレビューに進めます。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
       `承認されると、bot が sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
     );
+    if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
   } else lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   if (pairExempt) lines.push(pairExempt);
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";

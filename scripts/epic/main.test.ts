@@ -1198,6 +1198,18 @@ describe("main.ts", () => {
     assert.deepEqual(epicStatus(none), { state: "pending", description: "承認済み。sub PR の `epic-approved` を書くトークン（SUB_PR_TOKEN）が無いので、bot は sub PR を main に入れられない" });
   });
 
+  it("says in the body and the status what it waits for when the App may not write the sub PRs' epic-approved", async () => {
+    const gh = pre({ pull: { draft: false, requested_reviewers: [] }, reviews: [review("totosuki")] });
+    // The sub PR bot's first read with the Triage token (scripts/sub-pr/run.ts load) is refused
+    const route: Route = (req, path, body) =>
+      req.headers.authorization?.includes("triage") ? { status: 403, body: { message: "Resource not accessible by integration" } } : gh.route(req, path, body);
+    const r = await run("workflow_run", ciDone, route, { SUB_PR_TOKEN: "triage" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /\*\*承認済みですが、sub PR を main に入れられずに待っています\*\*：4rtofl\/Gasho\.Hub#6 の `epic-approved` を書けなかった（[\s\S]*403[\s\S]*Commit statuses の権限を確かめる/);
+    assert.equal(epicStatus(gh).state, "pending");
+    assert.match(epicStatus(gh).description, /^承認済み。4rtofl\/Gasho\.Hub#6 の `epic-approved` を書けなかった/);
+  });
+
   it("puts a sub PR's epic-approved back to pending once the approval no longer stands", async () => {
     const gh = pre({
       pull: { draft: false, requested_reviewers: [] },

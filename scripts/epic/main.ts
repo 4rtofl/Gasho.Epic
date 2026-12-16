@@ -45,6 +45,16 @@
 // bump:patch or not (#771, #863); bump:patch is not routed for it. The carried sub PRs' diffs count in the route and the
 // automatic review of bump:minor and bump:major as the own ones do. The pull requests are worked out only when the head
 // changes and kept in the body; where the other Epics stand is read again every run.
+// A parent that waits for an approval (scripts/lib/epic-approval.ts approvalNeeded: bump:minor, bump:major, no bump:*,
+// or `ui-ux` but #677's) keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs'
+// `epic-approved`, #896). Meanwhile its pull request points the submodules at the open sub PRs' heads, the top of each
+// repository's stack (premerge.ts, #897), and is marked ready and reviewed once every sub-issue is on main or has a sub PR
+// whose required checks passed. What it holds is the sub PRs' diffs then (content.ts diffKey), which Chusai taking main
+// in and the merge keep. Approved, the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's
+// token (SUB_PR_TOKEN; scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main,
+// from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
+// passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
+// back to pending.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -879,19 +889,28 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
     console.log(`#${pr.number}: ${why}`);
     return why;
   }
+  let blocked: string | undefined;
   for (const { p, to } of todo) {
     const repo = `${OWNER}/${p.repo}`;
     if (dryRun) {
       console.log(`would set ${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} to ${to}`);
       continue;
     }
-    if (to === "success") console.log(await approveSubPr(api!, repo, p.number, p.head, epic));
-    else {
-      await setEpicApproved(api!, repo, p.head, "pending", waitDescription([epic]), pr.html_url);
-      console.log(`${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} back to pending: #${pr.number} is not approved with what it holds now`);
+    try {
+      if (to === "success") console.log(await approveSubPr(api!, repo, p.number, p.head, epic));
+      else {
+        await setEpicApproved(api!, repo, p.head, "pending", waitDescription([epic]), pr.html_url);
+        console.log(`${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} back to pending: #${pr.number} is not approved with what it holds now`);
+      }
+    } catch (e) {
+      // The App may not write commit statuses yet (or the sub PR is gone): say so and go on; the next run tries again
+      if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+      const why = `${repo}#${p.number} の \`${EPIC_APPROVED}\` を書けなかった（${e instanceof Error ? e.message.slice(0, 120) : e}）。Gasho Triage の App の Commit statuses の権限を確かめる`;
+      console.log(`::warning::#${pr.number}: ${why}`);
+      blocked ??= why;
     }
   }
-  return undefined;
+  return blocked;
 }
 
 // ---- The screenshots of a `ui-ux` parent's sub PRs (#811; shots.ts) ----
@@ -1122,6 +1141,25 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const shots = headSha && isUiUx(labels) ? await shotsOf(tag, own, headSha, open?.body) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
+  // A parent that waits for an approval (#897): approved with what it holds now (the approval gates and the screenshots
+  // pass, out of draft or marked ready now, no `hold`), its sub PRs get `epic-approved` and go into main; not approved,
+  // a success on them goes back to pending. Done before the body is written, so that the body says what blocks it.
+  const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
+  let release: { approved: boolean; blocked?: string } | undefined;
+  if (pre && open && headSha) {
+    let g: Acceptance = allReady;
+    if (pair) g = pairGate(allReady, pair.approval, pair.author);
+    else if (need && allReady.state === "success") {
+      const { approval: got, owners } = await approval(open, headSha, current, false, true);
+      g = gate(allReady, true, got, owners);
+      if (lane) g = laneGate(allReady, g, lane.decision, { active: ACTIVE, approval: got });
+    }
+    g = shotsGate(allReady, g, shots?.state);
+    const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
+    const approved = g.state === "success" && !holdNow && !draftAfter;
+    release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun) };
+  }
+
   const title = prTitle(parent);
   const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
   const carryText = carry && { section: changes.length > 0 ? carrySection(carry) : carryComment(carry), pending: carriesPending(carry), earlier: carry.earlier };
@@ -1138,7 +1176,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : ""].filter(Boolean).join("\n") || undefined,
     carryText,
     shots && { section: shotsSection(shots.state, shots.before) },
-    pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged },
+    pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged, blocked: release?.approved ? release.blocked : undefined },
   );
   let pr = open;
   if (dryRun) {
@@ -1190,12 +1228,11 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
   a = shotsGate(allReady, a, shots?.state);
   if (pre) {
-    // What carries along does not hold the sub PRs back: they are approved, and main takes only approved work
-    const approved = a.state === "success" && !hold && !(pr.draft ?? false);
-    const blocked = await releaseSubPulls(parentNumber, pr, pre, approved, dryRun);
+    // What carries along does not hold the sub PRs back (release above): they are approved, and main takes only approved
+    // work. It holds the Epic pull request back as before (#894 案 a).
     a = carryGate(allReady, a, carry);
     a = mergedGate(a, subsDone, pointsPremerge, pre.pulls);
-    if (blocked && approved) a = { state: "pending", description: clip(`承認済み。${blocked}`) };
+    if (release?.blocked && release.approved) a = { state: "pending", description: clip(`承認済み。${release.blocked}`) };
   } else a = carryGate(subsDone, a, carry);
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
