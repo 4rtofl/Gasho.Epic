@@ -76,6 +76,13 @@ export function parentOfBranch(ref: string): number | undefined {
 export const HOLD_LABEL = "hold";
 
 /**
+ * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json
+ * keeps the default). The bot puts it on every Epic pull request (#905): it builds epic/<n> again from main every run, so
+ * a merge Chusai pushed there would be dropped.
+ */
+export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
+
+/**
  * The label a code owner puts on an Epic pull request to let its sub PRs on main go out before it merges (#863): the
  * Epic pull requests that carry them then do not wait for it (epicVerdict in carry.ts).
  */
