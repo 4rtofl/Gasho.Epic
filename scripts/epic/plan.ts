@@ -177,6 +177,14 @@ export interface SubIssue {
    * request points at their heads before they are on main (premerge.ts).
    */
   pulls?: OpenPull[];
+  /**
+   * The open pull requests of its repository that mention it and are not in pulls (#954): one stacked on another sub
+   * PR's branch, whose Closes GitHub does not link. Their bodies are read for a parent that waits for an approval only
+   * (premerge.ts stackedOf), and those that close it go into pulls.
+   */
+  mentioned?: OpenPull[];
+  /** More pull requests and issues mention it than were read, so a stacked sub PR of it may be missing (#954). */
+  mentionsCut?: boolean;
 }
 
 export type Verdict =

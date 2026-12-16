@@ -147,6 +147,8 @@ function fake(o: {
   premerge?: { heads?: unknown; rules?: Reply };
   /** The pull request has no chusai:skip on (#905): it has by default. */
   noChusaiSkip?: boolean;
+  /** The bodies of the pull requests that mention a sub-issue, by `<repo>#<number>` (premerge.ts mentionedQuery, #954). */
+  mentionedBodies?: Record<string, string>;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -166,6 +168,18 @@ function fake(o: {
       const q: string = json.query;
       queries.push(q);
       if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
+      if (q.includes("StackedBodies")) {
+        const data: Record<string, Record<string, unknown>> = {};
+        for (const part of q.split(/(?=r\d+: repository)/).slice(1)) {
+          const [, alias, repo] = /^(r\d+): repository\(owner: "4rtofl", name: "([^"]+)"\)/.exec(part)!;
+          data[alias] = {};
+          for (const [, n] of part.matchAll(/p(\d+): pullRequest/g)) {
+            const body = o.mentionedBodies?.[`${repo}#${n}`];
+            data[alias][`p${n}`] = body === undefined ? null : { number: Number(n), body };
+          }
+        }
+        return { body: { data } };
+      }
       if (q.includes("statusCheckRollup")) return { body: { data: o.premerge?.heads ?? {} } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
       if (q.includes("headRefName")) return { body: { data: o.carried?.epics ?? {} } };
@@ -1202,6 +1216,50 @@ describe("main.ts", () => {
     assert.equal((await run("workflow_run", ciDone, stacked.route)).code, 0);
     assert.deepEqual((stacked.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H2]);
     assert.ok(stacked.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  // #954: GitHub links no Closes of a sub PR whose base is not main. The bot finds it from the pull requests that
+  // mention the sub-issue, reading their bodies.
+  const mentioning = (prs: ReturnType<typeof openPull>[], total = prs.length) => ({ totalCount: total, nodes: prs.map((p) => ({ source: { __typename: "PullRequest", ...p } })) });
+  const stackedSubs = (mentions = mentioning([openPull(7, H2, { base: "feat/6" })])) => [hubOpen([openPull(6, H)]), { ...hubOpen([], 15), mentions }];
+  const stackedHeads = heads([{ number: 6, head: H }, { number: 7, head: H2 }]);
+
+  it("finds a stacked sub PR from the Closes in its body, points at it and looks at its checks (Mobile#80)", async () => {
+    const gh = pre({ subs: stackedSubs(), premerge: { heads: stackedHeads }, mentionedBodies: { "Gasho.Hub#7": "出し直しです。\n\nCloses #15\n" } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H2]);
+    const { body } = gh.patched("/pulls/9")[0] as { body: string };
+    assert.match(body, /- \[ \] 4rtofl\/Gasho\.Hub#15：hub（マージ前の 4rtofl\/Gasho\.Hub#7。必須のチェックが通った）/);
+    assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.equal(gh.queries.filter((q) => q.includes("StackedBodies")).length, 1);
+    assert.match(gh.queries.find((q) => q.includes("statusCheckRollup")) ?? "", /p7: pullRequest/, "the stacked sub PR's checks are read");
+  });
+
+  it("does not take a pull request that mentions a sub-issue without closing it, and waits on the stacked one's checks", async () => {
+    const no = pre({ subs: stackedSubs(), premerge: { heads: stackedHeads }, mentionedBodies: { "Gasho.Hub#7": "#15 の続き。`Closes #15` は書かない" } });
+    assert.equal((await run("workflow_run", ciDone, no.route)).code, 0);
+    assert.deepEqual((no.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
+    assert.match((no.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#15：hub（sub PR がまだ無い）/);
+
+    const red = pre({ subs: stackedSubs(), premerge: { heads: heads([{ number: 6, head: H }, { number: 7, head: H2, ci: "PENDING" }]) }, mentionedBodies: { "Gasho.Hub#7": "Closes #15" } });
+    assert.equal((await run("workflow_run", ciDone, red.route)).code, 0);
+    assert.match((red.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#15：hub（4rtofl\/Gasho\.Hub#7：必須のチェックを待つ：ci）/);
+    assert.ok(!red.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("reads no bodies when no pull request GitHub did not link mentions a sub-issue, as for sub PRs on main", async () => {
+    const gh = pre({ subs: [{ ...hubOpen([openPull(6, H)]), mentions: mentioning([openPull(6, H)]) }] });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.ok(!gh.queries.some((q) => q.includes("StackedBodies")));
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
+  });
+
+  it("waits for a sub-issue mentioned more often than was read", async () => {
+    const gh = pre({ subs: [{ ...hubOpen([openPull(6, H)]), mentions: mentioning([], 51) }] });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#5 を参照する PR と Issue が多く、積んだ sub PR を読み切れない/);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
   });
 
   it("waits while Chusai asks a person about a sub PR's head, and names it", async () => {

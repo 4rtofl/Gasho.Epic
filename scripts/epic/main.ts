@@ -128,13 +128,17 @@ import {
 import {
   EPIC_APPROVED,
   headsQuery,
+  mentionedOf,
+  mentionedQuery,
   mergedGate,
   openPullsOf,
   parseHeads,
+  parseMentioned,
   premergeTargets,
   readiness,
   readinessOf,
   requiredOf,
+  stackedOf,
   stacksOf,
   type HeadState,
   type OpenPull,
@@ -262,6 +266,12 @@ interface Pull {
   head: { sha: string; ref: string; repo: { full_name: string } | null };
 }
 
+/**
+ * The pull requests and issues read that mention a sub-issue (#954): among them, a sub PR stacked on another one's
+ * branch, which GitHub does not link to it. More than these, and the sub-issue waits (premerge.ts readinessOf).
+ */
+const MAX_MENTIONS = 50;
+
 const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -279,6 +289,10 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
           closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
             nodes { number state isDraft headRefOid headRefName baseRefName repository { name } }
           }
+          mentions: timelineItems(itemTypes: [CROSS_REFERENCED_EVENT], last: ${MAX_MENTIONS}) {
+            totalCount
+            nodes { ... on CrossReferencedEvent { source { __typename ... on PullRequest { number state isDraft headRefOid headRefName baseRefName repository { name } } } } }
+          }
         }
       }
     }
@@ -290,6 +304,20 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
   return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
     const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
+    const openPull = (p: any): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName });
+    const sameRepoOpen = (p: any) => p?.state === "OPEN" && p.repository?.name === n.repository.name;
+    const linked: OpenPull[] | undefined = n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).filter(sameRepoOpen).map(openPull) : undefined;
+    // The open pull requests of its repository that mention it, but GitHub did not link (#954): the bot's own Epic pull
+    // requests (epic/<n>) are left out, since they close the parent
+    const mentions = (n.mentions?.nodes ?? []) as any[];
+    const mentioned =
+      n.state === "OPEN"
+        ? mentions
+            .map((m) => m?.source)
+            .filter((p) => p?.__typename === "PullRequest" && sameRepoOpen(p) && parentOfBranch(String(p.headRefName)) === undefined && !linked!.some((l) => l.number === p.number))
+            .map(openPull)
+            .filter((p, i, all) => all.findIndex((q) => q.number === p.number) === i)
+        : undefined;
     return {
       repo: n.repository.name,
       number: n.number,
@@ -306,12 +334,9 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
             ? { kind: "commit", oid: c.oid, pulls: (c.associatedPullRequests?.nodes ?? []).map(pull) }
             : undefined,
       // The open pull requests that close an open sub-issue, in its repository (#897: premerge.ts)
-      pulls:
-        n.state === "OPEN"
-          ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[])
-              .filter((p) => p?.state === "OPEN" && p.repository?.name === n.repository.name)
-              .map((p): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName }))
-          : undefined,
+      pulls: linked,
+      mentioned: mentioned?.length ? mentioned : undefined,
+      mentionsCut: n.state === "OPEN" && (n.mentions?.totalCount ?? 0) > mentions.length ? true : undefined,
     };
   });
 }
@@ -861,6 +886,13 @@ interface Premerge {
 }
 
 async function premergeOf(subs: SubIssue[]): Promise<Premerge> {
+  // The sub PRs stacked on another one's branch, from their bodies' Closes (#954): one query, only when a pull request
+  // GitHub did not link mentions an open sub-issue. They go into the sub-issues' pulls, for everything after this.
+  const mentioned = mentionedOf(subs);
+  if (mentioned.length > 0) {
+    const bodies = parseMentioned(await app.graphql<any>(mentionedQuery(mentioned)), mentioned);
+    for (const s of subs) if (s.mentioned) s.pulls = stackedOf(s, bodies);
+  }
   const stacks = stacksOf(subs);
   const pulls = openPullsOf(subs);
   const required = new Map<string, string[] | undefined>();
