@@ -633,14 +633,3 @@ export function issueParents(scope: { repo: string; number: number }, parent: nu
   return out;
 }
 
-/** The lines that close a run's log and its job summary (#91): the API requests it made and what was left of the limits. */
-export function usageLines(clients: { name: string; usage: { calls: number; limits: Record<string, { limit: number; remaining: number; reset: number }> } }[]): string[] {
-  const lines: string[] = [];
-  for (const { name, usage } of clients) {
-    const limits = Object.entries(usage.limits)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([resource, l]) => `${resource} ${l.remaining}/${l.limit} left until ${new Date(l.reset * 1000).toISOString().slice(11, 16)} UTC`);
-    lines.push(`${name}: ${usage.calls} API request(s)${limits.length ? `; ${limits.join(", ")}` : ""}`);
-  }
-  return lines;
-}

@@ -49,7 +49,8 @@ jobs:
       - run: npm test
         working-directory: infra/release-trigger
       # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
-      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。
+      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
+      # などの 10 回ほどだけ使う（#966）。使った回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す。
       # リリースとタグを読むトークンは、Gasho Epic の App（#86）の、読むリポジトリの Contents の読み取りだけのもの（#965）。
       # Actions のトークン（GITHUB_TOKEN）の API の上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って
       # 落ちていたため（#963）。この job は PR のコードを動かすので、読み取りだけに絞る。作れないとき（fork の PR には secret
@@ -73,3 +74,4 @@ jobs:
       - run: node scripts/stable/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Epic App' || 'GITHUB_TOKEN' }}

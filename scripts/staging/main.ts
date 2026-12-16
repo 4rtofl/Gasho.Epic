@@ -8,7 +8,8 @@
 //   node scripts/staging/main.ts plan <pr> [--label]   GITHUB_OUTPUT: action, pr, sha, reason. --label puts `staging` on
 //                                                      when the bot makes it a target (staging.yml only: write access)
 //   node scripts/staging/main.ts approved              GITHUB_OUTPUT: prs, the open `staging` pull requests whose head
-//                                                      got their approvals (#611, #711), as a JSON array of numbers
+//                                                      got their approvals (#611, #711), as a JSON array of
+//                                                      {pr, sha} (the head, so that the workflow need not read it)
 //   node scripts/staging/main.ts status <sha> <state> <description> [<url>]
 //                                                      the commit status `staging` on <sha>
 //   node scripts/staging/main.ts comment <pr> up <sha> <stage origin>
@@ -26,11 +27,12 @@
 //                                                      the time. DISCORD_WEBHOOK_URL, DISCORD_MENTIONS. A failure is
 //                                                      a ::warning, and the exit code stays 0
 //
-// Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name).
+// Environment: GH_TOKEN, GITHUB_REPOSITORY (owner/name); GH_TOKEN_NAME, which token GH_TOKEN is. Every command ends with
+// the API requests it made and what was left of the limit, in the log and the job summary (#966).
 
 import { appendFileSync } from "node:fs";
 import { hasPairLabel } from "../epic/pair.ts";
-import { env, github, isStatus } from "../lib/github.ts";
+import { env, github, isStatus, reportUsage, tokenName } from "../lib/github.ts";
 import { digitRuns, discordMessage, discordPlan, parseMentions, remindMessage, remindPlan, rereviewPlan, reviewersToTell, stamp, trustedReviewer, type DiscordMessage, type FullReview, type RereviewPlan, type SubIssue } from "./discord.ts";
 import { approvedHead, botComment, commentBody, commentUrl, commentWrite, discordMarkOf, LABEL, parentOf, plan, SKIP_LABEL, stageUrl, STATUS, withDiscordMark, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
@@ -122,7 +124,10 @@ async function cmdPlan(number: number, label: boolean) {
 
 async function cmdApproved() {
   const open = await gh.all<ApiPull>(`/repos/${repo}/pulls?state=open`);
-  const prs = open.map(toPull).filter((p) => p.labels.includes(LABEL.name) && parentOf(p) !== undefined && approvedHead(p)).map((p) => p.number);
+  const prs = open
+    .map(toPull)
+    .filter((p) => p.labels.includes(LABEL.name) && parentOf(p) !== undefined && approvedHead(p))
+    .map((p) => ({ pr: p.number, sha: p.headSha }));
   output({ prs: JSON.stringify(prs) });
 }
 
@@ -350,16 +355,20 @@ async function cmdRemind() {
 }
 
 const [cmd, ...args] = process.argv.slice(2);
-if (cmd === "plan" && /^\d+$/.test(args[0] ?? "")) await cmdPlan(Number(args[0]), args.includes("--label"));
-else if (cmd === "approved") await cmdApproved();
-else if (cmd === "remind") await cmdRemind();
-else if (cmd === "status" && args.length >= 3) await cmdStatus(args[0], args[1], args[2], args[3]);
-else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "up" && args.length === 4) {
-  await cmdComment(Number(args[0]), { state: "up", sha: args[2], url: stageUrl(args[3], Number(args[0])) });
-} else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "down" && args.length === 3) {
-  await cmdComment(Number(args[0]), { state: "down", reason: args[2] });
-} else {
-  console.error("usage: main.ts plan <pr> [--label] | approved | remind | status <sha> <state> <description> [<url>] | comment <pr> up <sha> <stage origin> | comment <pr> down <reason>");
-  process.exit(2);
+try {
+  if (cmd === "plan" && /^\d+$/.test(args[0] ?? "")) await cmdPlan(Number(args[0]), args.includes("--label"));
+  else if (cmd === "approved") await cmdApproved();
+  else if (cmd === "remind") await cmdRemind();
+  else if (cmd === "status" && args.length >= 3) await cmdStatus(args[0], args[1], args[2], args[3]);
+  else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "up" && args.length === 4) {
+    await cmdComment(Number(args[0]), { state: "up", sha: args[2], url: stageUrl(args[3], Number(args[0])) });
+  } else if (cmd === "comment" && /^\d+$/.test(args[0] ?? "") && args[1] === "down" && args.length === 3) {
+    await cmdComment(Number(args[0]), { state: "down", reason: args[2] });
+  } else {
+    console.error("usage: main.ts plan <pr> [--label] | approved | remind | status <sha> <state> <description> [<url>] | comment <pr> up <sha> <stage origin> | comment <pr> down <reason>");
+    process.exit(2);
+  }
+} finally {
+  // Also when a request failed (the rate limit, #963): what this command used and what is left, by token (#966).
+  reportUsage(`staging ${cmd}`, [{ name: tokenName(), usage: gh.usage() }]);
 }
-console.log(`GitHub API: ${gh.usage().calls} requests`);

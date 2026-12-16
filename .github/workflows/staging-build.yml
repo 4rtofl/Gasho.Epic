@@ -71,6 +71,8 @@ jobs:
         env:
           PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          # GH_TOKEN がどのトークンか。scripts が、使った API の回数と残りと一緒にログと Summary に出す（#966）
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Epic App' || 'GITHUB_TOKEN' }}
 
   build:
     needs: plan

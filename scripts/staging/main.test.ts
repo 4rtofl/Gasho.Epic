@@ -544,3 +544,20 @@ describe("main.ts remind (#875)", () => {
     }
   });
 });
+
+describe("main.ts approved (#966)", () => {
+  const approve = (pull: Partial<Pull>, extra: Record<string, string> = {}) =>
+    withGitHub([], undefined, process.execPath, [join(import.meta.dirname, "main.ts"), "approved"], extra, { ...PULL, ...pull });
+  it("gives the head with each pull request, so that the workflow need not read it", async () => {
+    const r = await approve({ body: `<!-- gasho-epic-two-approvals ${JSON.stringify({ head: SHA, approved: true, by: ["carol"] })} -->` });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`^prs=\\[\\{"pr":7,"sha":"${SHA}"\\}\\]$`, "m"));
+    assert.match((await approve({})).stdout, /^prs=\[\]$/m);
+  });
+  it("ends with the requests it made, by the name of the token, failing or not", async () => {
+    assert.match((await approve({})).stdout, /^GitHub API: staging approved: GH_TOKEN: 1 API request\(s\)$/m);
+    const r = await approve({}, { GH_TOKEN_NAME: "GITHUB_TOKEN", GITHUB_API_URL: "http://127.0.0.1:9" });
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout, /^GitHub API: staging approved: GITHUB_TOKEN: 1 API request\(s\)$/m);
+  });
+});
