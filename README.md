@@ -457,6 +457,11 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
   - 1 つの Request changes に 1 回です。送った Request changes のレビューの id を、隠し行に `<!-- gasho-staging discord {"rereviewed":[…]} -->` と残します。値の無い隠し行は、まだ送り直していないと読みます。同じ人がまた Request changes して直れば、また送ります。はじめての知らせと同じときに当たれば、1 通にまとめます（先に頼み直す行、次の行にほかの人へのレビューの依頼）。送れなかったときは、送ったことにせず、次に上がったときにもう一度送ります
   - コメントを書いてから送ります。コメントが書けなければ送りません（上げ直しのたびに送り続けないため）。送るのに失敗したら（429・500 など）、warning を出し、目印を消して、次に上がったときにもう一度送ります
   - `review:ui-ux` の無い PR（人が `staging` を付けた PR など）には送りません
+- Discord で知らせた `review:ui-ux` の PR が上がっているあいだ、知らせてから 24 時間たってもレビューの無い人には、Discord でもう一度知らせます（#875）。Epic（`epic.yml`。CF の Worker から 10 分ごと）が終わるたびに、Staging の job `remind` が見ます。「まだレビューされていません。レビューをお願いします」と、PR の番号と題、ステージの URL、PR の URL を送ります
+  - 送るのは、今もレビューを頼まれていて、今のコミットに Approve しておらず、その人に最後に知らせたあとに、その PR へのレビュー（Approve・Request changes・コメント）を 1 つも出していない人だけです。メンションするのもその人だけです（対応の secret に無い人は GitHub の名前で書きます）。送るとその人の時計は 0 に戻り、レビューの無いまま 24 時間たつごとに、また送ります
+  - 人ごとの最後に知らせた時刻を、隠し行に `<!-- gasho-staging discord {"told":{"yu1sh":"2026-12-16T03:00:00Z"}} -->` と残します（`rereviewed` と並べて書きます）。はじめての知らせ（#706）と頼み直し（#740）を送ったときも、その人の時刻を書きます。時刻の無い人（#875 より前のコメント、知らせのあとに頼まれた人）は、次の回にその時刻から時計を始めるだけで、送りません
+  - ステージから破棄された PR（コメントが「破棄しました」）、`review:ui-ux` か `staging` の無い PR、`staging:skip` の付いた PR、今のコミットに Approve がそろった PR には送りません
+  - コメントを書いてから送ります。送るのに失敗したら、warning を出し、時刻を戻して、次の回にもう一度送ります。コメントを書く直前に読み直し、上げ直しや破棄で書き換わっていたら、その回は送りません
 - コメントに失敗しても、ログに warning を出すだけで、上げる・破棄する実行とステータス `staging` は成功のままです。書き換えるのは bot が書いたコメントだけで、人のコメントには触りません
 - 入口の Worker は、main への push で `infra/staging/` が変わったときに、Staging deploy がデプロイします
 - 鍵がまだ無いあいだは、どの workflow も落ちずに飛ばし、notice を出します
@@ -494,7 +499,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
    - secret `STAGING_DISCORD_MENTIONS`（#706）：GitHub のユーザー名と Discord のユーザー ID の対応。`totosuki=123…,yu1sh=456…` のように `名前=ID` を並べます（区切りはカンマ・空白・改行。名前は大文字と小文字を区別しません。ID は数字だけ。Discord の開発者モードで、ユーザーを右クリック→「ユーザー ID をコピー」）。無い人や、無いときは、メンションせずに名前を書きます。人が増えたら足します
 7. **SDK のパッケージの Actions access**（#760）：GitHub のパッケージ `gasho-plugin-sdk`（4rtofl の Packages）の「Package settings」→「Manage Actions access」に、Gasho.Epic を Read で足します。無いと、Staging build がプラグインの依存を入れられず、プラグインなしで上がります
 
-Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
+Webhook の URL と Discord のユーザー ID は、公開の Actions のログに出しません（はじめての知らせ・頼み直し・24 時間後の知らせのどれでも）。対応の secret の中の 5 桁以上の数字はすべて `::add-mask::` で伏せ、書き間違えた組は数と位置だけを warning に出し、送るのに失敗したときは HTTP のステータスだけを出します。
 
 鍵は、PR のコードが動く job（Staging build）には渡りません。R2 と受付の鍵は main の Staging（`workflow_run`）だけが、CF の API トークンは main への push の Staging deploy だけが使います。
 

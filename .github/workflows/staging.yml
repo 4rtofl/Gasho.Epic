@@ -16,10 +16,14 @@
 #     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない。
 #     Org の人の Request changes が残っていて、そのあとに閉じた親の sub-issue があり、sub-issue が全部閉じ、上がった
 #     コミットがそのあとに作られていれば、その人に「直しが入りました。もう一度レビューをお願いします」を送る（#740）。
-#     1 つの Request changes に 1 回で、送ったレビューの id を同じ目印に残す
+#     1 つの Request changes に 1 回で、送ったレビューの id を同じ目印に残す。どちらの知らせも、送った人ごとの時刻を同じ目印に残す（#875）
 #   コメントや Discord への知らせに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
-# - Epic（epic.yml）が終わったら：Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する
+# - Epic（epic.yml）が終わったら：Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する。
+#   また、Discord に知らせて上がっている `review:ui-ux` の PR で、知らせてから 24 時間たってもレビュー（Approve・Request changes・
+#   コメント）の無い人に、「まだレビューされていません。レビューをお願いします」を送る（#875。job `remind`）。今も頼まれていて、
+#   今のコミットに Approve していない人だけをメンションし、送るとその人の時刻を目印に書き換える（24 時間ごとに繰り返す）。
+#   時刻の無い人は、時刻を書くだけで送らない。送るのに失敗したら時刻を戻し、次の回にまた送る
 # - 手で動かす（PR の番号を入れる）：その PR を判定し直し、破棄だけをする（上げるのは Staging build のあと）
 #
 # workflow_run と workflow_dispatch は main のこのファイルと scripts/ だけを動かす。ビルドは、鍵の無い Staging build の artifact を
@@ -216,3 +220,29 @@ jobs:
             sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" -q .head.sha)
             scripts/staging/teardown.sh "$pr" "$sha" "今のコミットに Approve がそろった"
           done
+
+  # 知らせてから 24 時間レビューの無い人に、Discord でもう一度知らせる（#875。Epic は CF の Worker から 10 分ごとに動く）
+  remind:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Epic'
+    concurrency:
+      group: staging-remind
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # bot のコメントの目印（知らせた時刻）を書き換える
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # 失敗しても warning だけで、終わりのコードは 0。Webhook の URL と Discord のユーザー ID はログに出さない（::add-mask::）
+      - run: node scripts/staging/main.ts remind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
