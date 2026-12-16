@@ -130,6 +130,23 @@ describe("finding what is carried", () => {
     ]);
   });
 
+  it("does not carry the commits of the parent's own open sub PRs (#897), and keeps a bare commit of another open one", () => {
+    const data = {
+      r0: {
+        [`c${sha("5")}`]: { associatedPullRequests: { nodes: [{ number: 280, merged: false, mergeCommit: null, baseRepository: { name: "Gasho.Plugins" } }] } },
+        [`c${sha("6")}`]: { associatedPullRequests: { nodes: [{ number: 281, merged: false, mergeCommit: null, baseRepository: { name: "Gasho.Plugins" } }] } },
+      },
+    };
+    const look = [
+      { repo: "Gasho.Plugins", sha: sha("5") },
+      { repo: "Gasho.Plugins", sha: sha("6") },
+    ];
+    const infos = parseCommits(data, look);
+    assert.deepEqual(infos[0], { repo: "Gasho.Plugins", sha: sha("5"), open: [280] });
+    const mine = [...own, { repo: "Gasho.Plugins", number: 280, commit: sha("7"), at: "", open: true }];
+    assert.deepEqual(carriedOf(infos, mine, 232), { pulls: [], commits: [{ repo: "Gasho.Plugins", sha: sha("6") }] });
+  });
+
   it("does not count a pull request that closed a sub-issue of the parent itself", () => {
     const infos: CommitInfo[] = [{ repo: "Gasho.Plugins", sha: sha("1"), pull: { number: 272, commit: sha("1"), parent: { number: 232, state: "OPEN", labels: [] } } }];
     assert.deepEqual(carriedOf(infos, own, 232).pulls, []);

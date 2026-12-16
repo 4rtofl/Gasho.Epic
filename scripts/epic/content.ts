@@ -11,6 +11,9 @@
 // in pair.ts and `review:human` in plan.ts). A commit the table does not hold (from before #745, or pushed by a person)
 // counts only when it is the head. No GitHub here: main.ts does the reading and writing.
 
+import { createHash } from "node:crypto";
+import { reviewKey } from "./lane.ts";
+
 /** The commits the bot put on the branch, newest last, each with the key of its content. */
 export type ContentKeys = readonly { commit: string; key: string }[];
 
@@ -46,6 +49,101 @@ export function withHead(keys: ContentKeys, head: string, key: string, keep = CO
  * Whether a review of the commit is a review of what the pull request holds now: the commit is the head, or the table
  * gives it the key now.
  */
-export function sameContent(head: string, key: string, keys: ContentKeys): (commit: string) => boolean {
-  return (commit) => commit === head || keys.some((k) => k.commit === commit && k.key === key);
+export function sameContent(head: string, key: string | readonly string[], keys: ContentKeys): (commit: string) => boolean {
+  const now = typeof key === "string" ? [key] : key;
+  return (commit) => commit === head || keys.some((k) => k.commit === commit && now.includes(k.key));
+}
+
+// ---- The key of a sub PR's diff, for a parent that waits for an approval (#894, #897) ----
+//
+// Its Epic pull request points at the heads of the open sub PRs (premerge.ts), which change whenever Chusai takes main
+// into one: a key of the commits would lose every approval then (#743). The key of a sub PR is its diff instead: for each
+// file, its name and status, and the lines it adds and removes, sorted (no context lines, no line numbers). Before the
+// merge it is read from the pull request's files; after it, from the squash merge commit's diff against main. Taking
+// main in without a conflict, or merging, keeps it; resolving a conflict that changes the lines changes it.
+
+/** A file of a diff, as GitHub lists it (pulls/<n>/files, or commits/<sha> `files`). */
+export interface DiffFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
+  previous_filename?: string;
+}
+
+/**
+ * The key of a diff. A file without a patch (too large, or binary) counts by its name, status and the numbers of lines
+ * added and removed.
+ */
+export function diffKey(files: DiffFile[]): string {
+  const parts = files
+    .map((f) => {
+      const head = `${f.status} ${f.previous_filename ? `${f.previous_filename} -> ` : ""}${f.filename}`;
+      if (f.patch === undefined) return `${head} +${f.additions} -${f.deletions}`;
+      const lines = f.patch.split("\n").filter((l) => (l.startsWith("+") || l.startsWith("-")) && !l.startsWith("+++") && !l.startsWith("---"));
+      return [head, ...lines.sort()].join("\n");
+    })
+    .sort();
+  return createHash("sha256").update(parts.join("\n\0\n")).digest("hex").slice(0, 16);
+}
+
+/** A sub PR of the content: open (its head) or merged (its merge commit), with the key of its diff. */
+export interface DiffPull {
+  repo: string;
+  number: number;
+  /** The head of an open sub PR, or the merge commit of a merged one: the key is read again when it changes. */
+  sha: string;
+  open: boolean;
+  key: string;
+}
+
+/** The key of what a parent's sub PRs hold: each sub PR and the key of its diff, whatever commit it is at. */
+export function contentKeyOf(pulls: readonly { repo: string; number: number; key: string }[]): string {
+  const text = pulls
+    .map((p) => `${p.repo}#${p.number}:${p.key}`)
+    .sort()
+    .join("\n");
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+/**
+ * The key of the review lane and the automatic review (lane.ts LaneState.key) of such a parent: the own sub PRs by
+ * their diffs, and the carried ones (carry.ts) by their merge commits.
+ */
+export function laneKeyOf(own: readonly { repo: string; number: number; key: string }[], carried: readonly { repo: string; number: number; commit: string }[]): string {
+  return reviewKey([...own.map((p) => ({ repo: p.repo, number: p.number, commit: `diff:${p.key}` })), ...carried]);
+}
+
+const DIFF_STATE = "gasho-epic-diffs";
+
+/** What the bot last read of the sub PRs, for the head: kept in the body (a hidden comment) so that it reads a diff once. */
+export interface DiffState {
+  head: string;
+  pulls: DiffPull[];
+}
+
+export function diffComment(s: DiffState): string {
+  return `<!-- ${DIFF_STATE} ${JSON.stringify(s).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")} -->`;
+}
+
+export function parseDiffState(body: string | null | undefined): DiffState | undefined {
+  const m = new RegExp(`<!-- ${DIFF_STATE} (\\{.*?\\}) -->`).exec(body ?? "");
+  if (!m) return undefined;
+  try {
+    const s = JSON.parse(m[1]);
+    if (typeof s?.head !== "string" || !Array.isArray(s?.pulls)) return undefined;
+    const pulls = (s.pulls as any[]).filter(
+      (p) => typeof p?.repo === "string" && Number.isInteger(p?.number) && typeof p?.sha === "string" && typeof p?.key === "string" && typeof p?.open === "boolean",
+    );
+    return { head: s.head, pulls };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The sub PRs whose diff is to be read: those whose commit (head or merge commit) is not the one kept. */
+export function diffsToRead<P extends { repo: string; number: number; sha: string }>(prev: DiffState | undefined, pulls: P[]): { read: P[]; kept: DiffPull[] } {
+  const had = (p: P) => prev?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha);
+  return { read: pulls.filter((p) => !had(p)), kept: pulls.flatMap((p) => (had(p) ? [had(p)!] : [])) };
 }
