@@ -26,6 +26,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { appendFileSync } from "node:fs";
 import { env, github, isStatus, type GitHub } from "../lib/github.ts";
 import { carriedForReview, parseCarry } from "./carry.ts";
+import { laneKeyOf, parseDiffState } from "./content.ts";
 import { autoReviewActive, laneOf, parseState, reviewKey, verdictOf, type PullReview } from "./lane.ts";
 import { EPIC, OWNER, classify, parentOfBranch, parseCodeowners, type SubIssue } from "./plan.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, followupIssue, reviewBody, skippedBody, validateResult, type ReviewInput, type ReviewMeta } from "./review-plan.ts";
@@ -71,6 +72,7 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
               ... on PullRequest { number merged mergedAt baseRefName mergeCommit { oid } }
             } } }
           }
+          closedByPullRequestsReferences(first: 10, includeClosedPrs: false) { nodes { number state repository { name } } }
         }
       }
     }
@@ -78,7 +80,7 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
 }`;
 
 /** The parent, its sub-issues (with the body) and what closed them. */
-async function parentAndSubs(parent: number): Promise<{ title: string; body: string; subs: (SubIssue & { body: string })[] }> {
+async function parentAndSubs(parent: number): Promise<{ title: string; body: string; subs: (SubIssue & { body: string; openPull?: number })[] }> {
   const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent });
   const issue = data.repository.issue;
   const subs = (issue.subIssues.nodes as any[]).map((n) => {
@@ -92,6 +94,9 @@ async function parentAndSubs(parent: number): Promise<{ title: string; body: str
       stateReason: n.stateReason,
       defaultBranch: n.repository.defaultBranchRef?.name ?? "main",
       closedAt: n.closedAt ?? undefined,
+      // The open pull request that closes an open sub-issue (#897), for the sub-issue's line of what Claude reads
+      openPull:
+        n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).find((p) => p?.state === "OPEN" && p.repository?.name === n.repository.name)?.number : undefined,
       closer:
         c?.__typename === "PullRequest"
           ? { kind: "pull_request" as const, number: c.number, merged: c.merged, baseRefName: c.baseRefName, mergeCommit: c.mergeCommit?.oid, mergedAt: c.mergedAt ?? undefined }
@@ -110,13 +115,17 @@ async function gather(pr: Pull): Promise<{ input: ReviewInput; key: string; pare
   const subIssues: ReviewInput["subIssues"] = [];
   for (const s of p.subs) {
     const v = classify(s);
-    subIssues.push({ repo: s.repo, number: s.number, title: s.title, body: s.body, pr: v.kind === "done" ? v.pr : undefined, stateReason: s.stateReason });
+    subIssues.push({ repo: s.repo, number: s.number, title: s.title, body: s.body, pr: v.kind === "done" ? v.pr : s.openPull, stateReason: s.stateReason });
     if (v.kind === "done" && !done.some((d) => d.repo === s.repo && d.number === v.pr)) done.push({ repo: s.repo, number: v.pr, commit: v.commit });
   }
   // The pull requests it carries along (#239), as the Epic bot found them for this head: the same list as its route's.
   const carry = parseCarry(pr.body);
   const carried = carry && carry.head === pr.head.sha ? carry : undefined;
-  const all = [...done, ...carriedForReview(carried)];
+  // A parent that waits for an approval (#897): the sub PRs the Epic bot read for this head, open ones too, and the key of
+  // their diffs, as the bot's lane key (content.ts laneKeyOf)
+  const diffs = parseDiffState(pr.body);
+  const own = diffs && diffs.head === pr.head.sha ? diffs.pulls : undefined;
+  const all = [...(own ? own.map((p) => ({ repo: p.repo, number: p.number, commit: p.sha })) : done), ...carriedForReview(carried)];
   const pulls: ReviewInput["pulls"] = [];
   for (const d of all) {
     const meta = await app.rest<{ title: string; body: string | null }>("GET", `/repos/${OWNER}/${d.repo}/pulls/${d.number}`);
@@ -124,7 +133,8 @@ async function gather(pr: Pull): Promise<{ input: ReviewInput; key: string; pare
     const c = carried?.pulls.find((x) => x.repo === d.repo && x.number === d.number);
     pulls.push({ repo: d.repo, number: d.number, title: meta.title, body: meta.body ?? "", files, ...(c ? { carried: { parent: c.parent } } : {}) });
   }
-  return { input: { parent: { number: parent, title: p.title, body: p.body }, subIssues, pulls }, key: reviewKey(all), parent };
+  const key = own ? laneKeyOf(own, carriedForReview(carried)) : reviewKey(all);
+  return { input: { parent: { number: parent, title: p.title, body: p.body }, subIssues, pulls }, key, parent };
 }
 
 /** Why Claude cannot be called here, or undefined when the sigw key and its endpoint are there. */
