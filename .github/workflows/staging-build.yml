@@ -24,6 +24,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GH_TOKEN_NAME: GITHUB_TOKEN # GH_TOKEN がどのトークンか。scripts が、使った API の回数と残りと一緒にログと Summary に出す（#966）
+
 concurrency:
   group: staging-build-${{ github.event.pull_request.number }}
   cancel-in-progress: true

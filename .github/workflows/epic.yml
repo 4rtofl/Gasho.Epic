@@ -70,7 +70,9 @@
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
 #   すでにある Issue を手でつないだときは、これで拾う。待つ間に取り消された実行や、API の上限で止まった実行の残りも、
 #   これで拾う。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
-#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない
+#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
+#   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
+#   成功で終わったどの実行のあとにも動く（#966）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
 # - epic/<n> の PR にレビューが付いた・外された（pull_request_review。自動レビューの答えも）、`hold` を付け外しした・人が
 #   `review:auto`・`review:human` を付け外しした（pull_request）。親 n を作り直す

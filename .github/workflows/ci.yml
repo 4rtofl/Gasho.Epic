@@ -49,7 +49,9 @@ jobs:
       - run: npm test
         working-directory: infra/release-trigger
       # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
-      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。
+      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
+      # などの 10 回ほどだけ使う（#966）。使った回数と残りを、ログと job の Summary に出す
       - run: node scripts/stable/main.ts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN_NAME: GITHUB_TOKEN

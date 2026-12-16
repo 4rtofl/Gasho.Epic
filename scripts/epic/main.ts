@@ -164,7 +164,7 @@ import {
 } from "./carry.ts";
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
-import { env, github, isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
+import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
 import { declaresSize } from "../triage/plan.ts";
 import {
   CONTEXT,
@@ -203,7 +203,6 @@ import {
   prTitle,
   scopeOf,
   targets,
-  usageLines,
   versionsText,
   type Acceptance,
   type Approval,
