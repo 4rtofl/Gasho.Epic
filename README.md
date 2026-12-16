@@ -301,6 +301,25 @@ sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`r
 - sub PR の必須のチェックと、各リポジトリのルールセットは変えません。止めるのは Epic の PR だけです
 - 決まりが入る前の Epic の PR を手元で見るときは、`node scripts/epic/main.ts plan <親の番号> --shots-since=<ISO の日時>` で、決まりが入った時刻を与えます
 
+##### 画像の置き場（ブランチ `screenshots`）
+
+エージェントのセッション（Gasho が起動した Claude Code など）は、CLI から GitHub の user-attachments に画像を上げられません。そこで、Gasho.Epic のブランチ `screenshots` に画像を置き、コミットを固定した URL を本文に貼ります（#839・#841。中身は [`scripts/shots/branch.ts`](scripts/shots/branch.ts)）。人は、今までどおり user-attachments で貼ってもかまいません。
+
+- `screenshots` は、画像だけを置くブランチです。main とは歴史をつながず（最初のコミットに親が無い）、main にマージしません。先頭に README.md（役目と決まり）と REUSE.toml（画像は Gasho.Mobile のスクリーンショットと同じく `2026 4rtofl`・`MPL-2.0`）があります。どのリポジトリの PR の画像も、ここに置きます。各リポジトリにはブランチを作りません
+- 置き場所は `<リポジトリ>/<PR の番号>/<名前>` です（例：`Gasho.Web/271/home.png`）。足すだけで、消す・書き換える・force push はしません。同じ名前がもうあれば断るので、撮り直した画像は別の名前（`home-2.png` など）で置きます
+- 貼る URL は、push したコミットに固定したもの（`https://raw.githubusercontent.com/4rtofl/Gasho.Epic/<コミットの SHA>/<置き場所>`）です。ブランチ名の入った URL は使いません。bot（`scripts/epic/shots.ts`）は https の画像をそのまま読むので、この URL も節に並びます
+- 置くのは `scripts/shots/push.ts` です。Git Data API で push するので、Gasho.Epic の作業ツリーは要りません（main の `scripts/` と Node 24 があればよい）。トークンは `GH_TOKEN`（か `GITHUB_TOKEN`）、無ければ `gh auth token` を使います。Gasho.Epic に push できるトークンが要ります
+
+```sh
+node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png=画面を許すダイアログ
+```
+
+- 引数は `<ファイル>[=<説明>]` です。説明は Markdown の alt になります（省くと、拡張子を除いた名前）。置く名前は、ファイルの名前（英数字と `.` `_` `-`）です
+- 標準出力に、画像ごとに 1 行の Markdown（`![説明](URL)`）が出ます。そのまま sub PR の本文に貼ります
+- 次のときは何も push せず、1 で終わります：PR（`4rtofl/<リポジトリ>#<番号>`）が見つからない、画像でない（中身で見て PNG・JPEG・GIF・WebP だけ。拡張子と中身が合わないものも）、5 MB を超える、同じ名前がもうある
+- `screenshots` が無ければ、最初の push で作ります。ほかの人が同時に push していたら（ref が先に進んだ・ブランチが先に作られた）、取り直してやり直します（5 回まで）。ref は fast-forward でしか進めません
+- 古い画像の片付けは、まだ決めていません
+
 ### Epic の PR のレビューの振り分け
 
 親の Issue に `ui-ux` の無い（または、一時的に `review:ui-ux` の Approve から外している。#677）、`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けず、必須のチェックが通ると自動でマージされます（revert した sub PR を revert なしで運ぶあいだは待ちます。下の「一緒に出るほかの変更」）。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
