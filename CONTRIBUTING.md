@@ -296,7 +296,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 
 - Epic の PR が submodule を進める範囲（Gasho.Epic の main の gitlink から行き先まで）に、revert された sub PR があり、その revert が範囲に無いときは、自分に承認があっても、`bump:patch` でも、`ui-ux` の親でも、`epic-acceptance` は pending のままで、説明に、どの sub PR の revert を待つかが出ます（例：「4rtofl/Gasho.Daemon#270・#269 の revert を待つ（revert 前の中身を運ぶ）」）。本文の「一緒に出るほかの変更」と「マージ」の節にも出ます
 - revert も範囲にあれば待ちません。Gasho.Epic の main の gitlink が revert の後に進むと（#895 のマージ）、見張りは何もしなくなります
-- revert の PR は、本文の `Reverts 4rtofl/<リポジトリ>#<番号>` の行（1 件 1 行）で見分けます。revert の PR を出すときは、この行を書きます（GitHub の「Revert」のボタンで作った PR には、はじめから入っています）。範囲より後にある revert も見るので、bot は、動くたびに 1 回、Org の中のこの行を含む PR を検索します
+- revert の PR は、#894 の 11〜16 番めの sub-issue を閉じた PR で、本文の `Reverts 4rtofl/<リポジトリ>#<番号>` の行（1 件 1 行）で、どの PR を revert したかを読みます。範囲より後にある revert も見るので、bot は、動くたびに 1 回、#894 の sub-issue とそれを閉じた PR を読みます（検索は使いません）。読めないときは、`epic-acceptance` を通さない側に倒します
 
 詳しくは README の「[一緒に出るほかの変更](README.md#一緒に出るほかの変更)」にあります。
 

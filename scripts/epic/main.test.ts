@@ -16,6 +16,7 @@ import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS } from "./pair.ts";
 import { MARKER } from "./plan.ts";
+import { REVERT_PARENT, REVERT_SUB_ISSUES } from "./revert.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
 type Route = (req: IncomingMessage, path: string, body: string) => Reply | undefined;
@@ -112,6 +113,20 @@ const hubSub = (state: "OPEN" | "CLOSED") => ({
   },
 });
 
+/** #894's sub-issues as the query of the reverts reads them (#899): the six open, but those closed by the closers given. */
+const revertSubIssues = (closed: Record<string, unknown[]> = {}) => ({
+  repository: {
+    issue: {
+      subIssues: {
+        nodes: REVERT_SUB_ISSUES.map(({ repo, number }) => {
+          const by = closed[`${repo}#${number}`];
+          return { number, state: by ? "CLOSED" : "OPEN", stateReason: by ? "COMPLETED" : null, repository: { name: repo }, timelineItems: { nodes: (by ?? []).map((closer) => ({ closer })) } };
+        }),
+      },
+    },
+  },
+});
+
 /**
  * A small Gasho.Epic for reconcile: parents, their sub-issues, and at most one pull request (#9 on epic/<n>, its head at
  * NEW). Remembers what was written.
@@ -126,8 +141,11 @@ function fake(o: {
   files?: unknown[];
   /** Gasho.Hub as a submodule at OLD, and what else goes in when it moves to the sub PR's commit (#239). */
   carried?: { compare: unknown; commits: unknown };
-  /** The reverts (#899): the answer to the search of them, and to the merge commits of what they revert. None by default. */
-  reverts?: { search: unknown; reverted?: unknown };
+  /**
+   * The reverts (#899): the closers of #894's revert sub-issues by `<repo>#<number>` (all open by default), how the
+   * query of them answers (a Reply, e.g. an error), and the answer to the merge commits of what they revert.
+   */
+  reverts?: { closed?: Record<string, unknown[]>; reply?: Reply; reverted?: unknown };
   /** Gasho.Hub as a submodule that main points at the sub PR's commit already, put there by #233 (#239). */
   inMain?: boolean;
   /** How orgs/4rtofl/members answers (#644): MEMBERS by default. */
@@ -163,10 +181,10 @@ function fake(o: {
     if (path === "/graphql") {
       const q: string = json.query;
       queries.push(q);
+      if (q.includes(`issue(number: ${REVERT_PARENT})`)) return o.reverts?.reply ?? { body: { data: revertSubIssues(o.reverts?.closed) } };
       if (q.includes("subIssues")) return { body: { data: { repository: { issue: { subIssues: { nodes: o.subs } } } } } };
       if (q.includes("statusCheckRollup")) return { body: { data: o.premerge?.heads ?? {} } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
-      if (q.includes("search(type: ISSUE")) return { body: { data: o.reverts?.search ?? { search: { nodes: [] } } } };
       if (/p\d+: pullRequest\(number: \d+\) \{ merged mergeCommit/.test(q)) return { body: { data: o.reverts?.reverted ?? {} } };
       if (q.includes("number title body")) {
         // shots.ts bodiesQuery: r<i>: repository(... name: "<repo>") { p<n>: pullRequest(number: <n>) ... }
@@ -521,17 +539,16 @@ describe("main.ts", () => {
       },
     },
   });
-  /** Gasho.Hub#12 reverted Gasho.Hub#7 (#899): its body has the line, and it merged into main as 4…. */
+  /** Gasho.Hub#12 closed #894's sub-issue Gasho.Hub#281 and reverted Gasho.Hub#7 (#899): its body has the line, and it merged into main as 4…. */
+  const pr = (number: number, base: string, oid: string, body: string) => ({ __typename: "PullRequest", number, merged: true, baseRefName: base, mergeCommit: { oid }, repository: { name: "Gasho.Hub" }, body });
   const reverted = {
-    search: {
-      search: {
-        nodes: [
-          { number: 12, merged: true, baseRefName: "main", mergeCommit: { oid: H12 }, repository: { name: "Gasho.Hub", owner: { login: "4rtofl" } }, body: "Closes #11\n\nReverts 4rtofl/Gasho.Hub#7\n" },
-          // a pull request not merged into main, and one that reverts another repository's, count for nothing
-          { number: 13, merged: true, baseRefName: "dev", mergeCommit: { oid: "5".repeat(40) }, repository: { name: "Gasho.Hub", owner: { login: "4rtofl" } }, body: "Reverts 4rtofl/Gasho.Hub#6" },
-          { number: 14, merged: true, baseRefName: "main", mergeCommit: { oid: "6".repeat(40) }, repository: { name: "Gasho.Hub", owner: { login: "4rtofl" } }, body: "Reverts 4rtofl/Gasho.Web#6" },
-        ],
-      },
+    closed: {
+      "Gasho.Hub#281": [
+        // one into another branch, and one whose line is another repository's, count for nothing
+        pr(13, "dev", "5".repeat(40), "Reverts 4rtofl/Gasho.Hub#6"),
+        pr(14, "main", "6".repeat(40), "Reverts 4rtofl/Gasho.Web#6"),
+        pr(12, "main", H12, "Closes #281\n\nReverts 4rtofl/Gasho.Hub#7\n"),
+      ],
     },
     reverted: { r0: { p7: { merged: true, mergeCommit: { oid: H7 } } } },
   };
@@ -599,8 +616,7 @@ describe("main.ts", () => {
     assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), "auto-merge stays on while it waits");
     assert.match(r.stdout, /reverted out of main: Gasho\.Hub#7 by #12\n/);
     assert.match(r.stdout, /#73: carries without their reverts: Gasho\.Hub#7 \(reverted by #12\)/);
-    const search = gh.queries.find((q) => q.includes("search(type: ISSUE"))!;
-    assert.match(search, /org:4rtofl is:pr is:merged base:main merged:>=2026-12-16 \\"Reverts 4rtofl\/\\"/);
+    assert.ok(!gh.queries.some((q) => q.includes("search(")), "no search: its index lags, and it may leave results out");
     assert.match(gh.queries.find((q) => q.includes("p7: pullRequest"))!, /r0: repository\(owner: "4rtofl", name: "Gasho\.Hub"\) \{\s*p7: pullRequest\(number: 7\)/);
     assert.ok(!gh.queries.some((q) => q.includes("p6: pullRequest")), "the reverts of another branch or repository are not read");
 
@@ -635,9 +651,29 @@ describe("main.ts", () => {
     const r = await run("workflow_dispatch", {}, gh.route);
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /parents: #73 #74 \(all\)/);
-    assert.equal(gh.queries.filter((q) => q.includes("search(type: ISSUE")).length, 1);
+    assert.equal(gh.queries.filter((q) => q.includes("issue(number: 894)")).length, 1);
     assert.equal(gh.queries.filter((q) => q.includes("p7: pullRequest")).length, 1);
     assert.deepEqual((gh.posted("/statuses/") as { state: string }[]).map((s) => s.state), ["pending", "pending"]);
+  });
+
+  it("fails closed when the reverts cannot be read: no status is written, and the run fails (#899)", async () => {
+    const cases: { why: string; reverts: NonNullable<Parameters<typeof fake>[0]["reverts"]> }[] = [
+      { why: "the query failed", reverts: { reply: { body: { errors: [{ message: "Something went wrong" }] } } } },
+      { why: "a sub-issue closed with no revert", reverts: { closed: { "Gasho.Hub#281": [] } } },
+      { why: "the reverted pull request not read", reverts: { closed: reverted.closed, reverted: { r0: { p7: null } } } },
+    ];
+    for (const c of cases) {
+      const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: c.reverts });
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.notEqual(r.code, 0, c.why);
+      assert.deepEqual(gh.posted("/statuses/"), [], `${c.why}: the status written before stays`);
+      assert.ok(!gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")), c.why);
+    }
+    // rate-limited: the run stops there without failing, and writes nothing either
+    const limited = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false }, carried: carriedFrom(), reverts: { reply: { body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] } } } });
+    const l = await run("workflow_run", ciDone, limited.route);
+    assert.equal(l.code, 0, l.stderr);
+    assert.deepEqual(limited.posted("/statuses/"), []);
   });
 
   it("says which Epic pull request put a sub PR in main's gitlink first, and does not look for it again (#239)", async () => {

@@ -10,28 +10,63 @@
 // commit of a reverted sub PR and not the merge commit of the pull request that reverted it, `epic-acceptance` stays
 // pending, and says which sub PRs' reverts it waits for. With the revert in the range too, nothing waits.
 //
-// A revert is told by its body: a line `Reverts 4rtofl/<repository>#<number>` for each pull request it reverts, in its
-// own repository (as GitHub writes it, and #894's sub-issues do). It may be after the range (from to to the head of the
-// repository's main), so the reverts are not looked for in the ranges: one GraphQL search a run, for every parent, finds
-// the pull requests merged into main with such a line since REVERTS_SINCE, and one more query reads the merge commits of
-// the pull requests they revert. A range is matched against them with the commits its compare listed; only a range whose
-// compare left commits out (250 at most) needs a compare per commit, once per pair a run (main.ts).
+// The reverts are #894's sub-issues outside Gasho.Epic, the 11th to 16th (REVERT_SUB_ISSUES): each is closed by the
+// pull request that reverts, whose body has a line `Reverts 4rtofl/<repository>#<number>` for each pull request it
+// reverts, in its own repository. A revert may be after the range (from to to the head of the repository's main), so
+// they are not looked for in the ranges: one GraphQL request a run, for every parent, reads #894's sub-issues and the
+// pull requests that closed them (no search: its index lags, and it may leave results out without a word), and one
+// more reads the merge commits of the pull requests they revert. A range is matched against them with the commits its
+// compare listed; only a range whose compare left commits out (250 at most) needs a compare per commit, once per pair a
+// run (main.ts).
+//
+// It fails closed: an answer that lacks one of the sub-issues, a sub-issue closed with no merged revert into main, or a
+// reverted pull request it could not read throws (RevertReadError), as a failed request does; the run then writes no
+// status for the parent (the one written before stays) and fails. A sub-issue still open has no revert on main yet:
+// nothing is waited for it.
 //
 // Once Gasho.Epic's main's gitlink moves past the reverts (#895), no range has a reverted sub PR left, and the guard does
 // nothing; it goes in another issue.
 //
 // No GitHub here: main.ts reads and writes. Tested in revert.test.ts.
 
-import { CONTEXT, OWNER, clip, type Acceptance } from "./plan.ts";
+import { CONTEXT, EPIC, OWNER, clip, type Acceptance } from "./plan.ts";
 import type { Range } from "./carry.ts";
 
-/** The reverts to look at: merged on or after this day (#894's move began then). */
-export const REVERTS_SINCE = "2026-12-16";
+/** The parent whose sub-issues revert the sub PRs merged before it unapproved (#894's move). */
+export const REVERT_PARENT = 894;
 
-/** The GraphQL search for the reverts: pull requests of the organization merged into main whose body says `Reverts 4rtofl/`. */
+/** #894's 11th to 16th sub-issues: each closed by the pull request that reverts, in its repository. */
+export const REVERT_SUB_ISSUES: readonly { repo: string; number: number }[] = [
+  { repo: "Gasho.Daemon", number: 285 },
+  { repo: "Gasho.Hub", number: 281 },
+  { repo: "Gasho.Web", number: 307 },
+  { repo: "Gasho.GPUI", number: 478 },
+  { repo: "Gasho.Mobile", number: 76 },
+  { repo: "Gasho.Plugins", number: 361 },
+];
+
+/** Thrown when what was read cannot tell the reverts for sure: the guard does not let anything through then. */
+export class RevertReadError extends Error {}
+
+const CLOSER = "number merged baseRefName body mergeCommit { oid } repository { name }";
+
+/** The GraphQL query for the reverts: #894's sub-issues and the pull requests that closed them (as main.ts SUB_ISSUES). */
 export const REVERTS_QUERY = `query {
-  search(type: ISSUE, first: 100, query: "org:${OWNER} is:pr is:merged base:main merged:>=${REVERTS_SINCE} \\"Reverts ${OWNER}/\\"") {
-    nodes { ... on PullRequest { number body merged baseRefName mergeCommit { oid } repository { name owner { login } } } }
+  repository(owner: "${OWNER}", name: "${EPIC}") {
+    issue(number: ${REVERT_PARENT}) {
+      subIssues(first: 100) {
+        nodes {
+          number state stateReason repository { name }
+          timelineItems(itemTypes: [CLOSED_EVENT], last: 10) {
+            nodes { ... on ClosedEvent { closer {
+              __typename
+              ... on PullRequest { ${CLOSER} }
+              ... on Commit { associatedPullRequests(first: 10) { nodes { ${CLOSER} } } }
+            } } }
+          }
+        }
+      }
+    }
   }
 }`;
 
@@ -44,7 +79,6 @@ export interface Revert {
 }
 
 const SHA = /^[0-9a-f]{40}$/;
-const NAME = /^[A-Za-z0-9._-]+$/;
 
 /** The pull requests a body reverts, in `repo`: one line `Reverts 4rtofl/<repo>#<number>` each. Others' lines are left out. */
 export function revertLines(body: string | null | undefined, repo: string): number[] {
@@ -56,15 +90,35 @@ export function revertLines(body: string | null | undefined, repo: string): numb
   return out;
 }
 
-/** Reads the answer to REVERTS_QUERY: the merged pull requests into main, of the organization, that revert any. */
+/**
+ * Reads the answer to REVERTS_QUERY: for each of REVERT_SUB_ISSUES that is closed, the merged pull requests into main
+ * that closed it and revert any. Throws RevertReadError when the answer cannot tell (see the top).
+ */
 export function parseReverts(data: any): Revert[] {
+  const nodes = data?.repository?.issue?.subIssues?.nodes;
+  if (!Array.isArray(nodes)) throw new RevertReadError(`#${REVERT_PARENT} の sub-issue を読めなかった`);
   const out: Revert[] = [];
-  for (const n of (data?.search?.nodes ?? []) as any[]) {
-    const repo = n?.repository?.name;
-    const commit = n?.mergeCommit?.oid;
-    if (!n?.merged || n.baseRefName !== "main" || n.repository?.owner?.login !== OWNER || typeof repo !== "string" || !NAME.test(repo) || !SHA.test(commit ?? "")) continue;
-    const reverts = revertLines(n.body, repo);
-    if (reverts.length > 0) out.push({ repo, number: n.number, commit, reverts });
+  for (const want of REVERT_SUB_ISSUES) {
+    const ref = `${OWNER}/${want.repo}#${want.number}`;
+    const n = nodes.find((x: any) => x?.number === want.number && x?.repository?.name === want.repo);
+    if (!n) throw new RevertReadError(`#${REVERT_PARENT} の sub-issue に ${ref} が無い`);
+    if (n.state !== "CLOSED") continue;
+    const closers: any[] = ((n.timelineItems?.nodes ?? []) as any[]).flatMap((e) => {
+      const c = e?.closer;
+      if (c?.__typename === "PullRequest") return [c];
+      if (c?.__typename === "Commit") return (c.associatedPullRequests?.nodes ?? []) as any[];
+      return [];
+    });
+    let found = false;
+    for (const c of closers) {
+      const commit = c?.mergeCommit?.oid;
+      if (!c?.merged || c.baseRefName !== "main" || c.repository?.name !== want.repo || !SHA.test(commit ?? "")) continue;
+      const reverts = revertLines(c.body, want.repo);
+      if (reverts.length === 0 || out.some((o) => o.repo === want.repo && o.number === c.number)) continue;
+      out.push({ repo: want.repo, number: c.number, commit, reverts });
+      found = true;
+    }
+    if (!found) throw new RevertReadError(`${ref} は閉じているが、main に入った revert の PR（本文に Reverts の行）が無い`);
   }
   return out;
 }
@@ -90,7 +144,7 @@ export interface Reverted {
 
 /**
  * Reads the answer to revertedQuery: one entry per revert (a pull request reverted twice has two). A pull request not
- * merged (or not read) is left out: nothing of it is on main.
+ * read, or not merged (then the revert reverts nothing on main: something is off), throws RevertReadError.
  */
 export function parseReverted(data: any, reverts: Revert[]): Reverted[] {
   const repos = [...new Set(reverts.map((r) => r.repo))];
@@ -99,7 +153,8 @@ export function parseReverted(data: any, reverts: Revert[]): Reverted[] {
     for (const n of r.reverts) {
       const p = data?.[`r${repos.indexOf(r.repo)}`]?.[`p${n}`];
       const commit = p?.mergeCommit?.oid;
-      if (!p?.merged || !SHA.test(commit ?? "") || out.some((o) => o.repo === r.repo && o.number === n && o.by === r.number)) continue;
+      if (!p?.merged || !SHA.test(commit ?? "")) throw new RevertReadError(`${OWNER}/${r.repo}#${r.number} が revert する #${n} のマージのコミットを読めなかった`);
+      if (out.some((o) => o.repo === r.repo && o.number === n && o.by === r.number)) continue;
       out.push({ repo: r.repo, number: n, commit, by: r.number, byCommit: r.commit });
     }
   }

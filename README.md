@@ -345,7 +345,8 @@ compare が並べきれなかったコミット（250 を超える分）は、�
 
 - Epic の PR が submodule を進める範囲（Gasho.Epic の main の gitlink から行き先まで）に、revert された sub PR のマージのコミットがあり、その revert の PR のマージのコミットが範囲に無いときは、`epic-acceptance` を pending にします。この PR の承認があっても、`bump:patch` でも、承認の要る Epic でも同じです。説明に、どの sub PR の revert を待つかが出ます（例：「4rtofl/Gasho.Daemon#270・#269 の revert を待つ（revert 前の中身を運ぶ）」）。本文の「一緒に出るほかの変更」の先頭の「revert を待つもの」と、「マージ」の節にも出ます。自動マージは有効のままです
 - revert も範囲にあれば、待ちません。Gasho.Epic の main の gitlink が revert の後に進むと（#895 のマージ）、範囲に revert された sub PR が無くなり、見張りは何もしなくなります。見張りを消すのは、別の Issue でします
-- revert の PR は、本文の `Reverts 4rtofl/<リポジトリ>#<番号>` の行（1 件 1 行。同じリポジトリのものだけ数えます）で見分けます。revert の PR は範囲より後（行き先から main の先頭まで）にもあるので、範囲からは探さず、bot が動くたびに 1 回、GraphQL の search で、Org の中の、2026-12-16 以降に main にマージされた、本文に `Reverts 4rtofl/` を含む PR を引きます。もう 1 回で、revert された PR のマージのコミットを読みます。親がいくつあっても、この 2 回だけです（revert が無ければ 1 回）
+- revert の PR は、#894 の 11〜16 番めの sub-issue（4rtofl/Gasho.Daemon#285・4rtofl/Gasho.Hub#281・4rtofl/Gasho.Web#307・4rtofl/Gasho.GPUI#478・4rtofl/Gasho.Mobile#76・4rtofl/Gasho.Plugins#361。`scripts/epic/revert.ts` の `REVERT_SUB_ISSUES`）を閉じた、main にマージされた PR です。その本文の `Reverts 4rtofl/<リポジトリ>#<番号>` の行（1 件 1 行。同じリポジトリのものだけ数えます）で、どの PR を revert したかを読みます。revert の PR は範囲より後（行き先から main の先頭まで）にもあるので、範囲からは探さず、bot が動くたびに 1 回、GraphQL で #894 の sub-issue とそれを閉じた PR を読み、もう 1 回で、revert された PR のマージのコミットを読みます。親がいくつあっても、この 2 回だけです（revert がまだ無ければ 1 回）。search は使いません（入ったばかりの PR がしばらく出ず、結果を黙って欠かすことがあり、見落とすと止めるべき PR を通すため）
+- 読み取りは、止める側に倒します。GraphQL が失敗した、6 つの sub-issue のどれかが読めない、閉じているのに main に入った revert の PR（本文に `Reverts` の行）が無い、revert された PR のマージのコミットが読めない、のどれかなら、bot はその親の `epic-acceptance` を書き換えずに（前のものが残ります）止まり、その回は失敗します（API の上限のときは、今までどおり失敗せずに止まります）。まだ開いている sub-issue は、revert がまだ main に無いので、何も待ちません
 - 範囲との突き合わせは、bot がもう持っている compare の答え（範囲のコミット）でするので、Epic の PR ごとの呼び出しは増えません。compare が並べきれなかった範囲だけ、compare で確かめます
 - 4rtofl/Gasho.Mobile#52・#57 は revert していないので、見張りの対象になりません
 

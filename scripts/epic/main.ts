@@ -46,7 +46,8 @@
 // changes and kept in the body.
 // One thing is still waited for (revert.ts, #899): the sub PRs merged before #894 unapproved and reverted since. One
 // that moves a submodule past such a sub PR and not past its revert does not pass `epic-acceptance`, approved itself or
-// not, bump:patch or not, and says which reverts it waits for. The reverts are read once a run, for every parent.
+// not, bump:patch or not, and says which reverts it waits for. The reverts are read once a run, for every parent, from
+// #894's sub-issues; what cannot be read fails the run before the status is written (fails closed).
 // A parent that waits for an approval (scripts/lib/epic-approval.ts approvalNeeded: bump:minor, bump:major, no bump:*,
 // or `ui-ux` but #677's) keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs'
 // `epic-approved`, #896). Meanwhile its pull request points the submodules at the open sub PRs' heads, the top of each
@@ -799,7 +800,8 @@ async function carryOf(parentNumber: number, subs: SubIssue[], all: OwnPull[], s
 let revertedCache: Promise<Reverted[]> | undefined;
 /**
  * The sub PRs reverted out of main, with the merge commits of them and of their reverts: read once a run, for every
- * parent (two GraphQL requests; one when there is no revert).
+ * parent (two GraphQL requests; one when there is no revert yet). What cannot be read throws (revert.ts
+ * RevertReadError), before the parent's status is written: it fails closed.
  */
 const revertedOnce = () =>
   (revertedCache ??= (async () => {

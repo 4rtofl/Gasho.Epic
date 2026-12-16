@@ -6,20 +6,48 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Range } from "./carry.ts";
-import { REVERTS_QUERY, parseReverted, parseReverts, revertGate, revertLines, revertSection, revertWaitText, revertWaits, revertedQuery, type Contains, type Reverted, type RevertWait } from "./revert.ts";
+import { REVERTS_QUERY, RevertReadError, parseReverted, parseReverts, revertGate, revertLines, revertSection, revertWaitText, revertWaits, revertedQuery, type Contains, type Reverted, type RevertWait } from "./revert.ts";
 
 const sha = (c: string) => c.repeat(40);
 const DONE = { state: "success" as const, description: "sub-issue がすべてそろった" };
 
-/** A pull request as REVERTS_QUERY's answer has it. */
-const node = (o: { number: number; repo?: string; body: string; merged?: boolean; base?: string; commit?: string; owner?: string }) => ({
+/** A pull request that closed a sub-issue, as REVERTS_QUERY's answer has it. */
+const closer = (o: { number: number; repo?: string; body: string; merged?: boolean; base?: string; commit?: string }) => ({
+  __typename: "PullRequest",
   number: o.number,
   body: o.body,
   merged: o.merged ?? true,
   baseRefName: o.base ?? "main",
   mergeCommit: o.commit === undefined ? { oid: sha("e") } : { oid: o.commit },
-  repository: { name: o.repo ?? "Gasho.Daemon", owner: { login: o.owner ?? "4rtofl" } },
+  repository: { name: o.repo ?? "Gasho.Daemon" },
 });
+
+/** A sub-issue of #894 as REVERTS_QUERY's answer has it: open, or closed by the closers (oldest first). */
+const subIssue = (repo: string, number: number, closers?: unknown[]) => ({
+  number,
+  state: closers ? "CLOSED" : "OPEN",
+  stateReason: closers ? "COMPLETED" : null,
+  repository: { name: repo },
+  timelineItems: { nodes: (closers ?? []).map((c) => ({ closer: c })) },
+});
+
+/** #894's sub-issues: the six reverts open, but those given. */
+function answerOf(closed: Record<string, unknown[]> = {}, drop?: string) {
+  const six = [
+    ["Gasho.Daemon", 285],
+    ["Gasho.Hub", 281],
+    ["Gasho.Web", 307],
+    ["Gasho.GPUI", 478],
+    ["Gasho.Mobile", 76],
+    ["Gasho.Plugins", 361],
+  ] as const;
+  const nodes = [
+    subIssue("Gasho.Epic", 896, [closer({ number: 900, repo: "Gasho.Epic", body: "x" })]),
+    subIssue("Gasho.Daemon", 275, [closer({ number: 276, body: "epic-approved を必須に" })]),
+    ...six.filter(([r, n]) => `${r}#${n}` !== drop).map(([r, n]) => subIssue(r, n, closed[`${r}#${n}`])),
+  ];
+  return { repository: { issue: { subIssues: { nodes } } } };
+}
 
 /** #640's Gasho.Daemon: from e7b5c4d to Gasho.Daemon#272 (8…), past #270 (2…) and #269 (1…), before the revert #286 (9…). */
 const daemon: Range = { path: "Gasho.Daemon", repo: "Gasho.Daemon", from: sha("0"), to: sha("8"), commits: [sha("3"), sha("2"), sha("1"), sha("8")], missing: 0 };
@@ -30,9 +58,10 @@ const reverted: Reverted[] = [
 const none: Contains = async () => assert.fail("no compare for a range listed whole");
 
 describe("finding the reverts", () => {
-  it("searches the organization's pull requests merged into main since #894's move, with the line in the body", () => {
-    assert.match(REVERTS_QUERY, /search\(type: ISSUE, first: 100, query: "org:4rtofl is:pr is:merged base:main merged:>=2026-12-16 \\"Reverts 4rtofl\/\\""\)/);
-    assert.match(REVERTS_QUERY, /mergeCommit \{ oid \}/);
+  it("reads #894's sub-issues and the pull requests that closed them in one query, with no search (#899)", () => {
+    assert.match(REVERTS_QUERY, /repository\(owner: "4rtofl", name: "Gasho\.Epic"\) \{\s*issue\(number: 894\) \{\s*subIssues\(first: 100\)/);
+    assert.match(REVERTS_QUERY, /closer \{[\s\S]*\.\.\. on PullRequest \{ number merged baseRefName body mergeCommit \{ oid \} repository \{ name \} \}/);
+    assert.doesNotMatch(REVERTS_QUERY, /search\(/);
   });
 
   it("reads one line a pull request, in its own repository only, each once", () => {
@@ -41,26 +70,31 @@ describe("finding the reverts", () => {
     assert.deepEqual(revertLines(null, "Gasho.Daemon"), []);
   });
 
-  it("keeps only merged pull requests into main of the organization that revert any", () => {
-    const data = {
-      search: {
-        nodes: [
-          node({ number: 286, body: "Reverts 4rtofl/Gasho.Daemon#269\nReverts 4rtofl/Gasho.Daemon#270", commit: sha("9") }),
-          node({ number: 77, repo: "Gasho.Mobile", body: "Reverts 4rtofl/Gasho.Mobile#70\nReverts 4rtofl/Gasho.Mobile#65", commit: sha("7") }),
-          node({ number: 1, body: "Reverts 4rtofl/Gasho.Daemon#2", merged: false }),
-          node({ number: 3, body: "Reverts 4rtofl/Gasho.Daemon#2", base: "dev" }),
-          node({ number: 4, body: "Reverts 4rtofl/Gasho.Daemon#2", owner: "someone" }),
-          node({ number: 5, body: "Reverts 4rtofl/Gasho.Daemon#2", commit: "HEAD" }),
-          node({ number: 6, body: "Reverts 4rtofl/Gasho.Hub#2" }),
-          {},
-        ],
-      },
-    };
+  it("takes the merged pull requests into main that closed the six sub-issues and revert any; an open one has none yet", () => {
+    const data = answerOf({
+      "Gasho.Daemon#285": [
+        closer({ number: 1, body: "Reverts 4rtofl/Gasho.Daemon#2", merged: false }),
+        closer({ number: 3, body: "Reverts 4rtofl/Gasho.Daemon#2", base: "dev" }),
+        closer({ number: 286, body: "Reverts 4rtofl/Gasho.Daemon#269\nReverts 4rtofl/Gasho.Daemon#270", commit: sha("9") }),
+      ],
+      "Gasho.Mobile#76": [{ __typename: "Commit", associatedPullRequests: { nodes: [closer({ number: 77, repo: "Gasho.Mobile", body: "Reverts 4rtofl/Gasho.Mobile#70\nReverts 4rtofl/Gasho.Mobile#65", commit: sha("7") })] } }],
+    });
     assert.deepEqual(parseReverts(data), [
       { repo: "Gasho.Daemon", number: 286, commit: sha("9"), reverts: [269, 270] },
       { repo: "Gasho.Mobile", number: 77, commit: sha("7"), reverts: [70, 65] },
     ]);
-    assert.deepEqual(parseReverts(undefined), []);
+    assert.deepEqual(parseReverts(answerOf()), [], "none closed yet: nothing is reverted on main");
+  });
+
+  it("fails closed when the answer cannot tell (#899)", () => {
+    assert.throws(() => parseReverts(undefined), RevertReadError);
+    assert.throws(() => parseReverts({ repository: { issue: null } }), RevertReadError);
+    assert.throws(() => parseReverts(answerOf({}, "Gasho.Hub#281")), /4rtofl\/Gasho\.Hub#281 が無い/);
+    // closed, with no merged revert into main of its own repository
+    for (const c of [closer({ number: 283, repo: "Gasho.Hub", body: "no line" }), closer({ number: 283, repo: "Gasho.Hub", body: "Reverts 4rtofl/Gasho.Hub#264", merged: false }), closer({ number: 283, repo: "Gasho.Web", body: "Reverts 4rtofl/Gasho.Web#1" })]) {
+      assert.throws(() => parseReverts(answerOf({ "Gasho.Hub#281": [c] })), /4rtofl\/Gasho\.Hub#281 は閉じているが/);
+    }
+    assert.throws(() => parseReverts(answerOf({ "Gasho.Hub#281": [] })), RevertReadError, "closed by hand");
   });
 
   it("reads the merge commits of what they revert in one query, a repository and a pull request once", () => {
@@ -73,8 +107,12 @@ describe("finding the reverts", () => {
     assert.equal(q.match(/repository\(/g)?.length, 2);
     assert.equal(q.match(/p270: pullRequest/g)?.length, 1);
     assert.match(q, /r1: repository\(owner: "4rtofl", name: "Gasho\.Mobile"\) \{\s*p70: pullRequest\(number: 70\) \{ merged mergeCommit \{ oid \} \}/);
-    const data = { r0: { p269: { merged: true, mergeCommit: { oid: sha("1") } }, p270: { merged: true, mergeCommit: { oid: sha("2") } } }, r1: { p70: { merged: false, mergeCommit: null } } };
-    assert.deepEqual(parseReverted(data, reverts), [...reverted, { ...reverted[1], by: 290, byCommit: sha("a") }], "each revert of a pull request; one not merged is left out");
+    const data = { r0: { p269: { merged: true, mergeCommit: { oid: sha("1") } }, p270: { merged: true, mergeCommit: { oid: sha("2") } } }, r1: { p70: { merged: true, mergeCommit: { oid: sha("3") } } } };
+    assert.deepEqual(parseReverted(data, reverts), [reverted[0], reverted[1], { repo: "Gasho.Mobile", number: 70, commit: sha("3"), by: 77, byCommit: sha("7") }, { ...reverted[1], by: 290, byCommit: sha("a") }], "each revert of a pull request");
+    // a reverted pull request not read, or not merged, fails closed
+    assert.throws(() => parseReverted({ ...data, r1: { p70: null } }, reverts), /4rtofl\/Gasho\.Mobile#77 が revert する #70/);
+    assert.throws(() => parseReverted({ ...data, r1: { p70: { merged: false, mergeCommit: null } } }, reverts), RevertReadError);
+    assert.throws(() => parseReverted(undefined, reverts), RevertReadError);
   });
 });
 
