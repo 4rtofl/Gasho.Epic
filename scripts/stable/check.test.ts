@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { check, parse, type Release, type Source, type Stable } from "./check.ts";
+import { APPS, check, EPIC_REPO, parse, type Release, type Source, type Stable } from "./check.ts";
 
 const EPIC = "e".repeat(40);
 const OLD_EPIC = "d".repeat(40);
@@ -132,5 +133,15 @@ describe("check", () => {
       src.calls.filter((c) => c.startsWith("4rtofl/Gasho.Hub")),
       ["4rtofl/Gasho.Hub c2..c1", "4rtofl/Gasho.Hub c1..c1"],
     );
+  });
+});
+
+describe("ci.yml's token for scripts/stable/main.ts (#965)", () => {
+  it("reads every repository check reads", () => {
+    const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const block = /\n {10}repositories: \|\n((?: {12}\S+\n)+)/.exec(ci);
+    assert.ok(block, "ci.yml has no repositories: for the Gasho Epic App's token");
+    const listed = block[1].trim().split(/\s+/).sort();
+    assert.deepEqual(listed, [EPIC_REPO, ...APPS.map((a) => a.repo)].map((r) => r.split("/")[1]).sort());
   });
 });

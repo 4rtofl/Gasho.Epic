@@ -70,7 +70,9 @@
 //                                        --shots-since=<ISO time>: when the screenshot rule came in, shots.ts)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
-// repositories), STATUS_TOKEN (the workflow's GITHUB_TOKEN with statuses: write; not for plan), SUB_PR_TOKEN (the Gasho
+// repositories), STATUS_TOKEN (Gasho.Epic's commit statuses to read and write, `epic-acceptance`: the Gasho Triage App's
+// token, #965, or the workflow's GITHUB_TOKEN while that cannot be made; not for plan), STATUS_TOKEN_NAME (which of them,
+// for the usage in the summary; GITHUB_TOKEN when missing), SUB_PR_TOKEN (the Gasho
 // Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
 // `epic-approved`; missing, the bot does not touch the sub PRs and says so), EPIC_AUTO_REVIEW (`on`: the automatic side
 // is on), GITHUB_OUTPUT (where `reviews` and `approved` go).
@@ -1367,7 +1369,7 @@ function writeReviewQueue() {
 
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
-  if (statusClient) clients.push({ name: "GITHUB_TOKEN (statuses)", usage: statusClient.usage() });
+  if (statusClient) clients.push({ name: `${process.env.STATUS_TOKEN_NAME || "GITHUB_TOKEN"} (statuses)`, usage: statusClient.usage() });
   if (membersClient) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
   summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }
