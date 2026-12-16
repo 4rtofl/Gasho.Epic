@@ -30,8 +30,9 @@
 // handed to the next job (`auto-review`, review.ts) through the step's output `reviews`. With EPIC_AUTO_REVIEW on,
 // review:auto passes `epic-acceptance` on the automatic review's approval instead of a code owner's.
 // A parent with the label `ui-ux` (#610) is not routed (pair.ts; #611, #619): whatever its bump:*, its pull request gets
-// `review:ui-ux` (`review:two-approvals` until #711), the bot asks the people of the organization but the parent's
-// author for a review, and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of them to approve what it holds
+// `review:ui-ux` (`review:two-approvals` until #711), the bot asks one of the people of the organization but those left
+// out (the parent's assignees, or with none its author; pair.ts, #887) for a review, chosen at random and kept in the body,
+// and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of the people not left out to approve what it holds
 // (as above, #745). The pull requests with enough approvals go to the
 // steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
 // sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
@@ -104,14 +105,20 @@ import {
   hasPairLabel,
   isPairExempt,
   isUiUx,
+  leftOutOf,
   orgPeopleOf,
   orgPeopleOfMembers,
   pairApprovalOf,
+  pairComment,
   pairExemptNote,
   pairGate,
+  pairRequestsToDrop,
   pairReviewersToRequest,
   pairSection,
+  parsePairState,
+  reviewerOf,
   type Author,
+  type LeftOut,
   type OrgPeople,
   type PairApproval,
   type PairReview,
@@ -250,6 +257,7 @@ interface Issue {
   pull_request?: unknown;
   type?: { name: string } | null;
   user?: { login: string; type: string } | null;
+  assignees?: { login: string; type?: string }[] | null;
 }
 interface Pull {
   number: number;
@@ -680,28 +688,50 @@ const orgPeopleOnce = () =>
 const approvedQueue: { pr: number; parent: number; head: string; by: string[] }[] = [];
 
 interface PairOutcome {
-  author: Author;
-  people: OrgPeople;
+  left: LeftOut;
+  reviewer?: string;
   reviews: PairReview[];
   current: (commit: string) => boolean;
   approval: PairApproval;
   state: PairState;
 }
 
-/** Reads the approvals of what the pull request holds now that count (current, #745), and puts review:ui-ux on. */
+/**
+ * Reads the approvals of what the pull request holds now that count (current, #745), chooses whom to ask (#887), and puts
+ * review:ui-ux on. Choosing anew takes back the other people's requests before the body keeps the choice, so that a run
+ * stopped in between takes them back again.
+ */
 async function pairOf(parent: Issue, pr: Pull, head: string, current: (commit: string) => boolean, dryRun: boolean): Promise<PairOutcome> {
   const author: Author = { login: parent.user?.login ?? "", type: parent.user?.type ?? "" };
   const people = await orgPeopleOnce();
+  const left = leftOutOf(author, parent.assignees ?? [], people);
   const reviews: PairReview[] = (await reviewsOf(pr.number)).map((r) => ({ user: r.user?.login ?? "", userType: r.user?.type ?? "", state: r.state, commit: r.commit_id }));
-  const approval = pairApprovalOf(reviews, people, author, head, current);
+  const approval = pairApprovalOf(reviews, people, left, head, current);
+  const requested = (pr.requested_reviewers ?? []).map((u) => u.login);
+  const before = parsePairState(pr.body)?.reviewer;
+  const reviewer = reviewerOf(people, left, before, requested);
+  if (reviewer && reviewer !== before) {
+    console.log(`#${pr.number}: chose @${reviewer} to ask for the review${before ? ` instead of @${before}` : ""}`);
+    await dropRequests(pr, pairRequestsToDrop(people, reviewer, requested), dryRun);
+  }
   await setLane(pr, (pr.labels ?? []).map((l) => l.name), "pair", dryRun);
-  return { author, people, reviews, current, approval, state: { head, approved: approval.kind === "approved", by: approval.kind === "changes_requested" ? [] : approval.by } };
+  const state: PairState = { head, approved: approval.kind === "approved", by: approval.kind === "changes_requested" ? [] : approval.by, ...(reviewer ? { reviewer } : {}) };
+  return { left, reviewer, reviews, current, approval, state };
 }
 
-/** Asks the people who count and were not asked yet for a review of what it holds now (out of draft, not approved yet). */
+/** Takes back the requests for a review of the people (#887). */
+async function dropRequests(pr: Pull, logins: string[], dryRun: boolean) {
+  if (logins.length === 0) return;
+  const who = logins.map((o) => `@${o}`).join(" ");
+  if (dryRun) return console.log(`would take back the request of ${who} for a review of #${pr.number}`);
+  await app.rest("DELETE", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: logins });
+  console.log(`took back the request of ${who} for a review of #${pr.number}`);
+}
+
+/** Asks the one chosen for a review of what it holds now, unless asked already (out of draft, not approved yet). */
 async function askPair(pr: Pull, head: string, p: PairOutcome, dryRun: boolean) {
   if (p.approval.kind === "approved" || pr.draft) return;
-  const want = pairReviewersToRequest(p.people, p.author, (pr.requested_reviewers ?? []).map((u) => u.login), p.reviews, head, p.current);
+  const want = pairReviewersToRequest(p.reviewer, (pr.requested_reviewers ?? []).map((u) => u.login), p.reviews, head, p.current);
   if (want.length === 0) return;
   if (dryRun) return console.log(`would ask ${want.map((o) => `@${o}`).join(" ")} for a review of #${pr.number}`);
   await app.rest("POST", `${REPO}/pulls/${pr.number}/requested_reviewers`, { reviewers: want });
@@ -1242,7 +1272,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   let release: { approved: boolean; blocked?: string } | undefined;
   if (pre && open && headSha) {
     let g: Acceptance = allReady;
-    if (pair) g = pairGate(allReady, pair.approval, pair.author);
+    if (pair) g = pairGate(allReady, pair.approval, pair.left);
     else if (need && allReady.state === "success") {
       const { approval: got, owners } = await approval(open, headSha, current, false, true);
       g = gate(allReady, true, got, owners);
@@ -1255,7 +1285,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   const title = prTitle(parent);
-  const pairText = needsPair ? { section: pair && pairSection({ author: pair.author, approval: pair.approval, state: pair.state }) } : undefined;
+  // Not all ready again (a sub-issue came in): the body keeps whom the bot chose to ask (#887), approving nothing.
+  const keptReviewer = needsPair && !pair && headSha ? parsePairState(open?.body)?.reviewer : undefined;
+  const pairSectionText = pair
+    ? pairSection({ left: pair.left, reviewer: pair.reviewer, approval: pair.approval, state: pair.state })
+    : keptReviewer && pairComment({ head: headSha!, approved: false, by: [], reviewer: keptReviewer });
+  const pairText = needsPair ? { section: pairSectionText } : undefined;
   const carryText = carry && {
     section: changes.length > 0 ? carrySection(carry, revertSection(reverts)) : carryComment(carry),
     wait: reverts.length > 0 ? REVERT_WAIT_NOTE : undefined,
@@ -1313,7 +1348,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   let a: Acceptance = allReady;
   if (pair) {
     await askPair(pr, headSha, pair, dryRun);
-    a = pairGate(allReady, pair.approval, pair.author);
+    a = pairGate(allReady, pair.approval, pair.left);
     if (pair.state.approved) approvedQueue.push({ pr: pr.number, parent: parentNumber, head: headSha, by: pair.state.by });
   } else if (need && allReady.state === "success") {
     const { approval: got, owners } = await approval(pr, headSha, current, asksOwners(lane?.decision.lane ?? "human", ACTIVE), dryRun);

@@ -33,10 +33,12 @@
 #     （無いときも）あいだは、試しに並べて走らせるだけで、`review:auto` でも CODEOWNERS の Approve を待ち、答えはコメントにだけ出る
 # - 親の Issue に `ui-ux`（UI/UX の変更がある。#610 のテンプレートで付く）があれば、`bump:*` によらず、振り分けをせず、
 #   `review:ui-ux` を付ける（#611・#619。#711 までの名前は `review:two-approvals` で、bot が名前を変える。中身は
-#   scripts/epic/pair.ts）。bot は、親の Issue を立てた人以外の Org の人にレビューを依頼し、`epic-acceptance` は、今の
-#   中身にその人たちのうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。起票者が bot なら、
-#   Org の人の誰の Approve も数える。Org の人は、このリポジトリの collaborators から outside collaborators と bot を除いた人
-#   （App に Org の Members の権限が無いため）。Approve がそろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
+#   scripts/epic/pair.ts）。bot は、親の Issue に Assign された人（Assign が無ければ起票者）を除いた Org の人から 1 人を
+#   ランダムに選んでレビューを依頼し、選んだ人を PR の本文に残す（#887）。`epic-acceptance` は、今の中身に、除いた人
+#   以外の Org の人のうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。誰も除かないとき（起票者
+#   が bot で Assign が無い、全員が Assign されている）は、Org の人の誰の Approve も数える。Org の人は、このリポジトリの
+#   collaborators から outside collaborators と bot を除いた人（App に Org の Members の権限が無いため）。Approve が
+#   そろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
 #   一時的に、sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても `bump:*` の流れに進める（#677。外すリポジトリは
 #   scripts/epic/pair.ts の PAIR_EXEMPT_REPOS）
 # - `ui-ux` の親（Gasho.GPUI だけの親も）では、sub-issue を閉じて main に入った sub PR の本文を読み、PR の本文の
