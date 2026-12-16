@@ -14,6 +14,15 @@
 // person merges those. The bot runs on the main
 // branch's scripts/, never on the pull request's code, so a pull request that rewrites this rule is still judged by the
 // old one.
+//
+// A sub PR of an Epic whose pull request waits for an approval (scripts/lib/epic-approval.ts, #894) does not go into main
+// before that approval (#896): the bot puts the commit status `epic-approved` on every pull request's head, pending on
+// such a sub PR, success at once on any other, and turns auto-merge on only once it is success. Only the Epic bot puts
+// success on a sub PR that waits (approveSubPr in run.ts), when its Epic pull request is approved; this bot never writes
+// over that. The rulesets of the repositories require `epic-approved` (#894, works 3 to 8), so that it holds a person's
+// merge too.
+
+import { approvalNeeded, type EpicParent } from "../lib/epic-approval.ts";
 
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
 
@@ -40,6 +49,8 @@ export interface ClosingIssue {
   /** owner/name of the parent's repository; null when the issue has no parent. */
   parentRepo: string | null;
   parentNumber?: number;
+  /** The parent's labels and sub-issues, for a parent in Gasho.Epic: whether its Epic waits for an approval (#896). */
+  parent?: EpicParent;
 }
 
 /** The files a pull request changes, by path (both sides of a rename). */
@@ -112,3 +123,78 @@ export function step(pr: PullRequest, verdict: Eligibility, isBot: (login: strin
 
 /** Whether GitHub refused auto-merge because the pull request can be merged already (the required checks passed). */
 export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));
+
+// ---- The status `epic-approved` (#896) ----
+
+/** The commit status that keeps a sub PR out of main until its Epic pull request is approved. */
+export const EPIC_APPROVED = "epic-approved";
+/** The description of the success the bot puts at once on a pull request that waits for nothing. */
+export const FREE_DESCRIPTION = "Epic の PR の承認は要らない";
+
+/** The Epic pull request of a parent, once the Epic bot opened it. */
+export interface EpicPull {
+  parent: number;
+  number?: number;
+  url?: string;
+}
+
+const epicName = (p: EpicPull) => (p.number ? `#${p.number}` : `epic/${p.parent}`);
+
+/** The description of the pending status of a sub PR that waits (140 characters at most, GitHub's limit). */
+export const waitDescription = (pulls: EpicPull[]) => clip(`Epic の PR ${pulls.map(epicName).join("・")} の承認を待つ`);
+/** The description of the success the Epic bot puts on a sub PR once its Epic pull request is approved. */
+export const approvedDescription = (pull: EpicPull) => clip(`Epic の PR ${epicName(pull)} が承認された`);
+const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 139)}…` : s);
+
+/**
+ * What the pull request's `epic-approved` is to say:
+ * - none: Gasho.Epic's own pull requests (its main holds nothing that is released but the gitlinks, #866) and closed ones
+ * - free: no closing issue is a sub-issue of a parent in Gasho.Epic whose Epic waits for an approval
+ * - wait: the parents (in Gasho.Epic) of the closing issues whose Epic waits for one
+ *
+ * The base branch does not count: a sub PR stacked on another one's branch (#894) gets the status too, so that it holds
+ * already when GitHub moves its base to main.
+ */
+export type Gate = { kind: "none"; why: string } | { kind: "free" } | { kind: "wait"; parents: number[] };
+
+export function gateOf(pr: PullRequest, closing: ClosingIssue[]): Gate {
+  if (pr.baseRepo === EPIC_REPO) return { kind: "none", why: "Gasho.Epic の PR には付けない" };
+  if (pr.state !== "open") return { kind: "none", why: "閉じている" };
+  const parents = closing.filter((i) => i.parentRepo === EPIC_REPO && i.parentNumber !== undefined && (!i.parent || approvalNeeded(i.parent)));
+  if (parents.length === 0) return { kind: "free" };
+  return { kind: "wait", parents: [...new Set(parents.map((i) => i.parentNumber!))].sort((a, b) => a - b) };
+}
+
+/** The `epic-approved` the head has now, if any. */
+export interface Status {
+  state: string;
+  description: string | null;
+}
+
+/** What the bot writes (if anything) and what the status then is: success, pending, or none for no status at all. */
+export interface StatusStep {
+  write?: { state: "success" | "pending"; description: string };
+  state: "success" | "pending" | "none";
+}
+
+/**
+ * The bot's own success (FREE_DESCRIPTION) on a sub PR that now waits (its parent got bump:minor, say) goes back to
+ * pending. Any other success on a sub PR that waits is the Epic bot's (approveSubPr) and stays.
+ */
+export function statusStep(gate: Gate, now: Status | undefined, pulls: EpicPull[] = []): StatusStep {
+  if (gate.kind === "none") return { state: "none" };
+  if (gate.kind === "free") return now?.state === "success" ? { state: "success" } : { write: { state: "success", description: FREE_DESCRIPTION }, state: "success" };
+  if (now?.state === "success" && now.description !== FREE_DESCRIPTION) return { state: "success" };
+  const description = waitDescription(pulls.length ? pulls : gate.parents.map((parent) => ({ parent })));
+  if (now?.state === "pending" && now.description === description) return { state: "pending" };
+  return { write: { state: "pending", description }, state: "pending" };
+}
+
+/**
+ * Holds a pull request that qualifies until its `epic-approved` is success: while it waits for its Epic pull request's
+ * approval, auto-merge stays off (and the bot takes off what it turned on).
+ */
+export function held(verdict: Eligibility, state: StatusStep["state"], pulls: EpicPull[]): Eligibility {
+  if (!verdict.ok || state !== "pending") return verdict;
+  return { ok: false, why: `\`${EPIC_APPROVED}\` が pending：${waitDescription(pulls)}` };
+}

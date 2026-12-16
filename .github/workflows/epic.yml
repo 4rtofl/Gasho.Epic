@@ -44,6 +44,16 @@
 #   `<img ...>`）も `画面の変更：なし` の行も無い sub PR があると、Approve などがそろっても `epic-acceptance` を通さない。
 #   not planned の sub-issue と、決まり（shots.ts）が main に入る前に main に入った sub PR は数えない。読んだ中身は本文に
 #   残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）読み直す。そろったら head が変わったときだけ読む
+# - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの、`ui-ux` のもの。判定は scripts/lib/epic-approval.ts）
+#   の sub PR は、承認まで各リポジトリの main に入らない（必須のチェック `epic-approved`。sub PR の bot が pending を付ける。
+#   #894・#896）。そのあいだ、PR の submodule はマージ前の sub PR の head を指す（#897。中身は scripts/epic/premerge.ts）。
+#   同じリポジトリの sub PR は積み（後の sub PR の base を前の sub PR のブランチにする）、いちばん上の head を指す。
+#   sub-issue のすべてに、必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと（main に入ったものも数える）、
+#   Draft を外し、上のレビューに進む。中身は sub PR ごとの差分（足した行と消した行。content.ts の diffKey）で、Chusai が
+#   衝突せずに main を取り込んでも、sub PR が main に入っても、同じなら Approve を数える。承認されると、Gasho Triage の
+#   App のトークン（SUB_PR_TOKEN）で sub PR の `epic-approved` を success にし、sub PR の自動マージで下から順に main に
+#   入れる。すべて入ると、submodule を main のマージのコミットに進め、`epic-acceptance` を通してマージする。submodule が
+#   マージ前の sub PR を指すあいだは、`epic-acceptance` を通さない。承認が外れたら、sub PR の `epic-approved` を pending に戻す
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
 #
@@ -186,12 +196,29 @@ jobs:
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
           permission-members: read
+      # 承認の要る Epic の sub PR の epic-approved を書き、自動マージを有効にするトークン（#894・#897）。Gasho Triage の App の
+      # もの（sub PR の bot と同じ App。自動マージを有効にした主体を、sub PR の bot が自分のものと見分けるため）。各リポジトリの
+      # sub PR のステータスを書き、自動マージを有効にしてマージし、Gasho.Epic の親の Issue と Epic の PR を読む。App に
+      # Commit statuses の権限が無いと作れないので、失敗しても止めない。無いときは、bot は sub PR に触らず、承認済みの Epic の
+      # PR の epic-acceptance に、そのわけを出して待つ
+      - id: triage
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+          permission-statuses: write
       - id: epic
         run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           MEMBERS_TOKEN: ${{ steps.members.outputs.token }}
           STATUS_TOKEN: ${{ github.token }}
+          SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
           # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
           EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
 
