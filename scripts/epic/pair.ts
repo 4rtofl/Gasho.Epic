@@ -21,9 +21,11 @@
 // (GITHUB_OUTPUT `approved`), for the staging stage (#614) to read.
 
 import type { Acceptance } from "./plan.ts";
+import { UI_UX_LABEL } from "../lib/epic-approval.ts";
 
-/** The label of the parent issue that says its work changes the UI/UX (#610). */
-export const UI_UX_LABEL = "ui-ux";
+// Whether a parent is `ui-ux` and whether it is left out of the approvals (#677) are decided in scripts/lib/epic-approval.ts,
+// which the sub PR auto-merge reads too (#896): one place for both.
+export { UI_UX_LABEL, isUiUx, PAIR_EXEMPT_REPOS, isPairExempt } from "../lib/epic-approval.ts";
 /** The approvals a `ui-ux` pull request waits for (two until #711). The texts are made from it. */
 export const NEEDED = 1;
 /**
@@ -42,24 +44,6 @@ export const PAIR_LABEL = {
 export const FORMER_PAIR_LABELS: readonly string[] = ["review:two-approvals"];
 /** Whether the labels hold PAIR_LABEL, by its name now or one it had before. */
 export const hasPairLabel = (labels: string[]) => labels.some((l) => l === PAIR_LABEL.name || FORMER_PAIR_LABELS.includes(l));
-
-export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LABEL);
-
-/**
- * The repositories left out of the approvals of the `ui-ux` review for now (#677). To go back to them for a repository,
- * delete its line: nothing else in the code changes with it.
- */
-export const PAIR_EXEMPT_REPOS: readonly string[] = [
-  "Gasho.GPUI", // the staging stage (#614) does not show it, so the reviewers have nowhere to try it out
-];
-
-/**
- * Whether a `ui-ux` parent is left out of the approvals: every sub-issue is in an exempt repository. Every one counts,
- * open or closed, as not planned too. Not when it has none, or when fewer were read than the parent has (total).
- */
-export function isPairExempt(subRepos: string[], total: number, exempt: readonly string[] = PAIR_EXEMPT_REPOS): boolean {
-  return subRepos.length > 0 && subRepos.length === total && subRepos.every((r) => exempt.includes(r));
-}
 
 /** Why a `ui-ux` pull request does not wait for the approvals, for its body. */
 export function pairExemptNote(subRepos: string[]): string {

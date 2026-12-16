@@ -43,8 +43,11 @@ export interface Range {
 export interface OwnPull {
   repo: string;
   number: number;
+  /** The merge commit on main, or the head of an open sub PR (open, #897). */
   commit: string;
   at: string;
+  /** Not on main yet: a sub PR of a parent that waits for an approval (premerge.ts, #897). */
+  open?: boolean;
 }
 
 /** A pull request that goes into the gitlink with this one: another Epic's sub PR (parent), or one tied to none. */
@@ -172,6 +175,8 @@ export interface CommitInfo {
   repo: string;
   sha: string;
   pull?: { number: number; commit: string; parent?: { number: number; state: string; labels: string[] } };
+  /** With no merged pull request: the open (not merged) ones it is on, in its repository (#897). */
+  open?: number[];
 }
 
 /** Reads the answer to commitsQuery. */
@@ -181,7 +186,10 @@ export function parseCommits(data: any, commits: { repo: string; sha: string }[]
     const node = data?.[`r${repos.indexOf(c.repo)}`]?.[`c${c.sha}`];
     const pulls: any[] = node?.associatedPullRequests?.nodes ?? [];
     const pr = pulls.find((p) => p?.merged && p?.baseRepository?.name === c.repo && p?.mergeCommit?.oid === c.sha) ?? pulls.find((p) => p?.merged && p?.baseRepository?.name === c.repo);
-    if (!pr) return { repo: c.repo, sha: c.sha };
+    if (!pr) {
+      const open = pulls.filter((p) => p && !p.merged && p.baseRepository?.name === c.repo).map((p) => p.number as number);
+      return open.length ? { repo: c.repo, sha: c.sha, open } : { repo: c.repo, sha: c.sha };
+    }
     const parents = ((pr.closingIssuesReferences?.nodes ?? []) as any[])
       .map((i) => i?.parent)
       .filter((p) => p && p.repository?.name === EPIC && p.repository?.owner?.login === OWNER);
@@ -200,14 +208,15 @@ export function parseCommits(data: any, commits: { repo: string; sha: string }[]
 
 /**
  * The pull requests and bare commits that come in with this one: every one in the ranges, but the parent's own sub PRs
- * (and anything else that closed one of the parent's sub-issues).
+ * (and anything else that closed one of the parent's sub-issues). A commit of an own sub PR that is open (#897: its
+ * commits, and the merges of main into it) is the parent's own too.
  */
 export function carriedOf(infos: CommitInfo[], own: { repo: string; number: number }[], self: number): { pulls: CarriedPull[]; commits: { repo: string; sha: string }[] } {
   const pulls: CarriedPull[] = [];
   const commits: { repo: string; sha: string }[] = [];
   for (const i of infos) {
     if (!i.pull) {
-      commits.push({ repo: i.repo, sha: i.sha });
+      if (!i.open?.some((n) => own.some((o) => o.repo === i.repo && o.number === n))) commits.push({ repo: i.repo, sha: i.sha });
       continue;
     }
     const p = i.pull;
