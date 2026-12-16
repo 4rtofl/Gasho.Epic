@@ -82,12 +82,6 @@ export const HOLD_LABEL = "hold";
  */
 export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
 
-/**
- * The label a code owner puts on an Epic pull request to let its sub PRs on main go out before it merges (#863): the
- * Epic pull requests that carry them then do not wait for it (epicVerdict in carry.ts).
- */
-export const CARRY_OK_LABEL = "carry:ok";
-
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
 
@@ -327,12 +321,13 @@ export interface LaneText {
 
 /**
  * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
- * whether any of it waits for another Epic's approval (then it does not merge until that is approved, #863), and the
+ * why it does not merge when it carries a sub PR reverted out of main without its revert (revert.ts, #899), and the
  * own sub PRs another Epic pull request put in main first.
  */
 export interface CarryText {
   section: string;
-  pending: boolean;
+  /** The paragraph for 「マージ」 (REVERT_WAIT_NOTE), when it waits for reverts. */
+  wait?: string;
   earlier: { repo: string; pr: number; by: number }[];
 }
 
@@ -451,11 +446,7 @@ export function prBody(
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
   }
-  if (carry?.pending) {
-    lines.push(
-      `ほかの Epic の承認前のものを運ぶので（上の「一緒に出るほかの変更」）、それらが承認されるまでマージしません。この PR の承認があっても、\`bump:patch\` でも、\`${CONTEXT}\` は通りません。その Epic の PR に承認が付くか、マージされるか、code owner が \`${CARRY_OK_LABEL}\` を付けると、bot が次に動いたとき（10 分ごとの見直しでも）に待つのをやめます。`,
-    );
-  }
+  if (carry?.wait) lines.push(carry.wait);
   if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
