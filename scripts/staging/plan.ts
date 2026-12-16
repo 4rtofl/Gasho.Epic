@@ -107,11 +107,12 @@ export const COMMENT_AUTHOR = "github-actions[bot]";
 
 /**
  * `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). `rereviewed`: the ids of the
- * requests for changes Discord was asked again of, once fixed (#740); written in the mark, so only with `discord`.
- * Going down drops both.
+ * requests for changes Discord was asked again of, once fixed (#740). `toldAt`: when Discord last told each reviewer
+ * (GitHub login in lower case → ISO time), for the reminder a day later (#875). Both are written in the mark, so only
+ * with `discord`. Going down drops them all.
  */
 export type CommentState =
-  | { state: "up"; sha: string; url: string; discord?: boolean; rereviewed?: number[] }
+  | { state: "up"; sha: string; url: string; discord?: boolean; rereviewed?: number[]; toldAt?: Record<string, string> }
   | { state: "down"; reason: string };
 
 export interface Comment {
@@ -131,38 +132,72 @@ export function commentBody(s: CommentState): string {
 
 Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。
 
-入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${discordMarkLine(s.rereviewed)}` : ""}`;
+入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${discordMarkLine(s.rereviewed, s.toldAt)}` : ""}`;
 }
 
 /** The hidden last line of the comment with the link once Discord was told (#706). */
 export const DISCORD_MARK = `<!-- ${COMMENT} discord -->`;
 
+/** The mark line in a comment's body: `\n<!-- gasho-staging discord … -->` and its value, if any. */
+const MARK_RE = new RegExp(`\n<!-- ${COMMENT} discord(?: (\\{[^\n]*?\\}))? -->`);
+
+/** A GitHub login (no `-->` can be made of it) and a time that reads, as the mark keeps them. */
+const toldEntry = ([k, v]: [string, unknown]): [string, string] | undefined =>
+  /^[a-z0-9][a-z0-9-]*(?:\[bot\])?$/.test(k) && typeof v === "string" && !Number.isNaN(Date.parse(v)) ? [k, v] : undefined;
+
 /**
- * The mark, with the ids of the requests for changes asked again of (#740) when there are any:
- * `<!-- gasho-staging discord {"rereviewed":[123,456]} -->`. With none it is DISCORD_MARK as before #740.
+ * The mark, with the ids of the requests for changes asked again of (#740) and when each reviewer was last told (#875)
+ * when there are any: `<!-- gasho-staging discord {"rereviewed":[123,456],"told":{"yu1sh":"2026-12-16T03:00:00Z"}} -->`.
+ * With neither it is DISCORD_MARK as before #740.
  */
-export function discordMarkLine(rereviewed: number[] = []): string {
+export function discordMarkLine(rereviewed: number[] = [], toldAt: Record<string, string> = {}): string {
   const ids = [...new Set(rereviewed)].sort((a, b) => a - b);
-  return ids.length ? `<!-- ${COMMENT} discord ${JSON.stringify({ rereviewed: ids })} -->` : DISCORD_MARK;
+  const told = Object.fromEntries(Object.entries(toldAt).filter((e) => toldEntry(e)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const value = { ...(ids.length ? { rereviewed: ids } : {}), ...(Object.keys(told).length ? { told } : {}) };
+  return Object.keys(value).length ? `<!-- ${COMMENT} discord ${JSON.stringify(value)} -->` : DISCORD_MARK;
+}
+
+export interface DiscordMark {
+  told: boolean;
+  rereviewed: number[];
+  toldAt: Record<string, string>;
 }
 
 /**
- * The mark in a comment: whether Discord was told while up, and of which requests for changes it was asked again. The
- * mark with no value (#706, before #740) asked again of none. A value that does not read is taken as none.
+ * The mark in a comment: whether Discord was told while up, of which requests for changes it was asked again, and when
+ * it last told each reviewer. The mark with no value (#706, before #740) asked again of none, and has no times (#875: the
+ * reminder starts their clocks). A value that does not read is taken as none.
  */
-export function discordMarkOf(c: Comment | undefined): { told: boolean; rereviewed: number[] } {
-  if (!c || commentState(c) !== "up") return { told: false, rereviewed: [] };
-  const m = new RegExp(`\n<!-- ${COMMENT} discord(?: (\\{[^\n]*?\\}))? -->`).exec(c.body ?? "");
-  if (!m) return { told: false, rereviewed: [] };
+export function discordMarkOf(c: Comment | undefined): DiscordMark {
+  if (!c || commentState(c) !== "up") return { told: false, rereviewed: [], toldAt: {} };
+  const m = MARK_RE.exec(c.body ?? "");
+  if (!m) return { told: false, rereviewed: [], toldAt: {} };
   let rereviewed: number[] = [];
+  let toldAt: Record<string, string> = {};
   try {
     const v = m[1] ? JSON.parse(m[1]) : undefined;
     if (Array.isArray(v?.rereviewed)) rereviewed = v.rereviewed.filter((n: unknown): n is number => Number.isSafeInteger(n));
+    if (v?.told && typeof v.told === "object" && !Array.isArray(v.told)) {
+      toldAt = Object.fromEntries(Object.entries(v.told as Record<string, unknown>).map(toldEntry).filter((e) => e !== undefined));
+    }
   } catch {
     rereviewed = [];
+    toldAt = {};
   }
-  return { told: true, rereviewed };
+  return { told: true, rereviewed, toldAt };
 }
+
+/**
+ * The comment's body with its mark rewritten to say these (#875: the reminder writes only the mark, and leaves the rest
+ * as the run that put the stage up wrote it), or undefined when it shows no link with a mark.
+ */
+export function withDiscordMark(c: Comment, rereviewed: number[], toldAt: Record<string, string>): string | undefined {
+  if (!discordMarkOf(c).told) return undefined;
+  return (c.body ?? "").replace(MARK_RE, () => `\n${discordMarkLine(rereviewed, toldAt)}`);
+}
+
+/** The stage's link a comment with the link shows. */
+export const commentUrl = (c: Comment) => (commentState(c) === "up" ? /\n- URL: (\S+)\n/.exec(c.body ?? "")?.[1] : undefined);
 
 export const commentState = (c: Comment): CommentState["state"] | undefined =>
   new RegExp(`^<!-- ${COMMENT} (up|down) -->`).exec(c.body ?? "")?.[1] as CommentState["state"] | undefined;

@@ -14,6 +14,9 @@
 // - Only those mentioned are notified (allowed_mentions), whatever the title says.
 //
 // Asked again (#740): a request for changes that stands, then the fix. See rereviewPlan.
+//
+// Reminded (#875): a reviewer who is still asked, has not approved the head commit, and has sent no review since Discord
+// last told them, a day (REMIND_AFTER) after that. See remindPlan.
 
 import { isBot, PAIR_LABEL, hasPairLabel } from "../epic/pair.ts";
 import { botComment, DISCORD_MARK, discordMarkOf, type Comment } from "./plan.ts";
@@ -31,12 +34,14 @@ export interface DiscordPlan {
   told: boolean;
   /** The requests for changes (review ids) Discord was asked again of, as the mark says (#740): keep them. */
   rereviewed: number[];
+  /** When Discord last told each reviewer, as the mark says (#875): keep them. */
+  toldAt: Record<string, string>;
 }
 
 /** Whether going up now tells Discord: a `review:ui-ux` pull request, not told while it has been up. */
 export function discordPlan(comments: Comment[], labels: string[]): DiscordPlan {
-  const { told, rereviewed } = discordMarkOf(botComment(comments));
-  return { due: hasPairLabel(labels) && !told, told, rereviewed };
+  const { told, rereviewed, toldAt } = discordMarkOf(botComment(comments));
+  return { due: hasPairLabel(labels) && !told, told, rereviewed, toldAt };
 }
 
 /**
@@ -175,6 +180,54 @@ export function rereviewPlan(o: {
   return { due, fixes: o.subIssues.filter((s) => fixes.has(s)), rereviewed: [...kept, ...due.map((r) => r.id)].sort((a, b) => a - b) };
 }
 
+// ---- Reminded a day later (#875) ----
+
+/** How long after Discord last told a reviewer it tells them again, if they have sent no review since. */
+export const REMIND_AFTER = 24 * 60 * 60 * 1000;
+
+/** A review with its time, for remindPlan. */
+export interface TimedReview extends Review {
+  submittedAt: string | null;
+}
+
+export interface RemindPlan {
+  /** The reviewers to remind now (as GitHub names them). */
+  due: string[];
+  /** The reviewers asked now with no time in the mark: their clocks start now, with no message. */
+  start: string[];
+}
+
+/** The time, to the second, as the mark keeps it. */
+export const markTime = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** `toldAt` with each of `names` told at `now`. */
+export function stamp(toldAt: Record<string, string>, names: string[], now: number): Record<string, string> {
+  const next = { ...toldAt };
+  for (const n of names) next[n.toLowerCase()] = markTime(now);
+  return next;
+}
+
+/**
+ * Whom to remind (#875): the reviewers asked now who have not approved the head commit (reviewersToTell) and have sent
+ * no review (an approval, a request for changes or a comment; not one still pending) since Discord last told them, once
+ * REMIND_AFTER has gone by since then. One with no time in the mark (a comment from before #875, or asked after the
+ * message) starts the clock and is not reminded yet.
+ */
+export function remindPlan(o: { requested: string[]; reviews: TimedReview[]; head: string; toldAt: Record<string, string>; now: number }): RemindPlan {
+  const due: string[] = [];
+  const start: string[] = [];
+  for (const u of reviewersToTell(o.requested, o.reviews, o.head)) {
+    const at = time(o.toldAt[u.toLowerCase()]);
+    if (Number.isNaN(at)) {
+      start.push(u);
+      continue;
+    }
+    const reviewed = o.reviews.some((r) => same(r.user, u) && r.state !== "PENDING" && time(r.submittedAt) > at);
+    if (!reviewed && o.now - at >= REMIND_AFTER) due.push(u);
+  }
+  return { due, start };
+}
+
 export interface DiscordMessage {
   content: string;
   allowed_mentions: { parse: []; users: string[] };
@@ -197,14 +250,7 @@ export function discordMessage(o: {
   ids: Map<string, string>;
   again?: { reviewers: string[]; fixes: Pick<SubIssue, "name" | "url">[] };
 }): DiscordMessage {
-  const users: string[] = [];
-  const mention = (names: string[]) =>
-    names.map((r) => {
-      const id = o.ids.get(r.toLowerCase());
-      if (!id) return r;
-      if (!users.includes(id)) users.push(id);
-      return `<@${id}>`;
-    });
+  const { mention, users } = mentioner(o.ids);
   const lines: string[] = [];
   if (o.again) {
     const who = mention(o.again.reviewers);
@@ -215,16 +261,40 @@ export function discordMessage(o: {
     const who = mention(o.reviewers);
     lines.push(who.length ? `レビューをお願いします：${who.join(" ")}` : "レビューをお願いします");
   }
-  const head = lines.join("\n");
   const rest = [
     ...(o.again?.fixes.length ? [`直した sub-issue：${o.again.fixes.map((f) => `${f.name} <${f.url}>`).join(" ")}`] : []),
     `ステージ：<${o.stageUrl}>`,
     `PR：<${o.prUrl}>`,
   ];
-  const fixed = `${head}\n#${o.number} \n${rest.join("\n")}`.length;
-  const title = defuse(o.title);
+  return { content: fit(lines.join("\n"), o.number, o.title, rest), allowed_mentions: { parse: [], users } };
+}
+
+/** The reminder a day later (#875): mentions those in `reviewers` only. */
+export function remindMessage(o: { number: number; title: string; prUrl: string; stageUrl: string; reviewers: string[]; ids: Map<string, string> }): DiscordMessage {
+  const { mention, users } = mentioner(o.ids);
+  const who = mention(o.reviewers);
+  const head = `まだレビューされていません。レビューをお願いします${who.length ? `：${who.join(" ")}` : ""}`;
+  return { content: fit(head, o.number, o.title, [`ステージ：<${o.stageUrl}>`, `PR：<${o.prUrl}>`]), allowed_mentions: { parse: [], users } };
+}
+
+/** Writes each name as a mention when it has a Discord ID, and gathers those IDs (each once) for allowed_mentions. */
+function mentioner(ids: Map<string, string>) {
+  const users: string[] = [];
+  const mention = (names: string[]) =>
+    names.map((r) => {
+      const id = ids.get(r.toLowerCase());
+      if (!id) return r;
+      if (!users.includes(id)) users.push(id);
+      return `<@${id}>`;
+    });
+  return { mention, users };
+}
+
+/** The head lines, `#<number> <title>`, then the rest: the title is cut to fit Discord. */
+function fit(head: string, number: number, title: string, rest: string[]): string {
+  const fixed = `${head}\n#${number} \n${rest.join("\n")}`.length;
+  const t = defuse(title);
   const room = Math.max(0, DISCORD_LIMIT - fixed);
-  const cut = title.length <= room ? title : `${title.slice(0, Math.max(0, room - 1))}…`;
-  const content = `${head}\n#${o.number} ${cut}\n${rest.join("\n")}`.slice(0, DISCORD_LIMIT);
-  return { content, allowed_mentions: { parse: [], users } };
+  const cut = t.length <= room ? t : `${t.slice(0, Math.max(0, room - 1))}…`;
+  return `${head}\n#${number} ${cut}\n${rest.join("\n")}`.slice(0, DISCORD_LIMIT);
 }
