@@ -183,6 +183,8 @@ function fake(o: {
   noChusaiSkip?: boolean;
   /** The bodies of the pull requests that mention a sub-issue, by `<repo>#<number>` (premerge.ts mentionedQuery, #954). */
   mentionedBodies?: Record<string, string>;
+  /** The assignees of the sub PRs, by `<repo>#<number>` (plan.ts assigneesQuery, #1029): none by default. */
+  assignees?: Record<string, string[]>;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -213,6 +215,15 @@ function fake(o: {
             const body = o.mentionedBodies?.[`${repo}#${n}`];
             data[alias][`p${n}`] = body === undefined ? null : { number: Number(n), body };
           }
+        }
+        return { body: { data } };
+      }
+      if (q.includes("SubPullAssignees")) {
+        const data: Record<string, Record<string, unknown>> = {};
+        for (const part of q.split(/(?=r\d+: repository)/).slice(1)) {
+          const [, alias, repo] = /^(r\d+): repository\(owner: "4rtofl", name: "([^"]+)"\)/.exec(part)!;
+          data[alias] = {};
+          for (const [, n] of part.matchAll(/p(\d+): pullRequest/g)) data[alias][`p${n}`] = { assignees: { nodes: (o.assignees?.[`${repo}#${n}`] ?? []).map((login) => ({ login })) } };
         }
         return { body: { data } };
       }
@@ -292,6 +303,7 @@ function fake(o: {
     if (path.startsWith(`${EPIC}/collaborators?affiliation=all`)) return { body: o.collaborators ?? COLLABORATORS };
     if (path.startsWith(`${EPIC}/collaborators?affiliation=outside`)) return { body: [{ login: "guest", type: "User" }] };
     if (path === `${EPIC}/pulls/9/requested_reviewers`) return { body: {} };
+    if (path === `${EPIC}/issues/9/assignees`) return { body: {} };
     if (path.startsWith(`${EPIC}/commits/${NEW}/statuses`)) return { body: [] };
     if (path === `${EPIC}/statuses/${NEW}`) return { body: {} };
   };
@@ -512,6 +524,18 @@ describe("main.ts", () => {
     assert.ok(!r.asked.some((a) => a.includes("/reviews")));
   });
 
+  it("assigns the pull request to the assignees of the sub PRs on main it has not got, and takes no one off (#1029)", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, assignees: [{ login: "yu1sh" }] }, assignees: { "Gasho.Hub#6": ["4rna-y", "yu1sh"] } });
+    const r = await run("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(gh.queries.find((q) => q.includes("SubPullAssignees")) ?? "", /name: "Gasho\.Hub"\) \{\s*p6: pullRequest\(number: 6\)/);
+    assert.deepEqual(gh.posted(`${EPIC}/issues/9/assignees`), [{ assignees: ["4rna-y"] }]);
+    assert.ok(!gh.asked().some((w) => w.method === "DELETE" && w.path.endsWith("/assignees")));
+    const again = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, assignees: [{ login: "4rna-y" }, { login: "yu1sh" }] }, assignees: { "Gasho.Hub#6": ["4rna-y"] } });
+    assert.equal((await run("workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }, again.route)).code, 0);
+    assert.deepEqual(again.posted("/assignees"), [], "the ones on it already are not added again");
+  });
+
   it("keeps a draft with the hold label, and turns no auto-merge on", async () => {
     const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, labels: [{ name: "hold" }] } });
     const r = await run("pull_request", { action: "labeled", pull_request: { number: 9, head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } } }, gh.route);
@@ -722,7 +746,7 @@ describe("main.ts", () => {
     assert.match(r.stdout, /#73: carries without their reverts: Gasho\.Hub#7 \(reverted by #12\)/);
     assert.ok(!gh.queries.some((q) => q.includes("search(")), "no search: its index lags, and it may leave results out");
     assert.match(gh.queries.find((q) => q.includes("p7: pullRequest"))!, /r0: repository\(owner: "4rtofl", name: "Gasho\.Hub"\) \{\s*p7: pullRequest\(number: 7\)/);
-    assert.ok(!gh.queries.some((q) => q.includes("p6: pullRequest")), "the reverts of another branch or repository are not read");
+    assert.ok(!gh.queries.some((q) => q.includes("p6: pullRequest") && !q.includes("SubPullAssignees")), "the reverts of another branch or repository are not read");
 
     // Approved, bump:minor waits all the same
     const minor = fake({
@@ -1411,6 +1435,16 @@ describe("main.ts", () => {
     assert.deepEqual(gh.posted("/requested_reviewers"), []);
     assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#5：hub（4rtofl\/Gasho\.Hub#6：必須のチェックを待つ：ci）/);
     assert.match(epicStatus(gh).description, /そろった sub-issue：0\/1/);
+  });
+
+  it("assigns the pull request to the assignees of the open sub PRs it points at, but not of a draft (#1029)", async () => {
+    const gh = pre({ assignees: { "Gasho.Hub#6": ["totosuki"] } });
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    assert.deepEqual(gh.posted(`${EPIC}/issues/9/assignees`), [{ assignees: ["totosuki"] }]);
+    const draft = pre({ assignees: { "Gasho.Hub#6": ["totosuki"] } }, [openPull(6, H, { draft: true })]);
+    assert.equal((await run("workflow_run", ciDone, draft.route)).code, 0);
+    assert.deepEqual(draft.posted("/assignees"), []);
+    assert.ok(!draft.queries.some((q) => q.includes("SubPullAssignees")));
   });
 
   it("two sub PRs of one repository on main wait to be stacked; stacked, it points at the top one", async () => {
