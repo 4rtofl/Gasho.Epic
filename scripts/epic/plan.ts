@@ -576,6 +576,33 @@ export function reviewersToRequest(owners: string[], requested: string[], review
   );
 }
 
+/** One GraphQL query for the assignees of the sub PRs (#1029). */
+export function assigneesQuery(pulls: { repo: string; number: number }[]): string {
+  const repos = [...new Set(pulls.map((p) => p.repo))];
+  const parts = repos.map((repo, i) => {
+    const items = pulls.filter((p) => p.repo === repo).map((p) => `p${p.number}: pullRequest(number: ${p.number}) { assignees(first: 10) { nodes { login } } }`);
+    return `r${i}: repository(owner: "${OWNER}", name: "${repo}") {\n      ${items.join("\n      ")}\n    }`;
+  });
+  return `query SubPullAssignees {\n    ${parts.join("\n    ")}\n  }`;
+}
+
+/** The logins assigneesQuery answered, in the order of the sub PRs; one it could not find has none. */
+export function parseAssignees(data: any, pulls: { repo: string; number: number }[]): string[] {
+  const repos = [...new Set(pulls.map((p) => p.repo))];
+  return pulls.flatMap((p) => ((data?.[`r${repos.indexOf(p.repo)}`]?.[`p${p.number}`]?.assignees?.nodes ?? []) as any[]).map((n) => n?.login).filter((l): l is string => typeof l === "string" && l !== ""));
+}
+
+/**
+ * Whom the bot assigns its pull request to (#1029): the sub PRs' assignees it has not got yet, each once (GitHub's logins
+ * compare without case). It never takes anyone off, so the assignees a person put there stay.
+ */
+export function assigneesToAdd(have: string[], wanted: string[]): string[] {
+  const lower = (s: string) => s.toLowerCase();
+  const out: string[] = [];
+  for (const w of wanted) if (![...have, ...out].some((h) => lower(h) === lower(w))) out.push(w);
+  return out;
+}
+
 /**
  * Whether GitHub refused auto-merge because the pull request can be merged already (the required checks passed): then
  * the bot merges it now, as scripts/sub-pr does.

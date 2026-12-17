@@ -60,6 +60,8 @@
 // from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending.
+// The bot assigns its pull request to the assignees of the parent's sub PRs (#1029): those on main, and the open ones
+// it points at. It only adds them, so the ones a person put there stay.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
 // The bot turns on auto-merge (squash) on its pull request out of draft whenever it is off (#81): it merges with no one
 // looking once the required checks (`scripts` and `epic-acceptance`) pass. The `hold` label on the pull request holds
@@ -200,6 +202,8 @@ import {
   epicIssueOfUrl,
   HOLD_LABEL,
   approvalOf,
+  assigneesQuery,
+  assigneesToAdd,
   gate,
   isCandidate,
   isEpicGames,
@@ -212,6 +216,7 @@ import {
   mergeableNow,
   nextSeries,
   parentOfBranch,
+  parseAssignees,
   parseVersions,
   parseGitmodules,
   prBody,
@@ -270,6 +275,7 @@ interface Pull {
   node_id?: string;
   labels?: { name: string }[];
   requested_reviewers?: { login: string }[];
+  assignees?: { login: string }[] | null;
   user?: { login: string; type: string } | null;
   head: { sha: string; ref: string; repo: { full_name: string } | null };
 }
@@ -630,6 +636,25 @@ async function skipChusai(pr: Pull, dryRun: boolean) {
   })());
   await app.rest("POST", `${REPO}/issues/${pr.number}/labels`, { labels: [CHUSAI_SKIP_LABEL.name] });
   console.log(`labeled #${pr.number} ${CHUSAI_SKIP_LABEL.name}`);
+}
+
+/**
+ * Assigns the pull request to the assignees of the sub PRs (#1029) it has not got: who did the work shows in the list of
+ * pull requests. Adds only. GitHub refusing (the App may not write it) does not stop the run: the next one tries again.
+ */
+async function assignSubPullPeople(pr: Pull, pulls: { repo: string; number: number }[], dryRun: boolean) {
+  if (pulls.length === 0) return;
+  const add = assigneesToAdd((pr.assignees ?? []).map((a) => a.login), parseAssignees(await app.graphql<any>(assigneesQuery(pulls)), pulls));
+  if (add.length === 0) return;
+  const who = add.map((l) => `@${l}`).join(", ");
+  if (dryRun) return console.log(`would assign #${pr.number} to ${who}: assigned to its sub PRs`);
+  try {
+    await app.rest("POST", `${REPO}/issues/${pr.number}/assignees`, { assignees: add });
+    console.log(`assigned #${pr.number} to ${who}: assigned to its sub PRs`);
+  } catch (e) {
+    if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+    console.log(`::warning::could not assign #${pr.number} to ${who} (${e instanceof Error ? e.message.slice(0, 120) : e})`);
+  }
 }
 
 /** Takes a label off the pull request; one taken off already is fine. */
@@ -1330,6 +1355,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   if (!pr || !headSha) return; // a dry run for a parent with no pull request yet
   // First, so that Chusai's run on a push to main right after the opening finds it on.
   await skipChusai(pr, dryRun);
+  // The sub PRs on main, and of a parent that waits for an approval, the open ones it points at (not the drafts, #897)
+  await assignSubPullPeople(pr, [...donePulls(subs), ...(pre?.pulls ?? []).filter((p) => !p.draft)], dryRun);
 
   // Out of draft once every sub-issue is on main (or ready, for a parent that waits for an approval, #897), unless held
   // (#180).

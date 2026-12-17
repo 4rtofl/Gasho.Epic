@@ -201,7 +201,7 @@ jobs:
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
           # ブランチと PR を作り、Draft を外し、レビューを依頼し、自動マージを有効にしてマージし、各リポジトリの sub-issue と
-          # 比べるコミットを読む。
+          # 比べるコミットを読む。sub PR の Assignee を読み、Epic の PR に足す（#1029）。
           # Issues の書き込みは、App がマージした PR の `Closes #<親>` で親の Issue を閉じるため（#102）
           permission-contents: write
           permission-pull-requests: write

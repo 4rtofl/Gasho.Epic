@@ -23,6 +23,8 @@ import {
   commitMessage,
   epicIssueOfUrl,
   approvalOf,
+  assigneesQuery,
+  assigneesToAdd,
   gate,
   isCandidate,
   markReady,
@@ -33,6 +35,7 @@ import {
   issueParents,
   scopeOf,
   parentOfBranch,
+  parseAssignees,
   parseGitmodules,
   prBody,
   prTitle,
@@ -466,6 +469,27 @@ describe("approval", () => {
     assert.deepEqual(reviewersToRequest(["4rna-y"], ["4rna-y"], [], head), []);
     assert.deepEqual(reviewersToRequest(["4rna-y"], [], [{ user: "4rna-y", state: "COMMENTED", commit: head }], head), []);
     assert.deepEqual(reviewersToRequest(["4rna-y"], [], [{ user: "4rna-y", state: "APPROVED", commit: old }], head), ["4rna-y"]);
+  });
+});
+
+describe("assignees (#1029)", () => {
+  const pulls = [
+    { repo: "Gasho.Hub", number: 6 },
+    { repo: "Gasho.Web", number: 7 },
+    { repo: "Gasho.Hub", number: 8 },
+  ];
+  it("reads the assignees of every sub PR in one query, in the order of the sub PRs", () => {
+    const q = assigneesQuery(pulls);
+    assert.match(q, /r0: repository\(owner: "4rtofl", name: "Gasho\.Hub"\) \{\s*p6: pullRequest\(number: 6\) \{ assignees\(first: 10\) \{ nodes \{ login \} \} \}\s*p8: pullRequest\(number: 8\)/);
+    assert.match(q, /r1: repository\(owner: "4rtofl", name: "Gasho\.Web"\) \{\s*p7: pullRequest\(number: 7\)/);
+    const data = { r0: { p6: { assignees: { nodes: [{ login: "4rna-y" }] } }, p8: null }, r1: { p7: { assignees: { nodes: [{ login: "totosuki" }, { login: "4rna-y" }] } } } };
+    assert.deepEqual(parseAssignees(data, pulls), ["4rna-y", "totosuki", "4rna-y"]);
+    assert.deepEqual(parseAssignees({}, pulls), []);
+  });
+  it("adds the ones the pull request has not got, each once, whatever the case of the login", () => {
+    assert.deepEqual(assigneesToAdd([], ["4rna-y", "totosuki", "4rna-y"]), ["4rna-y", "totosuki"]);
+    assert.deepEqual(assigneesToAdd(["yu1sh", "4RNA-Y"], ["4rna-y", "totosuki"]), ["totosuki"]);
+    assert.deepEqual(assigneesToAdd(["yu1sh"], []), []);
   });
 });
 
