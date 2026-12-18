@@ -109,13 +109,33 @@ const COMMENT = "gasho-staging";
 export const COMMENT_AUTHORS: readonly string[] = ["gasho-triage[bot]", "github-actions[bot]"];
 
 /**
- * `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts). `rereviewed`: the ids of the
- * requests for changes Discord was asked again of, once fixed (#740). `toldAt`: when Discord last told each reviewer
- * (GitHub login in lower case → ISO time), for the reminder a day later (#875). Both are written in the mark, so only
- * with `discord`. Going down drops them all.
+ * What a request for changes stood against (#1049): the key of what the pull request held then (scripts/epic/content.ts),
+ * and the key of each sub PR's diff (`Gasho.Web#229` → key) when the bot had read them for it. Kept in the mark from the
+ * first time the stage sees the request until Discord asks again of it, so that a later change of the content is the fix.
+ */
+export interface CrSnapshot {
+  key: string;
+  pulls?: Record<string, string>;
+}
+
+/** What the mark says besides that Discord was told (discord.ts). */
+export interface MarkValue {
+  /** The ids of the requests for changes Discord was asked again of, once fixed (#740). */
+  rereviewed: number[];
+  /** When Discord last told each reviewer (GitHub login in lower case → ISO time), for the reminder a day later (#875). */
+  toldAt: Record<string, string>;
+  /** When Discord first told of the pull request while up (#1049): a mark with it tells at once who is asked after. */
+  since?: string;
+  /** The requests for changes that stand and were not asked again of yet, by review id (#1049). */
+  cr: Record<string, CrSnapshot>;
+}
+
+/**
+ * `discord`: the comment carries the mark that Discord was told while up (#706, discord.ts), with what MarkValue says.
+ * They are written in the mark, so only with `discord`. Going down drops them all.
  */
 export type CommentState =
-  | { state: "up"; sha: string; url: string; discord?: boolean; rereviewed?: number[]; toldAt?: Record<string, string> }
+  | ({ state: "up"; sha: string; url: string; discord?: boolean } & Partial<MarkValue>)
   | { state: "down"; reason: string };
 
 export interface Comment {
@@ -135,7 +155,7 @@ export function commentBody(s: CommentState): string {
 
 Discord でログインすると、この PR の画面をモックのエージェントで触れます。開くと起き、15 分触らないと休みます。
 
-入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${discordMarkLine(s.rereviewed, s.toldAt)}` : ""}`;
+入力欄で「/」を打つと、モックのシナリオ（待つあいだ・質問など）を選べます。${s.discord ? `\n${discordMarkLine(s)}` : ""}`;
 }
 
 /** The hidden last line of the comment with the link once Discord was told (#706). */
@@ -148,22 +168,43 @@ const MARK_RE = new RegExp(`\n<!-- ${COMMENT} discord(?: (\\{[^\n]*?\\}))? -->`)
 const toldEntry = ([k, v]: [string, unknown]): [string, string] | undefined =>
   /^[a-z0-9][a-z0-9-]*(?:\[bot\])?$/.test(k) && typeof v === "string" && !Number.isNaN(Date.parse(v)) ? [k, v] : undefined;
 
+const byKey = <V>(o: Record<string, V>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/** A name of a sub PR (`Gasho.Web#229`) and a key, as the mark keeps them: nothing that can close the comment. */
+const SAFE = /^[A-Za-z0-9._-]+(?:#\d+)?$/;
+
+/** A snapshot that reads, or undefined. */
+function crSnapshot(v: unknown): CrSnapshot | undefined {
+  const o = v as { key?: unknown; pulls?: unknown } | null;
+  if (!o || typeof o.key !== "string" || !SAFE.test(o.key)) return undefined;
+  if (o.pulls === undefined) return { key: o.key };
+  if (!o.pulls || typeof o.pulls !== "object" || Array.isArray(o.pulls)) return undefined;
+  const pulls = Object.entries(o.pulls as Record<string, unknown>).filter((e): e is [string, string] => SAFE.test(e[0]) && typeof e[1] === "string" && SAFE.test(e[1]));
+  return { key: o.key, pulls: byKey(Object.fromEntries(pulls)) };
+}
+
 /**
- * The mark, with the ids of the requests for changes asked again of (#740) and when each reviewer was last told (#875)
- * when there are any: `<!-- gasho-staging discord {"rereviewed":[123,456],"told":{"yu1sh":"2026-12-16T03:00:00Z"}} -->`.
- * With neither it is DISCORD_MARK as before #740.
+ * The mark, with the ids of the requests for changes asked again of (#740), when each reviewer was last told (#875),
+ * when Discord first told and what the requests for changes stood against (#1049) when there are any:
+ * `<!-- gasho-staging discord {"rereviewed":[123],"told":{"yu1sh":"2026-12-16T03:00:00Z"},"since":"…","cr":{"456":{"key":"…"}}} -->`.
+ * With none it is DISCORD_MARK as before #740.
  */
-export function discordMarkLine(rereviewed: number[] = [], toldAt: Record<string, string> = {}): string {
-  const ids = [...new Set(rereviewed)].sort((a, b) => a - b);
-  const told = Object.fromEntries(Object.entries(toldAt).filter((e) => toldEntry(e)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  const value = { ...(ids.length ? { rereviewed: ids } : {}), ...(Object.keys(told).length ? { told } : {}) };
+export function discordMarkLine(m: Partial<MarkValue> = {}): string {
+  const ids = [...new Set(m.rereviewed ?? [])].sort((a, b) => a - b);
+  const told = byKey(Object.fromEntries(Object.entries(m.toldAt ?? {}).filter((e) => toldEntry(e))));
+  const since = m.since && !Number.isNaN(Date.parse(m.since)) && /^[0-9TZ:.-]+$/.test(m.since) ? m.since : undefined;
+  const cr = byKey(Object.fromEntries(Object.entries(m.cr ?? {}).flatMap(([id, v]) => (/^\d+$/.test(id) && crSnapshot(v) ? [[id, crSnapshot(v)!]] : []))));
+  const value = {
+    ...(ids.length ? { rereviewed: ids } : {}),
+    ...(Object.keys(told).length ? { told } : {}),
+    ...(since ? { since } : {}),
+    ...(Object.keys(cr).length ? { cr } : {}),
+  };
   return Object.keys(value).length ? `<!-- ${COMMENT} discord ${JSON.stringify(value)} -->` : DISCORD_MARK;
 }
 
-export interface DiscordMark {
+export interface DiscordMark extends MarkValue {
   told: boolean;
-  rereviewed: number[];
-  toldAt: Record<string, string>;
 }
 
 /**
@@ -172,32 +213,38 @@ export interface DiscordMark {
  * reminder starts their clocks). A value that does not read is taken as none.
  */
 export function discordMarkOf(c: Comment | undefined): DiscordMark {
-  if (!c || commentState(c) !== "up") return { told: false, rereviewed: [], toldAt: {} };
+  const none: DiscordMark = { told: false, rereviewed: [], toldAt: {}, cr: {} };
+  if (!c || commentState(c) !== "up") return none;
   const m = MARK_RE.exec(c.body ?? "");
-  if (!m) return { told: false, rereviewed: [], toldAt: {} };
-  let rereviewed: number[] = [];
-  let toldAt: Record<string, string> = {};
+  if (!m) return none;
+  const mark: DiscordMark = { ...none, told: true };
   try {
     const v = m[1] ? JSON.parse(m[1]) : undefined;
-    if (Array.isArray(v?.rereviewed)) rereviewed = v.rereviewed.filter((n: unknown): n is number => Number.isSafeInteger(n));
+    if (Array.isArray(v?.rereviewed)) mark.rereviewed = v.rereviewed.filter((n: unknown): n is number => Number.isSafeInteger(n));
     if (v?.told && typeof v.told === "object" && !Array.isArray(v.told)) {
-      toldAt = Object.fromEntries(Object.entries(v.told as Record<string, unknown>).map(toldEntry).filter((e) => e !== undefined));
+      mark.toldAt = Object.fromEntries(Object.entries(v.told as Record<string, unknown>).map(toldEntry).filter((e) => e !== undefined));
+    }
+    if (typeof v?.since === "string" && !Number.isNaN(Date.parse(v.since))) mark.since = v.since;
+    if (v?.cr && typeof v.cr === "object" && !Array.isArray(v.cr)) {
+      mark.cr = Object.fromEntries(Object.entries(v.cr as Record<string, unknown>).flatMap(([id, s]) => (/^\d+$/.test(id) && crSnapshot(s) ? [[id, crSnapshot(s)!]] : [])));
     }
   } catch {
-    rereviewed = [];
-    toldAt = {};
+    return { ...none, told: true };
   }
-  return { told: true, rereviewed, toldAt };
+  return mark;
 }
 
 /**
  * The comment's body with its mark rewritten to say these (#875: the reminder writes only the mark, and leaves the rest
  * as the run that put the stage up wrote it), or undefined when it shows no link with a mark.
  */
-export function withDiscordMark(c: Comment, rereviewed: number[], toldAt: Record<string, string>): string | undefined {
+export function withDiscordMark(c: Comment, m: Partial<MarkValue>): string | undefined {
   if (!discordMarkOf(c).told) return undefined;
-  return (c.body ?? "").replace(MARK_RE, () => `\n${discordMarkLine(rereviewed, toldAt)}`);
+  return (c.body ?? "").replace(MARK_RE, () => `\n${discordMarkLine(m)}`);
 }
+
+/** The first 7 characters of the commit up on the stage, as a comment with the link shows it. */
+export const commentSha = (c: Comment) => (commentState(c) === "up" ? /\n- 上がっているコミット: `([0-9a-f]{7,40})`\n/.exec(c.body ?? "")?.[1] : undefined);
 
 /** The stage's link a comment with the link shows. */
 export const commentUrl = (c: Comment) => (commentState(c) === "up" ? /\n- URL: (\S+)\n/.exec(c.body ?? "")?.[1] : undefined);

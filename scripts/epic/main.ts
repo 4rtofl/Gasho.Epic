@@ -59,7 +59,8 @@
 // token (SUB_PR_TOKEN; scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main,
 // from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
-// back to pending.
+// back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
+// the description of `epic-acceptance` (approved.ts, #1049): the staging stage tells Discord of one stalled an hour.
 // The bot assigns its pull request to the assignees of the parent's sub PRs (#1029): those on main, and the open ones
 // it points at. It only adds them, so the ones a person put there stay.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
@@ -178,6 +179,7 @@ import {
   type OwnPull,
   type Range,
 } from "./carry.ts";
+import { approvedComment, approvedStateOf, parseApprovedState } from "./approved.ts";
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
@@ -1295,6 +1297,16 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // a success on them goes back to pending. Done before the body is written, so that the body says what blocks it.
   const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   let release: { approved: boolean; blocked?: string } | undefined;
+  // What `epic-acceptance` says last for such a parent: the reverts it waits for, the sub PRs going into main (mergedGate,
+  // #897), and what blocks them once approved
+  const finish = (x: Acceptance): Acceptance => {
+    if (!pre) return revertGate(subsDone, x, reverts);
+    let y = mergedGate(revertGate(allReady, x, reverts), subsDone, pointsPremerge, pre.pulls);
+    if (release?.blocked && release.approved) y = { state: "pending", description: clip(`承認済み。${release.blocked}`) };
+    return y;
+  };
+  // Approved with what it holds now: when the bot first saw it, and why it has not merged yet (approved.ts, #1049)
+  let approvedText: string | undefined;
   if (pre && open && headSha) {
     let g: Acceptance = allReady;
     if (pair) g = pairGate(allReady, pair.approval, pair.left);
@@ -1307,6 +1319,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
     const approved = g.state === "success" && !holdNow && !draftAfter;
     release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun) };
+    const kept = approvedStateOf(parseApprovedState(open.body), approved, contentKey, finish(g).description, Date.now());
+    approvedText = kept && approvedComment(kept);
   }
 
   const title = prTitle(parent);
@@ -1331,7 +1345,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     lane?.text,
     pairText,
     exempt ? pairExemptNote(subRepos) : undefined,
-    [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : ""].filter(Boolean).join("\n") || undefined,
+    [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
     carryText,
     shots && { section: shotsSection(shots.state, shots.before) },
     pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged, blocked: release?.approved ? release.blocked : undefined },
@@ -1389,12 +1403,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     }
   }
   a = shotsGate(allReady, a, shots?.state);
-  if (pre) {
-    // A revert waited for does not hold the sub PRs back (release above): their merge into main takes the revert in.
-    a = revertGate(allReady, a, reverts);
-    a = mergedGate(a, subsDone, pointsPremerge, pre.pulls);
-    if (release?.blocked && release.approved) a = { state: "pending", description: clip(`承認済み。${release.blocked}`) };
-  } else a = revertGate(subsDone, a, reverts);
+  // A revert waited for does not hold the sub PRs back (release above): their merge into main takes the revert in.
+  a = finish(a);
   await setStatus(headSha, a, parent.html_url, dryRun);
   // Only the bot's own branch gets here: pull requests on other branches still wait for a person (#81).
   await autoMerge(pr.number, headSha, hold, dryRun);
