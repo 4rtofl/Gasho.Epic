@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { approvedComment, parseApprovedState } from "./approved.ts";
 import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS, parsePairState } from "./pair.ts";
@@ -1521,6 +1522,42 @@ describe("main.ts", () => {
     assert.equal((await run("workflow_run", ciDone, none.route)).code, 0);
     assert.deepEqual(hubStatuses(none), []);
     assert.deepEqual(epicStatus(none), { state: "pending", description: "承認済み。sub PR の `epic-approved` を書くトークン（SUB_PR_TOKEN）が無いので、bot は sub PR を main に入れられない" });
+  });
+
+  it("keeps in the body when it first saw it approved with what it holds, and the status it wrote, for the stage (#1049)", async () => {
+    const approved = { pull: { draft: false, requested_reviewers: [] }, reviews: [review("totosuki")] };
+    const gh = pre(approved);
+    const before = Date.now();
+    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    const state = parseApprovedState(body);
+    assert.ok(state, body);
+    assert.equal(state.why, epicStatus(gh).description, "the description of epic-acceptance this run");
+    assert.ok(Date.parse(state.at) >= before - 1000 && Date.parse(state.at) <= Date.now(), state.at);
+    // The next run with the same content keeps the time
+    const old = body.replace(state.at, "2026-12-18T03:49:00Z");
+    const again = pre({ ...approved, pull: { ...approved.pull, body: old } });
+    assert.equal((await run("workflow_run", ciDone, again.route)).code, 0);
+    const kept = (again.patched("/pulls/9")[0] as { body: string } | undefined)?.body ?? old;
+    assert.equal(parseApprovedState(kept)?.at, "2026-12-18T03:49:00Z");
+    // Another content's time does not count
+    const other = pre({ ...approved, pull: { ...approved.pull, body: old.replace(`"key":"${state.key}"`, '"key":"x"') } });
+    assert.equal((await run("workflow_run", ciDone, other.route)).code, 0);
+    assert.notEqual(parseApprovedState((other.patched("/pulls/9")[0] as { body: string }).body)?.at, "2026-12-18T03:49:00Z");
+  });
+
+  it("keeps no such line while it is not approved, or is held: the clock stops (#1049)", async () => {
+    const line = approvedComment({ key: "k", at: "2026-12-18T03:49:00Z", why: "x" });
+    for (const o of [
+      { pull: { draft: false, requested_reviewers: [], body: line } },
+      { pull: { draft: false, requested_reviewers: [], body: line }, reviews: [review("totosuki", "CHANGES_REQUESTED")] },
+      { pull: { draft: false, requested_reviewers: [], body: line, labels: [{ name: "hold" }] }, reviews: [review("totosuki")] },
+    ]) {
+      const gh = pre(o);
+      assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+      const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+      assert.equal(parseApprovedState(body), undefined, JSON.stringify(o));
+    }
   });
 
   it("says in the body and the status what it waits for when the App may not write the sub PRs' epic-approved", async () => {

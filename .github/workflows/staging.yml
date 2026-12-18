@@ -14,8 +14,11 @@
 #     `review:ui-ux`（#619・#711）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルに
 #     Webhook で、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送る（#706。
 #     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない。
-#     Org の人の Request changes が残っていて、そのあとに閉じた親の sub-issue があり、sub-issue が全部閉じ、上がった
-#     コミットがそのあとに作られていれば、その人に「直しが入りました。もう一度レビューをお願いします」を送る（#740）。
+#     知らせる相手は、依頼中のレビュアーと、PR の本文の目印 `gasho-epic-two-approvals` の `reviewer`（今の中身に Approve
+#     していない人。#1049）。
+#     Org の人の Request changes が残っていて、そのあとに PR の中身（#745・#897 の差分のキー）が変わり、bot が今の head の
+#     sub PR の差分を読み（必須のチェックがそろった）、上がったコミットが今の中身を持てば、その人に「直しが入りました。もう一度
+#     レビューをお願いします」を、変わった sub PR と送る（#740・#1049）。Request changes のときの中身は同じ目印に残す。
 #     1 つの Request changes に 1 回で、送ったレビューの id を同じ目印に残す。どちらの知らせも、送った人ごとの時刻を同じ目印に残す（#875）
 #   コメントや Discord への知らせに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
@@ -24,9 +27,16 @@
 #   また、Epic の 10 分ごとの補い（workflow_dispatch）が成功で終わったら、Discord に知らせて上がっている `review:ui-ux` の PR で、
 #   知らせてから 24 時間たってもレビュー（Approve・Request changes・コメント）の無い人に、「まだレビューされていません。レビューを
 #   お願いします」を送る（#875。job `remind`）。今も頼まれていて、今のコミットに Approve していない人だけをメンションし、送ると
-#   その人の時刻を目印に書き換える（24 時間ごとに繰り返す）。時刻の無い人は、時刻を書くだけで送らない。送るのに失敗したら時刻を
+#   その人の時刻を目印に書き換える（24 時間ごとに繰り返す）。知らせのあとに頼まれて時刻の無い人には、すぐ「レビューを
+#   お願いします」を送る（#1049。#875 より前の目印の人は、時刻を書くだけ）。直しの入った Request changes の人にも、ここで
+#   頼み直す（#740・#1049）。1 回に当たったものは 1 通にまとめる。送るのに失敗したら時刻を
 #   戻し、次の回にまた送る。補いのときだけ見るので、知らせは 24 時間から最大 10 分ほど（補いが取り消されたら、その次の補いまで）
 #   遅れる。Epic が終わるたびに見ていたころは、上がっている PR のコメントとレビューを 1 時間に 1,000 回ほど読んでいた（#966）
+#   同じ job で、Approve の要る Epic の PR のうち、今の中身に Approve がそろってから 1 時間たってもマージされていないものを、
+#   Discord で @4rna-y にだけ知らせる（#1049。main.ts stalled）。ステージに上がっているかは問わない。そろった時刻と止まっている訳
+#   （`epic-acceptance` の説明）は、Epic の bot が PR の本文に書く目印 `gasho-epic-approved`（scripts/epic/approved.ts）から読む。
+#   知らせた時刻は bot のコメント（`gasho-epic-stalled`）に残し、止まったままなら 24 時間ごとに知らせ直す。送るのに失敗したら
+#   コメントを戻し、次の回にまた送る
 # - 手で動かす（PR の番号を入れる）：その PR を判定し直し、破棄だけをする（上げるのは Staging build のあと）
 #
 # workflow_run と workflow_dispatch は main のこのファイルと scripts/ だけを動かす。ビルドは、鍵の無い Staging build の artifact を
@@ -271,8 +281,9 @@ jobs:
             scripts/staging/teardown.sh "$pr" "$sha" "今のコミットに Approve がそろった" < /dev/null
           done
 
-  # 知らせてから 24 時間レビューの無い人に、Discord でもう一度知らせる（#875）。Epic の 10 分ごとの補い（CF の Worker が
-  # workflow_dispatch で起動する）が成功で終わったときだけ動く（#966）
+  # 知らせてから 24 時間レビューの無い人に、Discord でもう一度知らせる（#875）。知らせのあとに頼まれた人と、直しの入った
+  # Request changes の人にも知らせ（#1049）、Approve のあと止まった Epic の PR を @4rna-y に知らせる（#1049）。Epic の 10 分ごとの
+  # 補い（CF の Worker が workflow_dispatch で起動する）が成功で終わったときだけ動く（#966）
   remind:
     if: >-
       github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Epic' &&
@@ -284,7 +295,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write # bot のコメントの目印（知らせた時刻）を書き換える
+      pull-requests: write # bot のコメントの目印（知らせた時刻）を書き換え、止まった PR に知らせた時刻のコメントを書く（#1049）
     steps:
       - uses: actions/checkout@v7
         with:
@@ -306,6 +317,14 @@ jobs:
         run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。App の権限（Contents・Pull requests）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
       # 失敗しても warning だけで、終わりのコードは 0。Webhook の URL と Discord のユーザー ID はログに出さない（::add-mask::）
       - run: node scripts/staging/main.ts remind
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
+      # Approve のあと止まった Epic の PR（#1049）。PR の本文とコメントだけを読み、コメントを書く（statuses の権限は要らない）
+      - if: ${{ !cancelled() }}
+        run: node scripts/staging/main.ts stalled
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
