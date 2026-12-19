@@ -7,8 +7,10 @@ import { describe, it } from "node:test";
 import {
   MAX_SHOWN,
   NO_CHANGE,
+  SHOTS_EXEMPT_REPOS,
   bodiesQuery,
   imageTag,
+  isShotsExempt,
   merged,
   missingOf,
   parseBodies,
@@ -131,6 +133,13 @@ describe("which sub PRs are read again (#90)", () => {
     assert.deepEqual(toRead(all, HEAD, KEY, counted.slice(0, 2)), { read: [], kept: all.pulls });
   });
 
+  it("with the same head, does not read again a sub PR of Gasho.Installer that had neither (#1084)", () => {
+    const withInstaller = [...counted, { repo: "Gasho.Installer", number: 4 }];
+    const had: ShotsState = { ...prev, pulls: [...prev.pulls, pull("Gasho.Daemon", 3, { none: true }), pull("Gasho.Installer", 4)] };
+    assert.deepEqual(toRead(had, HEAD, KEY, withInstaller), { read: [counted[1]], kept: [had.pulls[0], had.pulls[2], had.pulls[3]] });
+    assert.deepEqual(toRead(had, "b".repeat(40), KEY, withInstaller), { read: withInstaller, kept: [] }, "read again when the head changes");
+  });
+
   it("puts what was read and what was kept back in the order of the sub PRs", () => {
     const read = [pull("Gasho.Daemon", 3, { none: true })];
     assert.deepEqual(merged(counted, read, [prev.pulls[0]]).map((p) => p.number), [1, 3]);
@@ -170,6 +179,21 @@ describe("epic-acceptance with the screenshots", () => {
     assert.deepEqual(shotsGate(done, done, short), want);
   });
 
+  it("does not stop for a sub PR of Gasho.Installer that has neither, but still does for the others of the parent (#1084)", () => {
+    assert.deepEqual(SHOTS_EXEMPT_REPOS, ["Gasho.Installer"]);
+    assert.equal(isShotsExempt("Gasho.Installer"), true);
+    for (const repo of ["Gasho.GPUI", "Gasho.Web", "Gasho.Hub"]) assert.equal(isShotsExempt(repo), false, repo);
+    const installer: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Installer", 5)] };
+    assert.deepEqual(missingOf(installer), []);
+    assert.equal(shotsGate(done, approved, installer), approved);
+    assert.equal(shotsGate(done, done, installer), done);
+    const alone: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Installer", 5), pull("Gasho.Installer", 6)] };
+    assert.equal(shotsGate(done, done, alone), done);
+    const mixed: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Installer", 5), pull("Gasho.GPUI", 6)] };
+    assert.deepEqual(missingOf(mixed).map((p) => p.repo), ["Gasho.GPUI"]);
+    assert.deepEqual(shotsGate(done, approved, mixed), { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.GPUI#6" });
+  });
+
   it("leaves the rest as it is: all have, sub-issues not all on main, a failure already, or the rule not on main", () => {
     assert.equal(shotsGate(done, approved, ok), approved);
     assert.equal(shotsGate(done, waiting, ok), waiting);
@@ -200,6 +224,21 @@ describe("the section in the Epic pull request's body", () => {
     assert.match(text, /### 4rtofl\/Gasho\.Daemon#3：t3\n\n\*\*画像も `画面の変更：なし` もありません。\*\* 4rtofl\/Gasho\.Daemon#3 の本文に、スクリーンショット/);
     assert.match(text, /### 4rtofl\/Gasho\.Mobile#4：t4\n\n本文に画像が 1 枚あります（https でないので、ここには出しません）。/);
     assert.match(text, /数えない sub PR：4rtofl\/Gasho\.Web#9/);
+    assert.deepEqual(parseShotsState(text), s);
+  });
+
+  it("shows the images of a sub PR of Gasho.Installer, and says it does not ask one that has neither (#1084)", () => {
+    const s: ShotsState = {
+      head: HEAD,
+      key: KEY,
+      pulls: [pull("Gasho.Installer", 1, { images: [{ src: `${URL}/i`, alt: "入れる画面" }], count: 1 }), pull("Gasho.Installer", 2), pull("Gasho.Installer", 3, { none: true }), pull("Gasho.Web", 4)],
+    };
+    const text = shotsSection(s, []);
+    assert.match(text, /### 4rtofl\/Gasho\.Installer#1：t1\n\n<img src="https:\/\/github\.com\/user-attachments\/assets\/0f1e\/i" alt="入れる画面">\n/);
+    assert.match(text, /### 4rtofl\/Gasho\.Installer#2：t2\n\n画像も `画面の変更：なし` もありません。Gasho\.Installer の sub PR には求めないので、`epic-acceptance` は止めません（#1084）。\n/);
+    assert.match(text, /### 4rtofl\/Gasho\.Installer#3：t3\n\n画面の変更：なし\n/);
+    assert.match(text, /### 4rtofl\/Gasho\.Web#4：t4\n\n\*\*画像も `画面の変更：なし` もありません。\*\*/);
+    assert.doesNotMatch(text, /\*\*画像も `画面の変更：なし` もありません。\*\* 4rtofl\/Gasho\.Installer/);
     assert.deepEqual(parseShotsState(text), s);
   });
 

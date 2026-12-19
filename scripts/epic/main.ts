@@ -38,8 +38,9 @@
 // sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts; Gasho.GPUI for now, #677, Gasho.Installer for good, #1065) goes on by
 // its bump:* instead, as one without `ui-ux` does. For every `ui-ux` parent (those left out too), the bot reads the
 // bodies of the sub PRs on main and puts their screenshots in the body (shots.ts, #811): while one has neither an image nor the line `画面の変更：なし`, `epic-acceptance` does
-// not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count. What it read is kept
-// in the body; it reads again when the head changes, and every run for the sub PRs that had neither.
+// not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count, and those of
+// Gasho.Installer are not asked for them (SHOTS_EXEMPT_REPOS, #1084). What it read is kept in the body; it reads again
+// when the head changes, and every run for the sub PRs that had neither.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in two groups (other Epics' sub PRs, and pull requests tied to no
 // Epic). Since #894 main takes only approved work, so what it carries waits for nothing (#899: the waiting of #771 and
