@@ -43,7 +43,7 @@ const byBot = leftOutOf(bot, [], people);
 const r = (user: string, state = "APPROVED", commit = HEAD, userType = "User"): PairReview => ({ user, userType, state, commit });
 const done: Acceptance = { state: "success", description: "すべての sub-issue が main に入った（1/1）" };
 
-describe("the repositories left out of the approvals for now (#677)", () => {
+describe("the repositories left out of the approvals (#677, #1065)", () => {
   const GPUI = ["Gasho.GPUI"];
   it("leaves out a parent whose sub-issues are all there", () => {
     assert.equal(isPairExempt(["Gasho.GPUI"], 1, GPUI), true);
@@ -60,7 +60,16 @@ describe("the repositories left out of the approvals for now (#677)", () => {
     assert.equal(isPairExempt(["Gasho.GPUI"], 1, []), false);
   });
   it("says why in the body", () => {
-    assert.match(pairExemptNote(["Gasho.GPUI", "Gasho.GPUI"]), /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので、`review:ui-ux` の Approve は待たず.*一時的.*#677/);
+    assert.match(pairExemptNote(["Gasho.GPUI", "Gasho.GPUI"]), /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので、`review:ui-ux` の Approve は待たず.*（一時的な扱いです。#677）。$/);
+  });
+  it("says Gasho.Installer is left out for good (#1065), and why each one is when both are", () => {
+    const installer = pairExemptNote(["Gasho.Installer"]);
+    assert.match(installer, /sub-issue がすべて Gasho\.Installer にあるので、`review:ui-ux` の Approve は待たず、`bump:\*` の流れで進めます（ずっとこの扱いです。画面を検証ステージで触れません。#1065）。$/);
+    assert.doesNotMatch(installer, /一時的|#677/);
+    assert.match(
+      pairExemptNote(["Gasho.Installer", "Gasho.GPUI", "Gasho.Installer"]),
+      /sub-issue がすべて Gasho\.GPUI・Gasho\.Installer にあるので.*（Gasho\.GPUI は一時的な扱いです。#677。Gasho\.Installer はずっとこの扱いです。画面を検証ステージで触れません。#1065）。$/,
+    );
   });
 });
 

@@ -9,8 +9,8 @@
 // `review:two-approvals` until #711; main.ts renames the label). Pull requests without `ui-ux` go on as before. No
 // GitHub here: main.ts does the reading and writing.
 //
-// For now (#677), a `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS does not wait for the approvals: its
-// pull request goes on by its bump:*, as one without `ui-ux` does.
+// A `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS (Gasho.GPUI for now, #677; Gasho.Installer for good,
+// #1065) does not wait for the approvals: its pull request goes on by its bump:*, as one without `ui-ux` does.
 //
 // Who counts: the people of the organization (OrgPeople), but those left out (leftOutOf, #887): the people assigned to
 // the parent, or with no one assigned, the one who opened it (no one when a bot did). When that leaves none of the
@@ -26,11 +26,11 @@
 // approved is handed to the steps after the bot's too (GITHUB_OUTPUT `approved`), for the staging stage (#614) to read.
 
 import type { Acceptance } from "./plan.ts";
-import { UI_UX_LABEL } from "../lib/epic-approval.ts";
+import { PAIR_EXEMPTIONS, type PairExemption, UI_UX_LABEL } from "../lib/epic-approval.ts";
 
-// Whether a parent is `ui-ux` and whether it is left out of the approvals (#677) are decided in scripts/lib/epic-approval.ts,
-// which the sub PR auto-merge reads too (#896): one place for both.
-export { UI_UX_LABEL, isUiUx, PAIR_EXEMPT_REPOS, isPairExempt } from "../lib/epic-approval.ts";
+// Whether a parent is `ui-ux` and whether it is left out of the approvals (#677, #1065) are decided in
+// scripts/lib/epic-approval.ts, which the sub PR auto-merge reads too (#896): one place for both.
+export { UI_UX_LABEL, isUiUx, PAIR_EXEMPTIONS, PAIR_EXEMPT_REPOS, isPairExempt, type PairExemption } from "../lib/epic-approval.ts";
 /** The approvals a `ui-ux` pull request waits for (two until #711). The texts are made from it. */
 export const NEEDED = 1;
 /**
@@ -50,9 +50,19 @@ export const FORMER_PAIR_LABELS: readonly string[] = ["review:two-approvals"];
 /** Whether the labels hold PAIR_LABEL, by its name now or one it had before. */
 export const hasPairLabel = (labels: string[]) => labels.some((l) => l === PAIR_LABEL.name || FORMER_PAIR_LABELS.includes(l));
 
-/** Why a `ui-ux` pull request does not wait for the approvals, for its body. */
-export function pairExemptNote(subRepos: string[]): string {
-  return `親の Issue に \`${UI_UX_LABEL}\` がありますが、sub-issue がすべて ${[...new Set(subRepos)].sort().join("・")} にあるので、\`${PAIR_LABEL.name}\` の Approve は待たず、\`bump:*\` の流れで進めます（一時的な扱いです。#677）。`;
+/** Why a repository is left out, in a few words: for now (#677) or for good (#1065). */
+const exemptWhy = (e: PairExemption) =>
+  e.temporary ? `一時的な扱いです。#${e.issue}` : `ずっとこの扱いです。画面を検証ステージで触れません。#${e.issue}`;
+
+/**
+ * Why a `ui-ux` pull request does not wait for the approvals, for its body: by the repositories of its sub-issues, each
+ * left out for now (Gasho.GPUI, #677) or for good (Gasho.Installer, #1065).
+ */
+export function pairExemptNote(subRepos: string[], exemptions: readonly PairExemption[] = PAIR_EXEMPTIONS): string {
+  const repos = [...new Set(subRepos)].sort();
+  const known = repos.map((repo) => exemptions.find((e) => e.repo === repo)).filter((e) => e !== undefined);
+  const why = known.length === 1 ? exemptWhy(known[0]) : known.map((e) => `${e.repo} は${exemptWhy(e)}`).join("。");
+  return `親の Issue に \`${UI_UX_LABEL}\` がありますが、sub-issue がすべて ${repos.join("・")} にあるので、\`${PAIR_LABEL.name}\` の Approve は待たず、\`bump:*\` の流れで進めます${why ? `（${why}）` : ""}。`;
 }
 
 /** Who opened the parent issue. */

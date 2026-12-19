@@ -9,8 +9,8 @@
 // (#866), so the rule that holds the sub PRs back does not change with no one looking. Tested in epic-approval.test.ts.
 //
 // - A `ui-ux` parent (#610, #619) waits for the approvals of the people of the organization (review:ui-ux), whatever its
-//   bump:*, unless its sub-issues are all in a repository left out for now (PAIR_EXEMPT_REPOS, #677): then it goes by its
-//   bump:*, as one without `ui-ux` does
+//   bump:*, unless its sub-issues are all in repositories left out of it (PAIR_EXEMPTIONS: Gasho.GPUI for now, #677,
+//   and Gasho.Installer for good, #1065): then it goes by its bump:*, as one without `ui-ux` does
 // - Otherwise bump:minor and bump:major wait for a code owner's approval (or the automatic review's, review:auto), and
 //   bump:patch does not. A parent with no bump:* waits too
 
@@ -19,13 +19,29 @@ export const UI_UX_LABEL = "ui-ux";
 
 export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LABEL);
 
+/** A repository left out of the approvals of the `ui-ux` review, and why (for the pull request's body, pairExemptNote). */
+export interface PairExemption {
+  repo: string;
+  /** For now, until the reviewers can try it out (Gasho.GPUI, #677), or for good (Gasho.Installer, #1065). */
+  temporary: boolean;
+  /** The issue that left it out. */
+  issue: number;
+}
+
 /**
- * The repositories left out of the approvals of the `ui-ux` review for now (#677). To go back to them for a repository,
- * delete its line: nothing else in the code changes with it.
+ * The repositories left out of the approvals of the `ui-ux` review: the staging stage (#614) does not show their
+ * changes, so the reviewers have nowhere to try them out. To go back to them for a repository, delete its line: nothing
+ * else in the code changes with it.
  */
-export const PAIR_EXEMPT_REPOS: readonly string[] = [
-  "Gasho.GPUI", // the staging stage (#614) does not show it, so the reviewers have nowhere to try it out
+export const PAIR_EXEMPTIONS: readonly PairExemption[] = [
+  // For now (#677): GPUI's app is not on the staging stage yet.
+  { repo: "Gasho.GPUI", temporary: true, issue: 677 },
+  // For good (#1065): an installer's screens run on the machine it installs on, never in the stage's browser.
+  { repo: "Gasho.Installer", temporary: false, issue: 1065 },
 ];
+
+/** The names of PAIR_EXEMPTIONS. */
+export const PAIR_EXEMPT_REPOS: readonly string[] = PAIR_EXEMPTIONS.map((e) => e.repo);
 
 /**
  * Whether a `ui-ux` parent is left out of the approvals: every sub-issue is in an exempt repository. Every one counts,

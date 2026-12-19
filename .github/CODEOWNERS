@@ -7,7 +7,8 @@
 # bot が読むのは、`*`・`/*`・`**` の行だけ（scripts/epic/plan.ts の parseCodeowners）。
 # 親の Issue に `ui-ux` がある Epic の PR は、この行を使わない。親の Issue に Assign された人（Assign が無ければ起票者）
 # 以外の Org の人 1 人の Approve を待ち、bot はその中から選んだ 1 人にレビューを依頼する（#619・#711・#887。
-# scripts/epic/pair.ts）。一時的にその Approve から外した親（#677）の PR は、`ui-ux` の無い PR と同じくこの行を使う。
+# scripts/epic/pair.ts）。その Approve から外した親（一時的に外した Gasho.GPUI の #677、ずっと外す Gasho.Installer の
+# #1065）の PR は、`ui-ux` の無い PR と同じくこの行を使う。
 * @4rna-y
 
 # Epic の PR が変えるファイル（submodule の gitlink と versions.json）には、owner を置かない（#301）。
@@ -22,4 +23,5 @@
 /Gasho.GPUI
 /Gasho.Plugins
 /Gasho.Senju
+/Gasho.Installer
 /versions.json

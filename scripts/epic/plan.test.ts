@@ -217,6 +217,11 @@ describe("targets", () => {
     const done = sub({ repo: "Gasho.Senju", number: 7, closer: { kind: "pull_request", number: 8, merged: true, baseRefName: "main", mergeCommit: "4".repeat(40), mergedAt: "2026-12-16T00:00:00Z" } });
     assert.deepEqual(targets([done], real), [{ path: "Gasho.Senju", repo: "Gasho.Senju", commit: "4".repeat(40), pr: 8, issues: [7] }]);
   });
+  it("moves Gasho.Installer by the .gitmodules of this repository (#1066)", () => {
+    const real = parseGitmodules(readFileSync(new URL("../../.gitmodules", import.meta.url), "utf8"));
+    const done = sub({ repo: "Gasho.Installer", number: 2, closer: { kind: "pull_request", number: 3, merged: true, baseRefName: "main", mergeCommit: "5".repeat(40), mergedAt: "2026-12-19T00:00:00Z" } });
+    assert.deepEqual(targets([done], real), [{ path: "Gasho.Installer", repo: "Gasho.Installer", commit: "5".repeat(40), pr: 3, issues: [2] }]);
+  });
 });
 
 describe("acceptance", () => {
@@ -423,9 +428,10 @@ describe("approval", () => {
     assert.deepEqual(parseCodeowners(text), ["4rna-y"]);
     const rules = text.split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
     const last = rules.findLastIndex((l) => l.split(/\s+/)[0] === "*");
-    // Every submodule of .gitmodules (Gasho.Senju since #784), so that a new one cannot be left out.
+    // Every submodule of .gitmodules (Gasho.Senju since #784, Gasho.Installer since #1066), so that a new one cannot be left out.
     const submodules = parseGitmodules(readFileSync(new URL("../../.gitmodules", import.meta.url), "utf8")).map((m) => `/${m.path}`);
     assert.ok(submodules.includes("/Gasho.Senju"));
+    assert.ok(submodules.includes("/Gasho.Installer"));
     for (const path of [...submodules, "/versions.json"]) {
       assert.ok(rules.indexOf(path) > last, `${path} has a line with no owner after the \`*\` line`);
     }

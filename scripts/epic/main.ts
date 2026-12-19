@@ -34,10 +34,10 @@
 // out (the parent's assignees, or with none its author; pair.ts, #887) for a review, chosen at random and kept in the body,
 // and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of the people not left out to approve what it holds
 // (as above, #745). The pull requests with enough approvals go to the
-// steps after this one through the step's output `approved` (for the staging stage, #614). For now, a `ui-ux` parent whose
-// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts, #677) goes on by its bump:* instead, as one without `ui-ux` does.
-// For every `ui-ux` parent (those of #677 too), the bot reads the bodies of the sub PRs on main and puts their screenshots
-// in the body (shots.ts, #811): while one has neither an image nor the line `画面の変更：なし`, `epic-acceptance` does
+// steps after this one through the step's output `approved` (for the staging stage, #614). A `ui-ux` parent whose
+// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts; Gasho.GPUI for now, #677, Gasho.Installer for good, #1065) goes on by
+// its bump:* instead, as one without `ui-ux` does. For every `ui-ux` parent (those left out too), the bot reads the
+// bodies of the sub PRs on main and puts their screenshots in the body (shots.ts, #811): while one has neither an image nor the line `画面の変更：なし`, `epic-acceptance` does
 // not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count. What it read is kept
 // in the body; it reads again when the head changes, and every run for the sub PRs that had neither.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
@@ -51,7 +51,7 @@
 // not, bump:patch or not, and says which reverts it waits for. The reverts are read once a run, for every parent, from
 // #894's sub-issues; what cannot be read fails the run before the status is written (fails closed).
 // A parent that waits for an approval (scripts/lib/epic-approval.ts approvalNeeded: bump:minor, bump:major, no bump:*,
-// or `ui-ux` but #677's) keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs'
+// or `ui-ux` but those left out, #677, #1065) keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs'
 // `epic-approved`, #896). Meanwhile its pull request points the submodules at the open sub PRs' heads, the top of each
 // repository's stack (premerge.ts, #897), and is marked ready and reviewed once every sub-issue is on main or has a sub PR
 // whose required checks passed. What it holds is the sub PRs' diffs then (content.ts diffKey), which Chusai taking main
@@ -670,7 +670,7 @@ async function takeOff(pr: Pull, label: string) {
 
 /**
  * Takes review:ui-ux (and its former names, #711) off a pull request that does not wait for its approvals and got no
- * lane (setLane takes it off otherwise): its parent is left out of them (#677) or has no `ui-ux` any more, and is
+ * lane (setLane takes it off otherwise): its parent is left out of them (#677, #1065) or has no `ui-ux` any more, and is
  * bump:patch or not all on main.
  */
 async function dropPairLabel(pr: Pull, dryRun: boolean) {
@@ -1263,7 +1263,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
 
   // bump:minor and bump:major: the review lane, once every sub-issue is on main (#216). A pull request opened just now
   // gets it on the next run (its CI starts one). A `ui-ux` parent is not routed: people approve it (#619), unless its
-  // sub-issues are all in a repository left out for now (#677): then it goes on as one without `ui-ux`.
+  // sub-issues are all in repositories left out (#677, #1065): then it goes on as one without `ui-ux`.
   // The parent's own sub PRs: those on main, and for a parent that waits for an approval, the open ones (#897)
   const own = ownPulls(subs, pre);
   const carry = headSha ? await carryOf(parentNumber, subs, own, subStatuses, headSha, open?.body) : undefined;
@@ -1287,7 +1287,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const current = sameContent(headSha ?? "", accepted, contentKeys);
   const pair = ripe && needsPair ? await pairOf(parent, open!, headSha!, current, dryRun) : undefined;
   const lane = ripe && !needsPair && need ? await reviewLane(parent, subs, bump, open!, headSha!, carry, own, diffs, dryRun) : undefined;
-  // A `ui-ux` parent (one left out by #677 too): the screenshots of its sub PRs on main (#811), and of the open ones of
+  // A `ui-ux` parent (one left out by #677 or #1065 too): the screenshots of its sub PRs on main (#811), and of the open ones of
   // a parent that waits for an approval (#897)
   const shots = headSha && isUiUx(labels) ? await shotsOf(tag, own, headSha, open?.body) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);

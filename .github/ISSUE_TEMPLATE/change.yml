@@ -84,6 +84,7 @@ body:
         - Gasho.GPUI（GPUI のネイティブアプリ）
         - Gasho.Plugins（プラグイン）
         - Gasho.Senju（GUI の機械に常駐する gasho-senju）
+        - Gasho.Installer（GUI のインストーラー）
   - type: textarea
     id: constraints
     attributes:
