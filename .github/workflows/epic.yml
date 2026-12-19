@@ -44,6 +44,7 @@
 # - `ui-ux` の親（外したリポジトリだけの親も）では、sub-issue を閉じて main に入った sub PR の本文を読み、PR の本文の
 #   「スクリーンショット」に sub PR ごとの画像を並べる（#809・#811。中身は scripts/epic/shots.ts）。画像（`![...](...)` か
 #   `<img ...>`）も `画面の変更：なし` の行も無い sub PR があると、Approve などがそろっても `epic-acceptance` を通さない。
+#   Gasho.Installer の sub PR には求めない（#1084。shots.ts の SHOTS_EXEMPT_REPOS）。画像があれば同じに並べる。
 #   not planned の sub-issue と、決まり（shots.ts）が main に入る前に main に入った sub PR は数えない。読んだ中身は本文に
 #   残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）読み直す。そろったら head が変わったときだけ読む
 # - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの、`ui-ux` のもの。判定は scripts/lib/epic-approval.ts）

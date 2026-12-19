@@ -9,6 +9,10 @@
 // SHOTS_HEADING of the Epic pull request's body, and does not pass `epic-acceptance` while any of them has neither. The
 // other conditions (the approvals, the review lanes) stand as they are. Parents without `ui-ux` go on as before.
 //
+// The sub PRs of SHOTS_EXEMPT_REPOS (Gasho.Installer, #1084) are not asked for either: one with neither does not stop
+// `epic-acceptance`, and is not read again every run for it; its images, if any, are shown as the others' are. This is
+// not PAIR_EXEMPT_REPOS (Gasho.GPUI is there for now, and its sub PRs are asked for as before).
+//
 // Sub PRs merged before the rule came into main do not count (so the open `ui-ux` pull requests are not stopped by it):
 // the rule came in with the first commit on main that has SHOTS_FILE, and main.ts reads its date (sinceOf).
 //
@@ -28,6 +32,11 @@ export const SHOTS_FILE = "scripts/epic/shots.ts";
 export const SHOTS_HEADING = "## スクリーンショット";
 /** The images shown per sub PR at most; the rest are counted and left in the sub PR's body. */
 export const MAX_SHOWN = 10;
+/** The repositories whose sub PRs are not asked for an image or NO_CHANGE (#1084). Kept here, not in scripts/lib (#866). */
+export const SHOTS_EXEMPT_REPOS: readonly string[] = ["Gasho.Installer"];
+
+/** Whether a sub PR of the repository is not asked for an image or NO_CHANGE. */
+export const isShotsExempt = (repo: string) => SHOTS_EXEMPT_REPOS.includes(repo);
 
 /** An image as the bot shows it again: an https URL, and the alt text and width it had. */
 export interface Shot {
@@ -109,6 +118,9 @@ export interface ShotPull extends BodyShots {
 
 export const hasShots = (p: BodyShots) => p.count > 0 || p.none;
 
+/** Whether a sub PR asks for nothing more: it has an image or NO_CHANGE, or it is not asked for them (#1084). */
+const settled = (p: ShotPull) => hasShots(p) || isShotsExempt(p.repo);
+
 /** A sub PR on main: its repository, number, merge commit and when it merged. */
 export interface DonePull {
   repo: string;
@@ -163,19 +175,20 @@ export function parseShotsState(body: string | null | undefined): ShotsState | u
 
 /**
  * Which counted sub PRs to read now, and what is kept from the last run. With the same head and the same counted sub
- * PRs, only those that had neither an image nor NO_CHANGE are read again (a body can be edited after the merge); once
- * every one has, nothing is read until the head changes. Otherwise, every counted one is read.
+ * PRs, only those that had neither an image nor NO_CHANGE are read again (a body can be edited after the merge), but not
+ * those of SHOTS_EXEMPT_REPOS (nothing waits for them); once every one has, nothing is read until the head changes.
+ * Otherwise, every counted one is read.
  */
 export function toRead<P extends { repo: string; number: number }>(prev: ShotsState | undefined, head: string, key: string, counted: P[]): { read: P[]; kept: ShotPull[] } {
   if (!prev || prev.head !== head || prev.key !== key) return { read: counted, kept: [] };
   const had = (p: P) => prev.pulls.find((q) => q.repo === p.repo && q.number === p.number);
   const read = counted.filter((p) => {
     const h = had(p);
-    return !h || !hasShots(h);
+    return !h || !settled(h);
   });
   const kept = counted.flatMap((p) => {
     const h = had(p);
-    return h && hasShots(h) ? [h] : [];
+    return h && settled(h) ? [h] : [];
   });
   return { read, kept };
 }
@@ -207,7 +220,8 @@ export function merged<P extends { repo: string; number: number }>(counted: P[],
   });
 }
 
-export const missingOf = (s: ShotsState) => s.pulls.filter((p) => !hasShots(p));
+/** The counted sub PRs that stop `epic-acceptance`: neither an image nor NO_CHANGE, and not of SHOTS_EXEMPT_REPOS. */
+export const missingOf = (s: ShotsState) => s.pulls.filter((p) => !settled(p));
 
 const ref = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`;
 const link = (p: { repo: string; number: number }) => `${OWNER}/${p.repo}#${p.number}`;
@@ -250,6 +264,7 @@ export function shotsSection(s: ShotsState, before: { repo: string; number: numb
       if (p.none) lines.push("", `本文に \`${NO_CHANGE}\` の行もあります。`);
     } else if (p.count > 0) lines.push(`本文に画像が ${p.count} 枚あります（https でないので、ここには出しません）。`);
     else if (p.none) lines.push(NO_CHANGE);
+    else if (isShotsExempt(p.repo)) lines.push(`画像も \`${NO_CHANGE}\` もありません。${p.repo} の sub PR には求めないので、\`epic-acceptance\` は止めません（#1084）。`);
     else lines.push(`**画像も \`${NO_CHANGE}\` もありません。** ${link(p)} の本文に、スクリーンショット（\`![説明](URL)\` か \`<img>\`）か、画面を変えないなら \`${NO_CHANGE}\` の行を書いてください。`);
   }
   if (before.length > 0) lines.push("", `この決まりが main に入る前に main に入ったので、数えない sub PR：${before.map(link).join("・")}`);
