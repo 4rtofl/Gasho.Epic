@@ -384,13 +384,13 @@ export function prBody(
   lane?: LaneText,
   /** A `ui-ux` parent's pull request (pair.ts, #619): NEEDED people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
   pair?: { section?: string },
-  /** Why a `ui-ux` parent's pull request does not wait for the approvals (pairExemptNote in pair.ts, #677). */
+  /** Why a `ui-ux` parent's pull request does not wait for the approvals (pairExemptNote in pair.ts, #677, #1065). */
   pairExempt?: string,
   /** The hidden table of the heads and the keys of their content (contentComment in content.ts, #745). */
   content?: string,
   /** What goes into the gitlink with it (carry.ts, #239). */
   carry?: CarryText,
-  /** A `ui-ux` parent's section of the sub PRs' screenshots (shots.ts, #811), with the parents left out by #677 too. */
+  /** A `ui-ux` parent's section of the sub PRs' screenshots (shots.ts, #811), with the parents left out by #677 and #1065 too. */
   shots?: { section: string },
   /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
   premerge?: PremergeText,

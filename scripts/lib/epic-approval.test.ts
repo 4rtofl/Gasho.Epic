@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { approvalNeeded, bumpOf, isPairExempt, needsApproval, needsPair } from "./epic-approval.ts";
+import { PAIR_EXEMPTIONS, PAIR_EXEMPT_REPOS, approvalNeeded, bumpOf, isPairExempt, needsApproval, needsPair } from "./epic-approval.ts";
 
 const parent = (labels: string[], subRepos = ["Gasho.Hub"], total = subRepos.length) => ({ labels, subRepos, total });
 
@@ -26,6 +26,18 @@ describe("approvalNeeded", () => {
     assert.equal(approvalNeeded(parent(["bump:minor", "ui-ux"], ["Gasho.GPUI"])), true);
     assert.equal(needsPair(parent(["bump:minor", "ui-ux"], ["Gasho.GPUI"])), false);
   });
+  it("goes by the bump:* for a ui-ux parent whose sub-issues are all in Gasho.Installer, or in it and Gasho.GPUI (#1065)", () => {
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Installer"])), false);
+    assert.equal(needsPair(parent(["bump:patch", "ui-ux"], ["Gasho.Installer", "Gasho.Installer"])), false);
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Installer", "Gasho.GPUI"])), false);
+    assert.equal(approvalNeeded(parent(["bump:minor", "ui-ux"], ["Gasho.Installer"])), true);
+    assert.equal(needsPair(parent(["bump:minor", "ui-ux"], ["Gasho.Installer", "Gasho.GPUI"])), false);
+  });
+  it("waits for a ui-ux parent of Gasho.Installer with a sub-issue in Gasho.Web (#1065)", () => {
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Installer", "Gasho.Web"])), true);
+    assert.equal(needsPair(parent(["bump:patch", "ui-ux"], ["Gasho.Installer", "Gasho.Web"])), true);
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Installer"], 2)), true);
+  });
   it("does not leave out a ui-ux parent with a sub-issue elsewhere or not all of them read", () => {
     assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.GPUI", "Gasho.Web"])), true);
     assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.GPUI"], 2)), true);
@@ -42,6 +54,10 @@ describe("the parts", () => {
   it("needsApproval is all but patch", () => {
     assert.equal(needsApproval("patch"), false);
     assert.equal(needsApproval(undefined), true);
+  });
+  it("leaves out Gasho.GPUI for now and Gasho.Installer for good", () => {
+    assert.deepEqual(PAIR_EXEMPT_REPOS, PAIR_EXEMPTIONS.map((e) => e.repo));
+    assert.deepEqual(PAIR_EXEMPTIONS.map((e) => [e.repo, e.temporary, e.issue]), [["Gasho.GPUI", true, 677], ["Gasho.Installer", false, 1065]]);
   });
   it("isPairExempt needs every sub-issue read and exempt", () => {
     assert.equal(isPairExempt(["Gasho.GPUI"], 1), true);

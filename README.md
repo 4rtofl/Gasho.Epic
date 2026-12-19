@@ -19,6 +19,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 | `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
 | `Gasho.Plugins` | [4rtofl/Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins) | Gasho のプラグイン |
 | `Gasho.Senju` | [4rtofl/Gasho.Senju](https://github.com/4rtofl/Gasho.Senju) | GUI の機械に常駐する gasho-senju（画面を撮り、入力を送る） |
+| `Gasho.Installer` | [4rtofl/Gasho.Installer](https://github.com/4rtofl/Gasho.Installer) | GUI のインストーラー |
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
@@ -32,7 +33,7 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 ## 貢献する
 
-Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。8 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
+Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。9 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。この README には、構成と、bot の動きと入れ方を書きます。
 
 bot の動き（Issue のラベル、自動マージ、Epic の PR の振り分けと自動レビュー、リリースとチャネルなど）を変えたときは、CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
 
@@ -130,7 +131,7 @@ Feature の Issue には `beta` が付きます。その sub-issue には、立�
 
 承認の要る Epic の sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（#894・#896）。main には承認済みのものしか無くなるので、15 分ごとのリリースに承認前の中身が出ません。
 
-- 承認の要る Epic は、Epic の PR が承認を求めるものです：親の Issue が `bump:minor`・`bump:major`（`bump:*` が無いものも）か、`ui-ux` のもの。`ui-ux` でも sub-issue がすべて Gasho.GPUI にある親は、`bump:*` で決めます（#677）。判定は [`scripts/lib/epic-approval.ts`](scripts/lib/epic-approval.ts) の 1 か所にあり、Epic の bot も同じものを使います
+- 承認の要る Epic は、Epic の PR が承認を求めるものです：親の Issue が `bump:minor`・`bump:major`（`bump:*` が無いものも）か、`ui-ux` のもの。`ui-ux` でも sub-issue がすべて Gasho.GPUI か Gasho.Installer にある親は、`bump:*` で決めます（#677・#1065）。判定は [`scripts/lib/epic-approval.ts`](scripts/lib/epic-approval.ts) の 1 か所にあり、Epic の bot も同じものを使います
 - bot（Gasho Triage）は、PR が動くたびに、PR の head にコミットのステータス `epic-approved` を付けます
   - 承認の要る Epic の sub PR（閉じる Issue のどれかの親が、承認の要る Epic のもの）：pending（「Epic の PR #N の承認を待つ」）。必須のチェックが通っても、自動マージを有効にしません。bot が前に有効にした自動マージは外します。新しく pending を付けたとき（Chusai が main を取り込んで head が変わったときなど）は、Gasho.Epic に `sub-issue-changed` を送り、Epic の bot を待たせずに動かします
   - それ以外の PR（承認の要らない Epic の sub PR、sub PR でない PR）：すぐ success（「Epic の PR の承認は要らない」）。自動マージは今までどおりです
@@ -225,14 +226,14 @@ submodule は、追加したときや最後に更新したときのコミット�
 - bot は、sub PR の Assignee を、Epic の PR の Assignee に足します（[#1029](https://github.com/4rtofl/Gasho.Epic/issues/1029)。`scripts/epic/main.ts` の `assignSubPullPeople`）。足すのは、main に入った sub PR と、承認の要る Epic では、PR が指すマージ前の sub PR（Draft を除く）の Assignee です。動くたびに読み直し、まだ入っていない人だけを足します。外すことはしないので、人が付けた Assignee は残ります。Epic の PR の Assignee は、`ui-ux` の Approve から除く人（親の Issue の Assignee。#887）には入りません
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
-- sub-issue がすべて main に入ると（承認の要る Epic では、sub-issue のすべてに、必須のチェックが通った sub PR がそろうと）、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI にある親は、一時的に外しています。#677）。無ければ、親の `bump:*` で分かれます
+- sub-issue がすべて main に入ると（承認の要る Epic では、sub-issue のすべてに、必須のチェックが通った sub PR がそろうと）、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI か Gasho.Installer にある親は外しています。#677・#1065）。無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot が、決まった規則で `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分けます（下の「Epic の PR のレビューの振り分け」）
     - `review:human`：bot が [`.github/CODEOWNERS`](.github/CODEOWNERS) の人にレビューを依頼します。`epic-acceptance` は、今の中身に CODEOWNERS の人の Approve が付くまで通りません。Approve が付くとマージされます。main が進んで bot がコミットを作り直しても、中身（sub PR ごとの差分の組。#897 より前は、main に入った sub PR と、それぞれのマージのコミットの組）が同じなら、前の Approve を数えます。中身が変わったら、Approve し直します（#745）。Changes requested を付けると、その人が Approve し直すまで通りません
     - `review:auto`：bot が Claude で軽くレビューし、approve なら `epic-acceptance` が通ってマージされます。ただし、自動の側を有効にするまでは（試しに並べて走らせる間は）、`review:human` と同じく CODEOWNERS の Approve を待ちます
   - どの場合も、承認前のまま main に入り、そのあと revert した sub PR を、その revert なしで一緒に運ぶあいだは、承認があっても、`bump:patch` でも、`epic-acceptance` は通りません（#899。下の「一緒に出るほかの変更」）。ほかの Epic の sub PR を運ぶことでは待ちません
 - `ui-ux` の無い PR のレビューの依頼は、人のレビューが要るとき（`review:human`、自動レビューが人に回したとき、自動の側を有効にするまでの `review:auto`）だけ、bot が出します（`scripts/epic/lane.ts` の `asksOwners`）。自動の側が有効な `review:auto` と、`bump:patch` では、依頼は届きません
-- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（7 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
+- GitHub は、`.github/CODEOWNERS` があると、Draft が外れた PR で、変わったファイルの owner に自動でレビューを依頼します（PR を出した本人には依頼しません）。Epic の PR は bot が出すので、そのままでは `review:auto` でも `*` の行の人に依頼が届きます。そこで CODEOWNERS では、Epic の PR が変えるファイル（8 つの submodule の gitlink と `versions.json`）に owner を置かない行を、`*` の行より後ろに置いています（#301）。GitHub は最後に当てはまった行を使い、owner の無いファイルには依頼を出しません。bot が読むのは `*`・`/*`・`**` の行だけ（`scripts/epic/plan.ts` の `parseCodeowners`）なので、依頼先と承認する人は変わりません。Epic の PR が変えるファイルが増えたら、この行も足します
 - 自動マージは、Draft を外したあと、bot が Gasho Epic の App で有効にします（squash。切れていれば、動くたびに有効にし直します。#81）。チェックがもう通っていれば、すぐにマージします。人が自動マージを有効にしてあれば、そのままにします。この bot が、人が見ずにマージするのは、bot が作った `epic/` のブランチの PR だけです。Gasho.Epic の sub PR は、上の「sub PR の自動マージ」でマージされます（#866）。ほかの PR は、今までどおり人がマージします
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にせず、有効になっていれば外します。外すと、bot が次に動いたときに（すぐに動きます）、Draft を外し、自動マージを有効にし直します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは、PR を閉じます（bot は開き直しません）
 - `epic/<親の番号>` のブランチは bot が作り直すので、手で push しません
@@ -257,7 +258,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - Chusai が main を取り込むと sub PR の head が変わり、sub PR の bot が pending を付けて Epic の bot を動かします。bot は submodule を新しい head に向け直し、中身が同じなら、承認済みの sub PR に、また success を付けます
 - sub PR の head が、main の gitlink が指すコミットを含まない（sub PR を作ったあとに、ほかの Epic で gitlink が進んだ）ときも、submodule はその head を指し、本文にそう出します。マージのときは、両方を含む main のマージのコミットに進めます
 - sub PR を main に入れるトークン（`SUB_PR_TOKEN`。Gasho Triage の App の Commit statuses・Contents・Pull requests の書き込み）が作れないとき、また App に権限が無くて書き込みが 403 などで断られたときは、bot は sub PR を main に入れず、承認済みの Epic の PR の本文（「マージ」の節）と `epic-acceptance` に、どの sub PR の何を待っているかを出して待ちます。直ると、次に動いたとき（10 分ごとの見直しでも）に続けます
-- 承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの、sub-issue がすべて Gasho.GPUI にある `bump:patch`）は、今までどおり、sub PR が main に入ってから進めます
+- 承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの、sub-issue がすべて Gasho.GPUI か Gasho.Installer にある `bump:patch`）は、今までどおり、sub PR が main に入ってから進めます
 - 新しい形の Epic の sub PR は、承認まで main に入らないので、後続の Epic の PR は、運ぶもので待ちません（運ぶものの待ちと、code owner のラベルで先に出す形は、#899 で消しました）。新しい形の前に承認前のまま main に入った sub PR は revert して出し直し、revert なしでそれを運ぶ Epic の PR だけを止めます（下の「一緒に出るほかの変更」）。運ぶものを数えるときも、自分の開いている sub PR のコミット（Chusai の取り込みのマージのコミットも）は数えません
 - 手元では `GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>` で、指すコミット・そろい方・付ける `epic-approved`（`would set epic-approved of …`）が見られます（何も書き換えません）
 
@@ -283,21 +284,24 @@ submodule は、追加したときや最後に更新したときのコミット�
 - Approve がそろったかは、ほかの処理から読めます。PR の本文の隠しコメント `<!-- gasho-epic-two-approvals {"head":…,"approved":…,"by":[…],"reviewer":…} -->`（`scripts/epic/pair.ts` の `parsePairState`。`head` が PR の今の head と同じときだけ当てにします。`reviewer` は bot がレビューを依頼する人で、#887 より前の本文には無く、sub-issue がすべて main に入る前にも無いことがあります）と、`epic.yml` の job `epic` の出力 `approved`（その実行で Approve がそろった PR の `[{pr, parent, head, by}]`）です。検証ステージの破棄（#614）が読みます。隠しコメントの名前と出力の名前は、2 人を待っていたころのままにしています（#711）
 - 親の Issue に `ui-ux` を付け外しすると、bot がすぐにその親を作り直します。外すと、`review:ui-ux` も外れ、`bump:*` の今までの流れに戻ります（出したレビューの依頼は、PR に残ります）
 
-#### UI/UX のレビューから一時的に外しているリポジトリ
+#### UI/UX のレビューから外しているリポジトリ
 
-sub-issue がすべて Gasho.GPUI にある親は、`ui-ux` があっても、`review:ui-ux` の Approve を待ちません（#677）。Gasho.GPUI の変更は検証ステージに上がらず、レビューする人が触って確かめる場が無いためです。一時的な扱いです。
+sub-issue がすべて Gasho.GPUI か Gasho.Installer（またはその両方）にある親は、`ui-ux` があっても、`review:ui-ux` の Approve を待ちません。どちらも変更が検証ステージに上がらず、レビューする人が触って確かめる場が無いためです。
 
-- Epic の PR は、`ui-ux` の無い PR と同じに、親の `bump:*` で進みます。`bump:patch` は、必須のチェックが通ると人が見ずにマージされ、`bump:minor`・`bump:major` は、下の「Epic の PR のレビューの振り分け」に入ります。PR の本文の「マージ」に、Approve を待たない理由を出します
+- Gasho.GPUI：一時的な扱いです（#677）
+- Gasho.Installer：ずっとの扱いです（#1065）。インストーラーの画面は、インストールする機械の上で動き、検証ステージで触れません
+
+- Epic の PR は、`ui-ux` の無い PR と同じに、親の `bump:*` で進みます。`bump:patch` は、必須のチェックが通ると人が見ずにマージされ、`bump:minor`・`bump:major` は、下の「Epic の PR のレビューの振り分け」に入ります。PR の本文の「マージ」に、Approve を待たない理由を、外したリポジトリごとに出します（一時的な扱いか、ずっとの扱いか。`scripts/epic/pair.ts` の `pairExemptNote`）
 - 外すのは、sub-issue が 1 つ以上あり、開いているものも閉じたものも、すべて一覧のリポジトリにあるときだけです。ほかのリポジトリの sub-issue が 1 つでもあれば（not planned で閉じたものも）、`review:ui-ux` の Approve を待ちます。sub-issue をすべて読めなかったときも外しません
 - もう付いている `review:ui-ux`（と古い `review:two-approvals`）は、bot が次に見直したときに外します。出したレビューの依頼は取り下げないので、PR に残ります
 - 検証ステージの対象と、ラベル `ui-ux` の付け方は変わりません
-- 外すリポジトリの一覧は、[`scripts/epic/pair.ts`](scripts/epic/pair.ts) の `PAIR_EXEMPT_REPOS` です。元に戻すには、`"Gasho.GPUI"` の行を消します。開いている PR も、bot が次に見直したときに `review:ui-ux` の Approve を待つ形に戻ります。あわせて、この節と、CONTRIBUTING.md の「流れ」の図・「変更の大きさと UI/UX の変更」・「Epic の PR」を直します
+- 外すリポジトリの一覧は、[`scripts/lib/epic-approval.ts`](scripts/lib/epic-approval.ts) の `PAIR_EXEMPTIONS` です（一時的か、と元の Issue も書きます。名前だけの一覧は `PAIR_EXEMPT_REPOS`）。Gasho.GPUI を元に戻すには、その行を消します。開いている PR も、bot が次に見直したときに `review:ui-ux` の Approve を待つ形に戻ります。あわせて、この節と、CONTRIBUTING.md の「流れ」の図・「変更の大きさと UI/UX の変更」・「Epic の PR」を直します
 
 #### sub PR のスクリーンショット
 
 親の Issue に `ui-ux` がある Epic の PR は、sub PR の本文のスクリーンショットをそろえてから通します（#809・#811。中身は [`scripts/epic/shots.ts`](scripts/epic/shots.ts)）。どの画面がどう変わったかを、レビューする人が PR を開いてすぐに見られるようにするためです。検証ステージに上がらない Gasho.GPUI・Gasho.Mobile の画面も、これで見られます。
 
-- 対象は、`ui-ux` のある親のすべての Epic の PR です。上の、sub-issue がすべて Gasho.GPUI にある親（`review:ui-ux` の Approve を待たない親）も入ります。`ui-ux` の無い親は、今までと変わりません
+- 対象は、`ui-ux` のある親のすべての Epic の PR です。上の、sub-issue がすべて Gasho.GPUI か Gasho.Installer にある親（`review:ui-ux` の Approve を待たない親）も入ります。`ui-ux` の無い親は、今までと変わりません
 - 画面を変えた sub PR は、本文に画像（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR は、本文に `画面の変更：なし` の行を書きます（`画面の変更: なし`・`- 画面の変更：なし`・`` `画面の変更：なし` `` のような書き方も読みます）。コードブロック・`` ` `` の中・HTML のコメントの中は読みません
 - bot が読むのは、sub-issue を閉じて main に入った sub PR と、承認の要る Epic（上の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）のマージ前の sub PR です（#897）。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。決まりが入った時刻は、`scripts/epic/shots.ts` が入った main のいちばん古いコミット（`SHOTS_FILE` を変えた直近 100 件のうち）の日時で、bot が 1 回の実行で 1 度だけ読みます。それより前にマージされた sub PR は、節に「数えない sub PR」として名前だけ出ます
 - PR の本文の節「スクリーンショット」に、sub PR ごとの画像を並べます。bot は、https の画像だけを、URL・alt・width を取り出して `<img>` に書き直して出します（1 つの sub PR につき 10 枚まで。ほかは枚数だけ出します）。画像の中身（本当にその画面か、新しいか）は見ません。見るのはレビューする人です
@@ -327,7 +331,7 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの
 
 ### Epic の PR のレビューの振り分け
 
-親の Issue に `ui-ux` の無い（または、一時的に `review:ui-ux` の Approve から外している。#677）、`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けず、必須のチェックが通ると自動でマージされます（revert した sub PR を revert なしで運ぶあいだは待ちます。下の「一緒に出るほかの変更」）。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
+親の Issue に `ui-ux` の無い（または、`review:ui-ux` の Approve から外している。#677・#1065）、`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けず、必須のチェックが通ると自動でマージされます（revert した sub PR を revert なしで運ぶあいだは待ちます。下の「一緒に出るほかの変更」）。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
 
 1. 必須の条件（H1〜H12）に 1 つでも当たれば、人のレビュー
 2. 当たらなければ、点数（S1〜S18）を足し、**5 点以上なら人のレビュー**、4 点以下なら自動レビュー
@@ -432,7 +436,7 @@ bot には、次を用意します。
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みは、App がマージした PR の `Closes #<親の番号>` で親の Issue を閉じるために要ります（GitHub は、マージした App に Issues の書き込みが無いと閉じません。#102）
    - Organization permissions：Members は Read-only。`ui-ux` の Epic の PR の「Org の人」を、公開していないメンバーも含めて Org のメンバーの一覧から決めるために要ります（#644。上の「UI/UX の変更がある Epic の PR」）。あとから足したときは、Org 4rtofl の設定の GitHub Apps で、Gasho Epic のインストールの権限の更新を承認するまで効きません。無いあいだは、collaborators の読み方に戻り、そう知らせます。`epic.yml` は、Members の読み取りだけのトークンを、ほかのトークンと分けて作ります（権限の無いトークンは作られないので、その段は失敗しても止めません）
-   - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Senju
+   - 入れるリポジトリ：Gasho.Epic と、sub-issue を読む Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Senju・Gasho.Installer
    - Webhook は使わない
 2. このリポジトリの secret の `EPIC_APP_PRIVATE_KEY`（Gasho Epic の秘密鍵）。App の Client ID は、`epic.yml` に書きます（秘密ではありません）
 3. リポジトリの設定の「Allow auto-merge」
