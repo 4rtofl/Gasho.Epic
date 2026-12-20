@@ -59,7 +59,7 @@ async function api(request: Request, env: Env, pr: number | undefined, action?: 
 
 /** This billing period's cost, or why it is not shown. Never throws: the rest of the dashboard works without it. */
 async function costView(env: Env, now: number): Promise<admin.CostView> {
-  if (!env.CF_ANALYTICS_TOKEN) return { kind: "missing", message: "分析 API の鍵（Worker の secret CF_ANALYTICS_TOKEN）が無いので、費用は出せません（README の「検証ステージ」）。" };
+  if (!env.CF_ANALYTICS_TOKEN) return { kind: "missing", message: "分析 API の鍵（Worker の secret CF_ANALYTICS_TOKEN）が無いので、費用は出せません（docs/staging.md）。" };
   if (!/^[0-9a-f]{32}$/.test(env.CF_ACCOUNT_ID ?? "")) return { kind: "missing", message: "アカウントの ID（CF_ACCOUNT_ID）が無いので、費用は出せません。Staging deploy が入れます。" };
   try {
     const c = await costs.costs({
