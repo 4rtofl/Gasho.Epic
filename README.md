@@ -225,6 +225,7 @@ submodule は、追加したときや最後に更新したときのコミット�
 - bot は、`epic/<親の番号>` に、submodule をその PR のマージのコミットに進めるコミットを置きます。同じリポジトリに sub-issue が 2 つ以上あれば、最後に入ったコミットを指します。承認の要る Epic では、承認までは、マージ前の sub PR の head を指します（下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）
 - bot は、sub PR の Assignee を、Epic の PR の Assignee に足します（[#1029](https://github.com/4rtofl/Gasho.Epic/issues/1029)。`scripts/epic/main.ts` の `assignSubPullPeople`）。足すのは、main に入った sub PR と、承認の要る Epic では、PR が指すマージ前の sub PR（Draft を除く）の Assignee です。動くたびに読み直し、まだ入っていない人だけを足します。外すことはしないので、人が付けた Assignee は残ります。Epic の PR の Assignee は、`ui-ux` の Approve から除く人（親の Issue の Assignee。#887）には入りません
 - PR のステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main のルールセットが `epic-acceptance` を求めるので、通るまでマージできません。`epic/` 以外のブランチの PR には、CI が終わったあとに、bot が `epic-acceptance` を success で付けます
+- bot は、どの親でも、sub PR の本文の「完了の条件と試験」を、閉じる sub-issue の「完了の条件」と比べます（#1105・#1107）。足りない sub PR があるあいだは `epic-acceptance` を通さず、そろったら Epic の PR の本文に、sub PR ごとの条件と試験の対応を並べます（下の「[sub PR の完了の条件と試験](#sub-pr-の完了の条件と試験)」）
 - sub-issue は、各リポジトリの PR に `Closes 4rtofl/Gasho.Hub#1` のように書いて閉じます。main に入った PR なしで閉じた sub-issue（手で閉じた・main に直接 push したコミットで閉じた・duplicate で閉じた）があると、`epic-acceptance` は通りません。やめた作業は not planned で閉じます
 - sub-issue がすべて main に入ると（承認の要る Epic では、sub-issue のすべてに、必須のチェックが通った sub PR がそろうと）、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve を待ちます（下の「UI/UX の変更がある Epic の PR」。sub-issue がすべて Gasho.GPUI か Gasho.Installer にある親は外しています。#677・#1065）。無ければ、親の `bump:*` で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされます
@@ -330,6 +331,24 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの
 - `screenshots` が無ければ、最初の push で作ります。ほかの人が同時に push していたら（ref が先に進んだ・ブランチが先に作られた）、取り直してやり直します（5 回まで）。ref は fast-forward でしか進めません
 - 古い画像の片付けは、まだ決めていません
 
+### sub PR の完了の条件と試験
+
+Epic の PR は、sub PR の本文に、完了の条件と試験の対応がそろってから通します（#1105・#1107。中身は [`scripts/epic/tests-map.ts`](scripts/epic/tests-map.ts)）。条件と試験の対応を残し、レビューする人と自動レビューが、条件ごとに何で確かめたかを 1 か所で見られるようにするためです。`bump:patch` で `ui-ux` の無い親は、人が見ずにマージされるので、ふるまいを守るのは試験だけです。
+
+- 対象は、bot が Epic の PR を開くすべての親です。`ui-ux` の有無も `bump:*` も問いません。sub-issue がすべて Gasho.Epic にある親は、bot が Epic の PR を閉じるので、対象外です
+- sub PR は、本文に `## 完了の条件と試験` の節を書きます。閉じる sub-issue の `## 完了の条件` を同じ番号で、番号を付けた箇条書きで並べ、それぞれの下に `試験：`（確かめる試験のファイルと名前）か `試験にしない：`（わけと確かめ方）の行を書きます（書き方は CONTRIBUTING.md の「[PR の本文](CONTRIBUTING.md#pr-の本文)」）。`- 試験：`・`**試験**:` のような書き方も読みます。`試験：` の後ろが空の行は、無いものと数えます。コードブロック・`` ` `` の中・HTML のコメントの中は読みません
+- bot が読むのは、スクリーンショットと同じ sub PR（sub-issue を閉じて main に入った sub PR と、承認の要る Epic のマージ前の sub PR）と、それが閉じる sub-issue の本文です。sub-issue の `## 完了の条件` の項目は、`-` の箇条書きでも番号付きでも数えます（字下げした下の項目は数えません）。sub-issue を 2 つ以上閉じる sub PR は、その全部の項目の数と比べます。sub-issue に `## 完了の条件` の節が無ければ、0 と数え、節にそう出します
+- 次のどれかに当たる sub PR が 1 つでもあると、sub-issue がすべてそろっても、`epic-acceptance` は failure になり、説明に「完了の条件と試験の足りない sub PR がある」とその sub PR が出ます。Approve・スクリーンショットなど、ほかの条件はそのままで、そろっていても通りません
+  - `## 完了の条件と試験` の節が無い（節には、そのことと直し方が出ます）
+  - 番号付きの項目の数が、閉じる sub-issue の完了の条件の数と合わない（節には、両方の数が出ます）
+  - `試験：` も `試験にしない：` も無い項目がある（節には、その項目の番号が出ます）
+- そろったら、PR の本文の節「完了の条件と試験」に、sub PR ごとの条件と試験の対応を並べます。条件は 120 字、試験の行は 200 字で切ります。本文が長くなりすぎないよう、並べる項目は全部の sub PR で 1 万字までにし、超えた sub PR は「sub PR の本文で見てください」と出します（GitHub の本文の上限は 65,536 字）。HTML は書き直し、`@` のメンションは知らせないようにして出します
+- この決まりが main に入る前に開いた sub PR は数えません（今進んでいる Epic の PR を止めないため）。スクリーンショットはマージの時刻で比べますが、こちらは sub PR を開いた時刻（`createdAt`）で比べます。決まりが入った時刻は、`scripts/epic/tests-map.ts` が入った main のいちばん古いコミット（`TESTS_FILE` を変えた直近 100 件のうち）の日時です。数えない sub PR は、節に名前だけ出ます
+- 読み直しは、スクリーンショットと同じです。bot は、読んだ中身を PR の本文の隠しコメント `<!-- gasho-epic-tests {...} -->` に残し、足りない sub PR があるあいだは、作り直すたびに（10 分ごとの見直しでも）その sub PR と sub-issue の本文を読み直します。直すと、次の作り直しで止めが外れます。すべてそろったら、head か sub PR が変わったときだけ読み直します。読むのは GraphQL の 1 回です
+- 試験の名前が本当にあるか、その試験が条件を確かめているか、試験が実装より先に書かれ、先に落ちたかは、bot は見ません。条件を確かめているかは、自動レビュー（観点「完了の条件」）とレビューする人が見ます
+- sub PR の必須のチェックと、各リポジトリのルールセットは変えません。止めるのは Epic の PR だけです
+- 決まりが入る前の Epic の PR を手元で見るときは、`node scripts/epic/main.ts plan <親の番号> --tests-since=<ISO の日時>` で、決まりが入った時刻を与えます
+
 ### Epic の PR のレビューの振り分け
 
 親の Issue に `ui-ux` の無い（または、`review:ui-ux` の Approve から外している。#677・#1065）、`bump:minor`・`bump:major` の Epic の PR は、sub-issue がすべて main に入ると（bot が Draft を外すとき）、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます（#215・#216）。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](scripts/epic/rules.ts) の 1 つのファイルにあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けず、必須のチェックが通ると自動でマージされます（revert した sub PR を revert なしで運ぶあいだは待ちます。下の「一緒に出るほかの変更」）。振り分けでも自動レビューでも、一緒に運ぶほかの PR（下の「一緒に出るほかの変更」）の差分を、自分の sub PR の差分と同じに数えます。
@@ -401,7 +420,7 @@ compare が並べきれなかったコミット（250 を超える分）は、�
 
 `review:auto` の PR は、`epic.yml` の job `auto-review`（中身は `scripts/epic/review.ts`）が、親の Issue・sub-issue・sub PR の差分（一緒に運ぶほかの PR の差分も、別の印を付けて）を Claude に読ませて、軽くレビューします。見るのは次の 4 つだけで、書き方や命名の好みは見ません。
 
-1. 各 sub-issue の「完了の条件」を、マージされた差分が満たしているか
+1. 各 sub-issue の「完了の条件」を、マージされた差分が満たしているか。sub PR の本文の「完了の条件と試験」（上の「[sub PR の完了の条件と試験](#sub-pr-の完了の条件と試験)」）を、本文とは別の印（`kind="tests-map"`）で渡し、`試験：` の試験がその条件を確かめているか、`試験にしない：` のわけが通るかも見させます（#1107）。gap と problem の分け方は、ほかと同じです
 2. sub-issue の「対象外」や範囲の外に手を入れていないか
 3. 新しく足した振る舞いに試験があるか
 4. リポジトリをまたぐ変更で、protocol の使い方が揃っているか
