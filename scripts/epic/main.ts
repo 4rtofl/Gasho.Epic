@@ -35,11 +35,11 @@
 // and `epic-acceptance` waits for NEEDED (pair.ts; one since #711) of the people not left out to approve what it holds
 // (as above, #745). The pull requests with enough approvals go to the
 // steps after this one through the step's output `approved` (for the staging stage, #614). A `ui-ux` parent whose
-// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts; Gasho.GPUI for now, #677, Gasho.Installer for good, #1065) goes on by
+// sub-issues are all in PAIR_EXEMPT_REPOS (pair.ts; Gasho.GPUI for now, #677, Gasho.Installer and Gasho.Senju for good, #1065, #1112) goes on by
 // its bump:* instead, as one without `ui-ux` does. For every `ui-ux` parent (those left out too), the bot reads the
 // bodies of the sub PRs on main and puts their screenshots in the body (shots.ts, #811): while one has neither an image nor the line `画面の変更：なし`, `epic-acceptance` does
 // not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count, and those of
-// Gasho.Installer are not asked for them (SHOTS_EXEMPT_REPOS, #1084). What it read is kept in the body; it reads again
+// Gasho.Installer and Gasho.Senju are not asked for them (SHOTS_EXEMPT_REPOS, #1084, #1112). What it read is kept in the body; it reads again
 // when the head changes, and every run for the sub PRs that had neither.
 // For every parent (with `ui-ux` or not), the bot reads the same sub PRs' bodies for the section `## 完了の条件と試験`
 // (tests-map.ts, #1107), and the bodies of the sub-issues they close: while one has no such section, has not as many

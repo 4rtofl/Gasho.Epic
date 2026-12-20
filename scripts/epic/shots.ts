@@ -9,7 +9,7 @@
 // SHOTS_HEADING of the Epic pull request's body, and does not pass `epic-acceptance` while any of them has neither. The
 // other conditions (the approvals, the review lanes) stand as they are. Parents without `ui-ux` go on as before.
 //
-// The sub PRs of SHOTS_EXEMPT_REPOS (Gasho.Installer, #1084) are not asked for either: one with neither does not stop
+// The sub PRs of SHOTS_EXEMPT_REPOS (Gasho.Installer, #1084; Gasho.Senju, #1112) are not asked for either: one with neither does not stop
 // `epic-acceptance`, and is not read again every run for it; its images, if any, are shown as the others' are. This is
 // not PAIR_EXEMPT_REPOS (Gasho.GPUI is there for now, and its sub PRs are asked for as before).
 //
@@ -32,8 +32,8 @@ export const SHOTS_FILE = "scripts/epic/shots.ts";
 export const SHOTS_HEADING = "## スクリーンショット";
 /** The images shown per sub PR at most; the rest are counted and left in the sub PR's body. */
 export const MAX_SHOWN = 10;
-/** The repositories whose sub PRs are not asked for an image or NO_CHANGE (#1084). Kept here, not in scripts/lib (#866). */
-export const SHOTS_EXEMPT_REPOS: readonly string[] = ["Gasho.Installer"];
+/** The repositories whose sub PRs are not asked for an image or NO_CHANGE (#1084, #1112). Kept here, not in scripts/lib (#866). */
+export const SHOTS_EXEMPT_REPOS: readonly string[] = ["Gasho.Installer", "Gasho.Senju"];
 
 /** Whether a sub PR of the repository is not asked for an image or NO_CHANGE. */
 export const isShotsExempt = (repo: string) => SHOTS_EXEMPT_REPOS.includes(repo);
