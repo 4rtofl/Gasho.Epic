@@ -175,6 +175,12 @@ function fake(o: {
   shotsSince?: string;
   /** The bodies of the sub PRs, by `<repo>#<number>` (#811): none by default. */
   subBodies?: Record<string, string | null>;
+  /** When the rule of the conditions and their tests (scripts/epic/tests-map.ts) came into main (#1107): not on main by default. */
+  testsSince?: string;
+  /** When the sub PRs were opened, by `<repo>#<number>` (#1107): 2026-12-07T00:00:00Z by default. */
+  created?: Record<string, string>;
+  /** The bodies of the sub-issues, by `<repo>#<number>` (#1107): none by default. */
+  issueBodies?: Record<string, string | null>;
   /**
    * Gasho.Hub as a submodule at OLD, for a parent that waits for an approval (#897): the answer to the heads of its open
    * sub PRs (headsQuery), and the rules of Gasho.Hub's main (`ci` required by default).
@@ -231,6 +237,23 @@ function fake(o: {
       if (q.includes("statusCheckRollup")) return { body: { data: o.premerge?.heads ?? {} } };
       if (q.includes("associatedPullRequests")) return { body: { data: o.carried?.commits ?? {} } };
       if (/p\d+: pullRequest\(number: \d+\) \{ merged mergeCommit/.test(q)) return { body: { data: o.reverts?.reverted ?? {} } };
+      if (q.includes("number title createdAt body")) {
+        // tests-map.ts testsQuery: the sub PRs (p<n>) and the sub-issues (i<n>) of each repository
+        const data: Record<string, Record<string, unknown>> = {};
+        for (const part of q.split(/(?=r\d+: repository)/).slice(1)) {
+          const [, alias, repo] = /^(r\d+): repository\(owner: "4rtofl", name: "([^"]+)"\)/.exec(part)!;
+          data[alias] = {};
+          for (const [, n] of part.matchAll(/p(\d+): pullRequest/g)) {
+            const body = o.subBodies?.[`${repo}#${n}`];
+            data[alias][`p${n}`] = body === undefined ? null : { number: Number(n), title: `sub ${n}`, createdAt: o.created?.[`${repo}#${n}`] ?? "2026-12-07T00:00:00Z", body };
+          }
+          for (const [, n] of part.matchAll(/i(\d+): issue/g)) {
+            const body = o.issueBodies?.[`${repo}#${n}`];
+            data[alias][`i${n}`] = body === undefined ? null : { number: Number(n), body };
+          }
+        }
+        return { body: { data } };
+      }
       if (q.includes("number title body")) {
         // shots.ts bodiesQuery: r<i>: repository(... name: "<repo>") { p<n>: pullRequest(number: <n>) ... }
         const data: Record<string, Record<string, unknown>> = {};
@@ -269,6 +292,10 @@ function fake(o: {
       // newest first: the rule came in with the oldest
       const commit = (date: string) => ({ sha: "9".repeat(40), commit: { message: "shots", committer: { date } } });
       return { body: o.shotsSince ? [commit("2026-12-20T00:00:00Z"), commit(o.shotsSince)] : [] };
+    }
+    if (path === `${EPIC}/commits?sha=${MAIN}&path=scripts%2Fepic%2Ftests-map.ts&per_page=100`) {
+      const commit = (date: string) => ({ sha: "8".repeat(40), commit: { message: "tests", committer: { date } } });
+      return { body: o.testsSince ? [commit("2026-12-20T00:00:00Z"), commit(o.testsSince)] : [] };
     }
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${"1".repeat(40)}...1111111`) return { body: { status: "identical" } };
     if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain || o.premerge ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
@@ -1353,6 +1380,98 @@ describe("main.ts", () => {
       assert.match(pr, /### 4rtofl\/Gasho\.GPUI#6/);
       assert.match(pr, /`ui-ux` がありますが、sub-issue がすべて Gasho\.GPUI にあるので/);
     }
+  });
+
+  // #1105, #1107: the conditions of completion and their tests in every sub PR's body, for every parent. Gasho.Hub#6
+  // closed Gasho.Hub#5, and was opened at 2026-12-07T00:00:00Z.
+  const TESTS_RULE = "2026-12-01T00:00:00Z";
+  const SUB_ISSUE = "## やること\n\n- a\n\n## 完了の条件\n\n1. 〜すると、〜になる\n";
+  const MAPPED = "直した。\n\n## 完了の条件と試験\n\n1. 〜すると、〜になる\n   試験：`scripts/epic/x.test.ts` の `does it`\n";
+  const plainPatch = (o: Partial<Parameters<typeof fake>[0]> = {}) =>
+    fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, testsSince: TESTS_RULE, issueBodies: { "Gasho.Hub#5": SUB_ISSUE }, ...o });
+  const testsQueries = (gh: ReturnType<typeof fake>) => gh.queries.filter((q) => q.includes("number title createdAt body")).length;
+  const statusOf = (gh: ReturnType<typeof fake>) => (gh.posted("/statuses/") as { state: string; description: string }[]).map((s) => [s.state, s.description]);
+
+  it("a pull request without ui-ux does not pass while a sub PR has no 完了の条件と試験, and names it in the body (#1107)", async () => {
+    const gh = plainPatch({ subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(statusOf(gh), [["failure", "完了の条件と試験の足りない sub PR がある：Gasho.Hub#6"]]);
+    assert.equal(testsQueries(gh), 1);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /\n## 完了の条件と試験\n/);
+    assert.match(body, /### 4rtofl\/Gasho\.Hub#6：sub 6\n\n\*\*`## 完了の条件と試験` の節がありません。\*\*/);
+    assert.match(body, /<!-- gasho-epic-tests \{"head":"f{40}","key":"[0-9a-f]{16}","pulls":\[\{"repo":"Gasho\.Hub","number":6,/);
+    assert.match(body, /完了の条件と試験の対応が足りない sub PR があると、ほかの条件がそろっても `epic-acceptance` は通りません/);
+  });
+
+  it("shows both numbers for a sub PR whose items do not match, and the items with neither line (#1107)", async () => {
+    const two = "## 完了の条件と試験\n\n1. 〜すると、〜になる\n2. 余分\n   試験：t\n";
+    const gh = plainPatch({ subBodies: { "Gasho.Hub#6": two } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(statusOf(gh)[0]![0], "failure");
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /\*\*項目の数が合いません。\*\* この sub PR の項目：2、閉じる sub-issue（4rtofl\/Gasho\.Hub#5）の完了の条件：1/);
+    assert.match(body, /\*\*`試験：` も `試験にしない：` も無い項目があります：1\*\*/);
+  });
+
+  it("lets go once the sub PR's body is fixed, lists the conditions and tests, and reads only when the head changes then (#1107)", async () => {
+    const first = plainPatch({ subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    await run("workflow_run", ciDone, first.route);
+    const missing = (first.patched("/pulls/9") as { body: string }[])[0]!.body;
+    const fixed = plainPatch({ subBodies: { "Gasho.Hub#6": MAPPED }, pull: { draft: false, requested_reviewers: [], body: missing } });
+    const f = await run("workflow_run", ciDone, fixed.route);
+    assert.equal(f.code, 0, f.stderr);
+    assert.equal(testsQueries(fixed), 1, "read again with the same head");
+    assert.deepEqual(statusOf(fixed), [["success", "すべての sub-issue が main に入った（1/1）"]]);
+    const settled = (fixed.patched("/pulls/9") as { body: string }[])[0]!.body;
+    assert.match(settled, /### 4rtofl\/Gasho\.Hub#6：sub 6\n\n1\. 〜すると、〜になる\n   試験：`scripts\/epic\/x\.test\.ts` の `does it`\n/);
+    const again = plainPatch({ subBodies: {}, pull: { draft: false, requested_reviewers: [], body: settled } });
+    const g = await run("workflow_run", ciDone, again.route);
+    assert.equal(g.code, 0, g.stderr);
+    assert.equal(testsQueries(again), 0);
+    assert.equal(statusOf(again)[0]![0], "success");
+    const moved = plainPatch({ subBodies: { "Gasho.Hub#6": MAPPED }, pull: { draft: false, requested_reviewers: [], body: settled.replace(`gasho-epic-tests {"head":"${NEW}"`, `gasho-epic-tests {"head":"${OLD}"`) } });
+    await run("workflow_run", ciDone, moved.route);
+    assert.equal(testsQueries(moved), 1);
+  });
+
+  it("a ui-ux pull request keeps its approval and screenshots as they are, and waits for the tests too (#1107)", async () => {
+    const both = `${IMAGE}\n${MAPPED}`;
+    const lacking = uiux({ shotsSince: RULE, testsSince: TESTS_RULE, issueBodies: { "Gasho.Hub#5": SUB_ISSUE }, subBodies: { "Gasho.Hub#6": IMAGE }, reviews: [review("totosuki")] });
+    const l = await run("workflow_run", ciDone, lacking.route);
+    assert.equal(l.code, 0, l.stderr);
+    assert.deepEqual(statusOf(lacking), [["failure", "完了の条件と試験の足りない sub PR がある：Gasho.Hub#6"]]);
+    const fixed = uiux({ shotsSince: RULE, testsSince: TESTS_RULE, issueBodies: { "Gasho.Hub#5": SUB_ISSUE }, subBodies: { "Gasho.Hub#6": both }, reviews: [review("totosuki")] });
+    const f = await run("workflow_run", ciDone, fixed.route);
+    assert.equal(f.code, 0, f.stderr);
+    assert.deepEqual(statusOf(fixed), [["success", "review:ui-ux：@totosuki が Approve した"]]);
+    const waiting = uiux({ shotsSince: RULE, testsSince: TESTS_RULE, issueBodies: { "Gasho.Hub#5": SUB_ISSUE }, subBodies: { "Gasho.Hub#6": both } });
+    await run("workflow_run", ciDone, waiting.route);
+    assert.deepEqual(statusOf(waiting).map((s) => s[0]), ["pending"], "still waits for the approval");
+    const noShots = uiux({ shotsSince: RULE, testsSince: TESTS_RULE, issueBodies: { "Gasho.Hub#5": SUB_ISSUE }, subBodies: { "Gasho.Hub#6": MAPPED }, reviews: [review("totosuki")] });
+    await run("workflow_run", ciDone, noShots.route);
+    assert.deepEqual(statusOf(noShots), [["failure", "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Hub#6"]]);
+  });
+
+  it("does not count a sub PR opened before the rule came into main, and says so (#1107)", async () => {
+    const gh = plainPatch({ testsSince: "2026-12-09T00:00:00Z", subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(statusOf(gh)[0]![0], "success");
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /この決まりが main に入る前に開いたので、数えない sub PR：4rtofl\/Gasho\.Hub#6/);
+  });
+
+  it("looks at no tests while the rule is not on main (#1107)", async () => {
+    const gh = plainPatch({ testsSince: undefined, subBodies: { "Gasho.Hub#6": "本文だけ" } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.asked.some((x) => x.includes("path=scripts%2Fepic%2Ftests-map.ts")), "asks when the rule came in");
+    assert.equal(testsQueries(gh), 0);
+    assert.equal(statusOf(gh)[0]![0], "success");
+    assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0]!.body, /## 完了の条件と試験|gasho-epic-tests/);
   });
 
   // #894, #897: a parent that waits for an approval points at its sub PRs before they are on main, and its sub PRs go
