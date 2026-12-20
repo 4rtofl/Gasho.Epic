@@ -26,3 +26,6 @@
 [submodule "Gasho.Installer"]
 	path = Gasho.Installer
 	url = https://github.com/4rtofl/Gasho.Installer.git
+[submodule "Gasho.iOS"]
+	path = Gasho.iOS
+	url = https://github.com/4rtofl/Gasho.iOS.git
