@@ -36,25 +36,25 @@ body:
         - 〜のとき、〜すると、〜になる
     validations:
       required: true
-  # Feature の Issue は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決める（#263）。この 2 つは、そのとき
-  # bot が立てる判定の Issue に写す。テンプレートでは Feature かどうかで欄を出し分けられないので、必須にしない
+  # Feature の Issue は Beta 機能として Gasho Canary のビルドにだけ入れ、使ってから正規版・プラグイン・改善・廃止を決める
+  # （#263・#1016）。この 2 つは、そのとき bot が立てる判定の Issue に写す。テンプレートでは Feature かどうかで欄を出し分けられないので、必須にしない
   - type: textarea
     id: hypothesis
     attributes:
       label: 仮説
-      description: 機能を足す・変えるとき（Feature）に書きます。これが入ると、何がよくなるはずか。Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます
+      description: 機能を足す・変えるとき（Feature）に書きます。これが入ると、何がよくなるはずか。Feature は Gasho Canary のビルドにだけ入れ、使ってから正規版・プラグイン・改善・廃止を決めます
   - type: textarea
     id: trial
     attributes:
       label: 確かめ方
-      description: 機能を足す・変えるとき（Feature）に書きます。Beta のあいだ、どんな場面で使ってみれば、仮説が当たったかわかるか
+      description: 機能を足す・変えるとき（Feature）に書きます。Gasho Canary で、どんな場面で使ってみれば、仮説が当たったかわかるか
   - type: dropdown
     id: size
     attributes:
       label: 変更の大きさ
       description: bot がこの答えで、`bump:*` のラベル・Issue type・`beta` を付けます。迷ったら大きいほうを選びます。違っていれば、あとで本文を直すか、ラベルを付け替えます
       options:
-        - Feature（機能を足す・変える。版の y を上げ、Beta 機能として出す）
+        - Feature（機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）
         - patch（直す・整える。版の z を上げる）
         - nitpick（文言・試験・文書など、ふるまいの変わらない小さな直し。版の z を上げる）
     validations:

@@ -2,54 +2,56 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The parts of the Beta flow (4rtofl/Gasho.Epic#263, #264) that decide things without touching GitHub: the labels,
+// The parts of the Beta flow (4rtofl/Gasho.Epic#263, #264; since #1016, a Feature goes into the Gasho Canary build only)
+// that decide things without touching GitHub: the labels,
 // which closed issue gets a judge issue, and what that issue says. main.ts does the rest; the labeling bot
 // (scripts/triage/) uses the labels and the marker to put `beta` on Feature issues and on judge issues that say beta:iterate. Tested in plan.test.ts.
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
 
-/** A feature that goes out as a Beta feature (#262) and is judged once people used it. */
+/** A feature that goes into the Gasho Canary build only (#1016) and is judged once people used it there. */
 export const BETA_LABEL = "beta";
-export const BETA = { label: BETA_LABEL, color: "FBCA04", description: "Beta 機能として出す Feature。Epic の PR のマージで閉じると、bot が判定の Issue を立てる（#263）" };
+export const BETA = {
+  label: BETA_LABEL,
+  color: "FBCA04",
+  description: "Gasho Canary のビルドにだけ入れる Feature。Epic の PR のマージで閉じると、bot が判定の Issue を立てる（#263）",
+};
 
 export type Verdict = "ga" | "plugin" | "iterate" | "drop";
 export const VERDICT_ORDER: Verdict[] = ["ga", "plugin", "iterate", "drop"];
-/** The verdicts a judge issue is given by people, as labels. The names match result and status in Gasho.Hub's features.json. */
+/** The verdicts a judge issue is given by people, as labels. Each is work on the Canary implementation of the feature. */
 export const VERDICTS: Record<Verdict, { label: string; color: string; description: string; what: string; work: string }> = {
   ga: {
     label: "beta:ga",
     color: "0E8A16",
     description: "Beta の判定：正規版にする",
     what: "正規版",
-    work: "フラグの分岐を消して常に有効にし、Beta 機能の一覧の concluded に移す（result は ga）",
+    work: "Canary の実装を Stable の側に移し、古いほうを消す PR にする。Gasho（Stable）には、Stable のアプリを出したときに届く",
   },
   plugin: {
     label: "beta:plugin",
     color: "1D76DB",
     description: "Beta の判定：プラグインにする",
     what: "プラグイン",
-    work: "Gasho.Plugins に移して本体から外し、Beta 機能の一覧の concluded に移す（result は plugin、plugin にその ID）",
+    work: "Gasho.Plugins に移し、Canary から外す",
   },
   iterate: {
     label: "beta:iterate",
     color: "D93F0B",
-    description: "Beta の判定：Beta のまま直して、もう一度判定する",
+    description: "Beta の判定：Canary のまま直して、もう一度判定する",
     what: "改善",
-    work: "Beta 機能のフラグの中で直し、Beta 機能の一覧の status を iterate にする。閉じると、bot がもう一度判定の Issue を立てる",
+    work: "Canary の実装のまま直す。閉じると、bot がもう一度判定の Issue を立てる",
   },
   drop: {
     label: "beta:drop",
     color: "5C5C5C",
     description: "Beta の判定：廃止する",
     what: "廃止",
-    work: "コードを消し、Beta 機能の一覧の concluded に移す（result は drop）",
+    work: "Canary の実装を消す",
   },
 };
 export const VERDICT_LABELS = VERDICT_ORDER.map((v) => VERDICTS[v].label);
-
-/** Where the Beta features are listed (#262). */
-export const FEATURE_LIST = "4rtofl/Gasho.Hub の `go/internal/beta/features.json`";
 
 /** The judging questions: the criteria of #218, as #263 lists them. Kept word for word. */
 export const CHECKLIST = [
@@ -99,7 +101,7 @@ export type Decision = { kind: "open"; epicPull: number } | { kind: "skip"; why:
 
 /**
  * Whether a closed issue gets a judge issue (#263): a `beta` issue of Gasho.Epic, closed as completed by an Epic pull
- * request (the bot's epic/<n>) merged into main. Not one closed as not planned, by hand or by another pull request, and
+ * request (the bot's epic/<n>) merged into main, which puts it in the Gasho Canary build (#1016). Not one closed as not planned, by hand or by another pull request, and
  * not one without `beta`. A judge issue that went out again after `beta:iterate` carries `beta`, and counts the same.
  */
 export function decide(issue: ClosedIssue): Decision {
@@ -163,7 +165,7 @@ export function judgeBody(input: {
     judgeMarker(o.number, input.round),
     judgedMarker(input.closed),
     "",
-    `#${o.number}「${o.title}」が、Epic の PR #${input.epicPull} のマージで Beta チャネルに出ました。使ってみて、この機能の行き先を決めます（#263）。`,
+    `#${o.number}「${o.title}」が、Epic の PR #${input.epicPull} のマージで Gasho Canary に出ました。Gasho Canary で使ってみて、この機能の行き先を決めます（#263）。`,
   ];
   if (input.previous !== undefined) lines.push("", `前の判定 #${input.previous} で「改善」と決め、直したものです（${input.round} 周め）。`);
   lines.push(
@@ -192,7 +194,7 @@ export function judgeBody(input: {
     "",
     ...VERDICT_ORDER.map((v) => `- \`${VERDICTS[v].label}\`（${VERDICTS[v].what}）：${VERDICTS[v].work}`),
     "",
-    `どの判定でも、Beta 機能の一覧（${FEATURE_LIST}）を変える作業が 4rtofl/Gasho.Hub に要り、一覧の \`judge\` には、この Issue を書きます。プラグインにするときは、4rtofl/Gasho.Plugins の作業も要ります。一覧の形は、4rtofl/Gasho.Hub の \`docs/beta-features.md\` にあります。`,
+    "この機能は Gasho Canary のビルドにだけ入っていて、Gasho（Stable）には入っていません（#1016）。プラグインにするときは、4rtofl/Gasho.Plugins の作業も要ります。",
     "",
     // The answers the labeling bot reads (scripts/triage/plan.ts readDeclaration): last, so nothing after them mixes in
     "### 変更の大きさ",

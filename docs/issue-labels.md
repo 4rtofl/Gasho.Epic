@@ -14,6 +14,7 @@ Issue は、このリポジトリにだけ、テンプレート（「変更の�
 | patch | `bump:patch` | Bug（「不具合」）か Task（「変更の提案」） | 付けない |
 | nitpick | `bump:patch` | Task | 付けない |
 
+- `beta` は、Gasho Canary のビルドにだけ入れる Feature の印です。Epic の PR のマージで閉じると、bot が判定の Issue を立てます（[Beta 機能の流れ](beta.md)）
 - UI/UX の変更が「あり」なら `ui-ux` を付け、「なし」に変わったら外します。`ui-ux` は、Epic の PR の Approve（[UI/UX の変更がある Epic の PR](epic-pr.md#uiux-の変更がある-epic-の-pr)）と[検証ステージ](staging.md)が読みます
 - つながった開いている sub-issue にも、同じ `bump:*` を付けます
 - 動くのは、Issue が立ったとき、本文が直されたとき（答えの変わった欄だけを見直す）、Beta の判定の Issue で `beta:*` を付け外ししたときです。bot が起こした事象では動きません

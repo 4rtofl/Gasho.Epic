@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  BETA,
   CHECKLIST,
+  VERDICTS,
   decide,
   existingJudge,
   formField,
@@ -112,12 +114,29 @@ describe("judge issue", () => {
     const text = judgeBody({ original: { number: 280, title: "色を付ける", body }, closed: 280, epicPull: 300, round: 1 });
     assert.deepEqual(parseJudgeMarker(text), { original: 280, round: 1 });
     assert.ok(text.includes(judgedMarker(280)));
-    assert.match(text, /#280「色を付ける」が、Epic の PR #300 のマージで Beta チャネルに出ました/);
+    assert.match(text, /#280「色を付ける」が、Epic の PR #300 のマージで Gasho Canary に出ました/);
     assert.match(text, /### 仮説\n\n> 一覧で探す時間が減るはず\n> 二行め\n/);
     assert.match(text, /### 確かめ方\n\n（元の Issue に書かれていません/);
     for (const q of CHECKLIST) assert.ok(text.includes(`- [ ] ${q}\n`), q);
     for (const l of ["beta:ga", "beta:plugin", "beta:iterate", "beta:drop"]) assert.ok(text.includes(`\`${l}\``), l);
     assert.doesNotMatch(text, /前の判定/);
+  });
+
+  it("says the feature is in the Gasho Canary build only, with no channel, switch or feature list (#1173)", () => {
+    const text = judgeBody({ original: { number: 280, title: "色を付ける", body }, closed: 280, epicPull: 300, round: 1 });
+    assert.match(text, /Gasho Canary で使ってみて/);
+    assert.doesNotMatch(text, /チャネル|features\.json|Beta 機能の一覧|フラグ|On\/Off|On・Off/);
+    assert.match(text, /4rtofl\/Gasho\.Plugins の作業も要ります/);
+  });
+
+  it("asks for the work of each verdict on the Canary implementation (#1173)", () => {
+    assert.match(VERDICTS.ga.work, /Canary の実装を Stable の側に移し、古いほうを消す PR にする/);
+    assert.match(VERDICTS.plugin.work, /Gasho\.Plugins に移し、Canary から外す/);
+    assert.match(VERDICTS.iterate.work, /Canary の実装のまま直す/);
+    assert.match(VERDICTS.drop.work, /Canary の実装を消す/);
+    assert.match(VERDICTS.iterate.description, /Canary のまま直して/);
+    for (const v of Object.values(VERDICTS)) assert.doesNotMatch(v.work + v.description, /フラグ|features\.json|Beta 機能の一覧|concluded/, v.label);
+    assert.match(BETA.description, /Gasho Canary のビルドにだけ入れる Feature/);
   });
 
   it("leaves the sub-issues to the person who takes the work on (#461)", () => {

@@ -2,14 +2,19 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What stable.json (the versions the Stable channel hands out, 4rtofl/Gasho.Epic#261) must be (#265): the shape, a
-// commit of Gasho.Epic's main, and for each app a release of what the Beta channel handed out from that commit.
+// What stable.json must be (#265): the shape, a commit of Gasho.Epic's main, and for each app a release of what was
+// out at that commit.
+//
+// Since #1016, gasho-hub and gasho-daemon (and gasho-web) have one version, always the newest, and Stable and Canary
+// differ in the apps only. stable.json's daemon, hub and web stay for the install Workers only (the /<app>/stable/ paths
+// of 4rtofl/Gasho.Hub, Gasho.Daemon and Gasho.Web read them, and answer 502 without them), until #1017 decides how the
+// apps' Stable versions are written. Nobody raises them any more; the check keeps them pointing at real releases.
 //
 // A release is tagged on the commit Gasho.Epic's main points its submodule at (the gitlink, #232), so the releases out
 // at an Epic commit are those whose tag is in the history of that commit's gitlink. The Beta channel hands out the
 // newest of them that is neither a draft nor a pre-release (the install Worker reads GitHub's releases/latest, which
-// leaves pre-releases out). stable.json must name a release of the same commit as that one for each app: the code Beta
-// used together. It is the commit that is compared, not the version: a series raised with no change in a repository
+// leaves pre-releases out). stable.json must name a release of the same commit as that one for each app: code that
+// was used together. It is the commit that is compared, not the version: a series raised with no change in a repository
 // tags the same commit again (1.42.0 and 1.43.0 of #195), and either of them is right (#291).
 
 export interface Stable {

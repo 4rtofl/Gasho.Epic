@@ -31,7 +31,7 @@ function form(fields: Record<string, string>): string {
   return Object.entries(fields).map(([k, v]) => `### ${k}\n\n${v}`).join("\n\n");
 }
 const SIZE = {
-  Feature: "Feature（機能を足す・変える。版の y を上げ、Beta 機能として出す）",
+  Feature: "Feature（機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）",
   patch: "patch（直す・整える。版の z を上げる）",
   nitpick: "nitpick（文言・試験・文書など、ふるまいの変わらない小さな直し。版の z を上げる）",
 };

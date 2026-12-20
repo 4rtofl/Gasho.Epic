@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 4rtofl
 SPDX-License-Identifier: MPL-2.0
 -->
 
-# リリースとチャネル
+# リリース
 
 リリースは、このリポジトリの main の submodule が指すコミット（gitlink）からだけ出ます。sub PR が各リポジトリの main に入っても、gitlink を進める Epic の PR がマージされるまでは出ません。レビューを待たずに公開されないようにするためです。
 
@@ -18,14 +18,19 @@ SPDX-License-Identifier: MPL-2.0
 - リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます
 - 細かい動きは、各リポジトリの README の「リリース」の節にあります
 
-## チャネル（Beta と Stable）
+## Gasho と Gasho Canary
 
-利用者に届く版は、Beta と Stable の 2 つのチャネルに分けます。既定は Beta です。
+gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。pre-release は届きません。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
 
-- Beta：上の流れで出た版を、そのまま届けます。版に `-beta` は付けません。pre-release は届きません
-- Stable：ルートの [`stable.json`](../stable.json) に書いた版の組を届けます。Beta で配った組を人が選んで格上げします。ビルドし直しはしません
+- Gasho（Stable）と Gasho Canary は、Gasho.GPUI の同じコミットから組む 2 つのアプリです。Gasho Canary は cargo の feature `canary` で組み、Beta 機能（[Beta 機能の流れ](beta.md)）はこちらにだけ入ります
+- 2 つのアプリは、名前・アプリの ID・設定の置き場が違い、同じ機械に並べて入れて、同じ gasho-hub につなげます。gasho-hub は、古いアプリとの互換を保ちます
+- Gasho.GPUI のリリースと、Stable のアプリを Canary から切り出して出す手順は、[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) で決めます
 
-`stable.json` の `epic` は Gasho.Epic の main のコミット（40 桁）で、各版はそのコミットの時点で出ていた版です。
+### `stable.json`
+
+`stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Hub・Gasho.Daemon・Gasho.Web の `infra/install` の `/<アプリ>/stable/` の取り先がこの版を読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出しません。キーを消すのは、アプリの Stable の版の記し方を決める [#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) です（Gasho.Web の `/web/stable/` は、Gasho.Web の撤退 [#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020) で扱います）。
+
+`epic` は Gasho.Epic の main のコミット（40 桁）で、各版はそのコミットの時点で出ていた版です。
 
 ```json
 {
@@ -36,21 +41,10 @@ SPDX-License-Identifier: MPL-2.0
 }
 ```
 
-CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
+残しているあいだも、取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
 
 - `epic` が Gasho.Epic の main の祖先であること
 - `daemon-v<版>`・`hub-v<版>`・`web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
 - 各版のタグのコミットが、`epic` のコミットの gitlink の履歴にある一番新しいリリースのコミットと同じであること。比べるのは版の番号でなくタグのコミットなので、同じコミットに出た版ならどれを書いても通ります
 
 手元では `GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` で確かめられます。
-
-### Stable を Publish する
-
-Publish は人が手で行います。いつ、どの組を出すかの基準や、Publish する bot は作りません。
-
-1. 格上げする Gasho.Epic の main のコミットを選ぶ。Beta で、その組を使って確かめたものにする
-2. そのコミットの時点で出ていた版を `stable.json` に書く。違えば `node scripts/stable/main.ts` が正しい版を教える
-3. `stable.json` を書き換える PR を出す。本文には、前の Stable から入る Epic の PR を書く（`git log --oneline <前の epic>..<新しい epic>`）
-4. CI が通ったら、人がマージする（sub-issue を閉じない PR なので、自動ではマージされない）
-
-前の組に戻す PR も出せます。すでに入っている版を下げないことは、更新する側（Gasho サーバー・gasho-daemon・gasho-web）が守ります。
