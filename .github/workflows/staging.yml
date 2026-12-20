@@ -43,7 +43,7 @@
 # 取ってくるだけで、その中のものは動かさない（R2 に置くだけ）。artifact の manifest.json の PR と sha が、この実行の PR と head に
 # 合わなければ上げない。
 #
-# 鍵（リポジトリの secret。検証ステージの R2 への書き込みと受付への通知だけに絞ったもの。README の「検証ステージ」）：
+# 鍵（リポジトリの secret。検証ステージの R2 への書き込みと受付への通知だけに絞ったもの。docs/staging.md）：
 #   STAGING_R2_ACCESS_KEY_ID・STAGING_R2_SECRET_ACCESS_KEY：R2 の API トークン（バケット gasho-epic-staging の Object Read & Write だけ）
 #   STAGING_R2_ENDPOINT：https://<アカウントの ID>.r2.cloudflarestorage.com
 #   STAGING_NOTIFY_TOKEN：入口の Worker の secret NOTIFY_TOKEN と同じ値
@@ -140,7 +140,7 @@ jobs:
           if [ -n "$R2_KEY" ] && [ -n "$R2_SECRET" ] && [ -n "$R2_ENDPOINT" ] && [ -n "$NOTIFY" ] && [ -n "$URL" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=検証ステージ::鍵か STAGING_URL がまだ無いので、検証ステージ（${{ steps.plan.outputs.action }}）を飛ばした（README の「検証ステージ」）"
+            echo "::notice title=検証ステージ::鍵か STAGING_URL がまだ無いので、検証ステージ（${{ steps.plan.outputs.action }}）を飛ばした（docs/staging.md）"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
 

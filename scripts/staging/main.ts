@@ -265,7 +265,7 @@ async function cmdComment(number: number, next: CommentState) {
     const { due, told, rereviewed, toldAt, since, cr } = discordPlan(comments, labels);
     const before = { ...next, discord: told, rereviewed, toldAt, since, cr };
     const hook = process.env.DISCORD_WEBHOOK_URL;
-    if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（README の「検証ステージ」）`);
+    if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（docs/staging.md）`);
     // Asking again is for a `review:ui-ux` pull request, as the first message: with it out (told) or due now.
     const rereview = hasPairLabel(labels) && (due || told);
     if (!hook || (!due && !rereview)) return void (await writeComment(number, comments, before));

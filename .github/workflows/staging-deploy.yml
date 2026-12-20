@@ -5,7 +5,7 @@
 # 検証ステージ（#614・#623）の入口の Worker（infra/staging/）を、main への push で CF にデプロイする。PR では動かさない
 # （PR の型と試験は ci.yml の job scripts）。
 #
-# 鍵は GitHub の Environment `staging` に置く（README の「検証ステージ」）：
+# 鍵は GitHub の Environment `staging` に置く（docs/staging.md）：
 #   secret CLOUDFLARE_API_TOKEN（Workers Scripts・Containers・Workers R2 Storage の編集だけ）・CLOUDFLARE_ACCOUNT_ID
 #   変数 STAGING_ALLOWED_DISCORD_IDS（入れる人の Discord のユーザー ID）・STAGING_DISCORD_CLIENT_ID
 #   変数（無くてよい）STAGING_BILLING_DAY（請求の期間が始まる日）・STAGING_DO_NAMESPACE_IDS・STAGING_CONTAINER_APP_ID
@@ -48,7 +48,7 @@ jobs:
           if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=検証ステージ::Environment staging に CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID がまだ無いので、入口の Worker のデプロイを飛ばした（README の「検証ステージ」）"
+            echo "::notice title=検証ステージ::Environment staging に CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID がまだ無いので、入口の Worker のデプロイを飛ばした（docs/staging.md）"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.keys.outputs.ok == 'true'
