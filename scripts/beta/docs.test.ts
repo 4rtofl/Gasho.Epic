@@ -33,6 +33,12 @@ describe("the templates (#1173)", () => {
     assert.match(block, /口を足す/);
     assert.doesNotMatch(block, /フラグ|features\.json|チャネル|On のとき|#262/);
   });
+
+  it("points at Gasho.Hub's docs/compatibility.md for the rule of adding to the protocol (Gasho.Hub#337)", () => {
+    const block = /```markdown\n## Beta 機能\n([\s\S]*?)```/.exec(read("CONTRIBUTING.md"))?.[1] ?? "";
+    assert.match(block, /4rtofl\/Gasho\.Hub の `docs\/compatibility\.md`/);
+    assert.match(read("docs/beta.md"), /https:\/\/github\.com\/4rtofl\/Gasho\.Hub\/blob\/main\/docs\/compatibility\.md/);
+  });
 });
 
 describe("the documents (#1173)", () => {
