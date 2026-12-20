@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The templates and the documents say how a Feature goes out now (4rtofl/Gasho.Epic#1173, #1016): in the Gasho Canary
+// build only, with no Beta switch and no channel. stable.json keeps daemon, hub and web only for the install Workers,
+// until #1017 decides how the apps' Stable versions are written.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+const DOCS = ["CONTRIBUTING.md", "README.md", ...readdirSync(new URL("../../docs/", import.meta.url)).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`)];
+
+describe("the templates (#1173)", () => {
+  for (const file of ["change.yml", "bug.yml"]) {
+    it(`${file}'s Feature goes into the Gasho Canary build only`, () => {
+      const text = read(`.github/ISSUE_TEMPLATE/${file}`);
+      const feature = /^        - (Feature.+)$/m.exec(text)?.[1];
+      assert.ok(feature, "no Feature option");
+      assert.match(feature, /Gasho Canary のビルドにだけ入れる/);
+      assert.doesNotMatch(text, /Beta 機能として出す|チャネル|フラグ/);
+    });
+  }
+
+  it("the ## Beta 機能 section of a sub-issue puts the feature in the Canary build, not behind a switch", () => {
+    const text = read("CONTRIBUTING.md");
+    const block = /```markdown\n## Beta 機能\n([\s\S]*?)```/.exec(text)?.[1];
+    assert.ok(block, "CONTRIBUTING.md has no ## Beta 機能 section to copy");
+    assert.match(block, /Gasho Canary のビルドにだけ入れる/);
+    assert.match(block, /#\[cfg\(feature = "canary"\)\]/);
+    assert.match(block, /口を足す/);
+    assert.doesNotMatch(block, /フラグ|features\.json|チャネル|On のとき|#262/);
+  });
+});
+
+describe("the documents (#1173)", () => {
+  for (const file of DOCS) {
+    it(`${file} says nothing of switching Beta features on and off, or of channels`, () => {
+      const text = read(file);
+      for (const stale of [/チャネル/, /On\/Off/, /On・Off/, /features\.json/, /Beta 機能のフラグ/, /フラグの分岐/, /Stable を Publish/]) {
+        assert.doesNotMatch(text, stale, `${file}: ${stale}`);
+      }
+    });
+  }
+
+  it("docs/beta.md tells the Gasho Canary flow", () => {
+    const text = read("docs/beta.md");
+    assert.match(text, /Gasho Canary のビルドにだけ入れ/);
+    assert.match(text, /Canary の実装を Stable の側に移し、古いほうを消す/);
+  });
+});
+
+describe("stable.json (#1173)", () => {
+  it("keeps daemon, hub and web for the install Workers only, until #1017", () => {
+    const keys = Object.keys(JSON.parse(read("stable.json"))).sort();
+    assert.deepEqual(keys, ["daemon", "epic", "hub", "web"]);
+    for (const file of ["docs/release.md", "CONTRIBUTING.md"]) {
+      const text = read(file);
+      assert.match(text, /`stable\.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残/, file);
+      assert.match(text, /#1017/, file);
+    }
+    for (const file of ["scripts/stable/check.ts", "scripts/stable/main.ts"]) {
+      assert.match(read(file), /install Workers? only/, file);
+    }
+  });
+});
