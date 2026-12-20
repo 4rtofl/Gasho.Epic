@@ -844,7 +844,8 @@ describe("main.ts", () => {
     const again = fake({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, body: body.replace(/"head":"f{40}"/, `"head":"${"7".repeat(40)}"`) }, inMain: true });
     const a = await run("workflow_run", ciDone, again.route);
     assert.equal(a.code, 0, a.stderr);
-    assert.ok(!a.asked.some((x) => x.includes("/commits?sha=") || x.includes("/compare/")), a.asked.join("\n"));
+    // (when the rule of the tests came in is asked for every parent with a sub PR, #1107: not this)
+    assert.ok(!a.asked.some((x) => (x.includes("/commits?sha=") && !x.includes("path=scripts%2Fepic%2Ftests-map.ts")) || x.includes("/compare/")), a.asked.join("\n"));
     assert.match((again.patched("/pulls/9") as { body: string }[])[0]?.body ?? body, /#233 で先に main の gitlink に入った/);
   });
 

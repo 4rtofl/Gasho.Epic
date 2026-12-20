@@ -394,6 +394,8 @@ export function prBody(
   shots?: { section: string },
   /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
   premerge?: PremergeText,
+  /** The section of the sub PRs' conditions of completion and their tests (tests-map.ts, #1107). */
+  tests?: { section: string },
 ): string {
   const lines = [MARKER];
   if (premerge) {
@@ -445,6 +447,7 @@ export function prBody(
   if (lane) lines.push("", lane.section);
   if (pair?.section) lines.push("", pair.section);
   if (shots) lines.push("", shots.section);
+  if (tests) lines.push("", tests.section);
   lines.push("", "## マージ", "");
   if (premerge) {
     lines.push(
@@ -477,6 +480,7 @@ export function prBody(
     );
   }
   if (carry?.wait) lines.push(carry.wait);
+  if (tests) lines.push(`完了の条件と試験の対応が足りない sub PR があると、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「完了の条件と試験」）。`);
   if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(

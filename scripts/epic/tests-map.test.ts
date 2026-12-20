@@ -129,7 +129,7 @@ describe("parseTests", () => {
     const [p] = parseTests({ r0: {} }, [{ repo: "Gasho.Hub", number: 6, issues: [5] }], RULE);
     assert.equal(p!.found, false);
     assert.equal(p!.before, false);
-    const q = read(MAPPED, undefined);
+    const [q] = parseTests(data("Gasho.Hub", { 6: { body: MAPPED } }, { 5: undefined }), [{ repo: "Gasho.Hub", number: 6, issues: [5] }], RULE) as [TestsPull];
     assert.equal(q.conditions, null);
     assert.match(problemsOf(q).join("\n"), /sub-issue（4rtofl\/Gasho\.Hub#5）を読めなかった/);
   });
