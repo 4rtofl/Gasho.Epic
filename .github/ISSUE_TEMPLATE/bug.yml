@@ -51,6 +51,7 @@ body:
         - プラグイン
         - gasho-senju（GUI の機械に常駐し、画面を撮り入力を送る）
         - GUI のインストーラー
+        - iOS のアプリ（Gasho.iOS）
     validations:
       required: true
   - type: dropdown
