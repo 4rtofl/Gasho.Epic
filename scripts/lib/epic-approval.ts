@@ -10,7 +10,7 @@
 //
 // - A `ui-ux` parent (#610, #619) waits for the approvals of the people of the organization (review:ui-ux), whatever its
 //   bump:*, unless its sub-issues are all in repositories left out of it (PAIR_EXEMPTIONS: Gasho.GPUI for now, #677,
-//   and Gasho.Installer for good, #1065): then it goes by its bump:*, as one without `ui-ux` does
+//   and Gasho.Installer and Gasho.Senju for good, #1065, #1112): then it goes by its bump:*, as one without `ui-ux` does
 // - Otherwise bump:minor and bump:major wait for a code owner's approval (or the automatic review's, review:auto), and
 //   bump:patch does not. A parent with no bump:* waits too
 
@@ -22,7 +22,7 @@ export const isUiUx = (parentLabels: string[]) => parentLabels.includes(UI_UX_LA
 /** A repository left out of the approvals of the `ui-ux` review, and why (for the pull request's body, pairExemptNote). */
 export interface PairExemption {
   repo: string;
-  /** For now, until the reviewers can try it out (Gasho.GPUI, #677), or for good (Gasho.Installer, #1065). */
+  /** For now, until the reviewers can try it out (Gasho.GPUI, #677), or for good (Gasho.Installer, #1065; Gasho.Senju, #1112). */
   temporary: boolean;
   /** The issue that left it out. */
   issue: number;
@@ -38,6 +38,8 @@ export const PAIR_EXEMPTIONS: readonly PairExemption[] = [
   { repo: "Gasho.GPUI", temporary: true, issue: 677 },
   // For good (#1065): an installer's screens run on the machine it installs on, never in the stage's browser.
   { repo: "Gasho.Installer", temporary: false, issue: 1065 },
+  // For good (#1112): Senju's screens (the tray, the menu bar) run on the machine it is installed on, never on the stage.
+  { repo: "Gasho.Senju", temporary: false, issue: 1112 },
 ];
 
 /** The names of PAIR_EXEMPTIONS. */

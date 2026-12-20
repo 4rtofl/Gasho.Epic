@@ -180,7 +180,6 @@ describe("epic-acceptance with the screenshots", () => {
   });
 
   it("does not stop for a sub PR of Gasho.Installer that has neither, but still does for the others of the parent (#1084)", () => {
-    assert.deepEqual(SHOTS_EXEMPT_REPOS, ["Gasho.Installer"]);
     assert.equal(isShotsExempt("Gasho.Installer"), true);
     for (const repo of ["Gasho.GPUI", "Gasho.Web", "Gasho.Hub"]) assert.equal(isShotsExempt(repo), false, repo);
     const installer: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Installer", 5)] };
@@ -192,6 +191,22 @@ describe("epic-acceptance with the screenshots", () => {
     const mixed: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Installer", 5), pull("Gasho.GPUI", 6)] };
     assert.deepEqual(missingOf(mixed).map((p) => p.repo), ["Gasho.GPUI"]);
     assert.deepEqual(shotsGate(done, approved, mixed), { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.GPUI#6" });
+  });
+
+  it("does not stop for a sub PR of Gasho.Senju that has neither, but still does for the others of the parent (#1112)", () => {
+    assert.deepEqual(SHOTS_EXEMPT_REPOS, ["Gasho.Installer", "Gasho.Senju"]);
+    assert.equal(isShotsExempt("Gasho.Senju"), true);
+    const senju: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Senju", 5)] };
+    assert.deepEqual(missingOf(senju), []);
+    assert.equal(shotsGate(done, approved, senju), approved);
+    assert.equal(shotsGate(done, done, senju), done);
+    const alone: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Senju", 5), pull("Gasho.Senju", 6)] };
+    assert.equal(shotsGate(done, done, alone), done);
+    const mixed: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Senju", 5), pull("Gasho.Web", 6)] };
+    assert.deepEqual(missingOf(mixed).map((p) => p.repo), ["Gasho.Web"]);
+    assert.deepEqual(shotsGate(done, approved, mixed), { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Web#6" });
+    const text = shotsSection(senju, []);
+    assert.match(text, /### 4rtofl\/Gasho\.Senju#5：t5\n\n画像も `画面の変更：なし` もありません。Gasho\.Senju の sub PR には求めないので、`epic-acceptance` は止めません/);
   });
 
   it("leaves the rest as it is: all have, sub-issues not all on main, a failure already, or the rule not on main", () => {

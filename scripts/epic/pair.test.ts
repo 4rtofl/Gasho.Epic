@@ -71,6 +71,15 @@ describe("the repositories left out of the approvals (#677, #1065)", () => {
       /sub-issue がすべて Gasho\.GPUI・Gasho\.Installer にあるので.*（Gasho\.GPUI は一時的な扱いです。#677。Gasho\.Installer はずっとこの扱いです。画面を検証ステージで触れません。#1065）。$/,
     );
   });
+  it("says Gasho.Senju is left out for good (#1112), and why each one is with the others", () => {
+    const senju = pairExemptNote(["Gasho.Senju"]);
+    assert.match(senju, /sub-issue がすべて Gasho\.Senju にあるので、`review:ui-ux` の Approve は待たず、`bump:\*` の流れで進めます（ずっとこの扱いです。画面を検証ステージで触れません。#1112）。$/);
+    assert.doesNotMatch(senju, /一時的|#677|#1065/);
+    assert.match(
+      pairExemptNote(["Gasho.Senju", "Gasho.Installer", "Gasho.GPUI"]),
+      /sub-issue がすべて Gasho\.GPUI・Gasho\.Installer・Gasho\.Senju にあるので.*（Gasho\.GPUI は一時的な扱いです。#677。Gasho\.Installer はずっとこの扱いです。画面を検証ステージで触れません。#1065。Gasho\.Senju はずっとこの扱いです。画面を検証ステージで触れません。#1112）。$/,
+    );
+  });
 });
 
 describe("who the people are", () => {

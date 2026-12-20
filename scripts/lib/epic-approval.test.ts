@@ -38,6 +38,20 @@ describe("approvalNeeded", () => {
     assert.equal(needsPair(parent(["bump:patch", "ui-ux"], ["Gasho.Installer", "Gasho.Web"])), true);
     assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Installer"], 2)), true);
   });
+  it("goes by the bump:* for a ui-ux parent whose sub-issues are all in Gasho.Senju, or in it and the others left out (#1112)", () => {
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Senju"])), false);
+    assert.equal(needsPair(parent(["bump:patch", "ui-ux"], ["Gasho.Senju", "Gasho.Senju"])), false);
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Senju", "Gasho.Installer", "Gasho.GPUI"])), false);
+    assert.equal(approvalNeeded(parent(["bump:minor", "ui-ux"], ["Gasho.Senju"])), true);
+    assert.equal(needsPair(parent(["bump:minor", "ui-ux"], ["Gasho.Senju"])), false);
+  });
+  it("waits for a ui-ux parent of Gasho.Senju with a sub-issue in a repository not left out (#1112)", () => {
+    for (const other of ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web", "Gasho.Mobile", "Gasho.Plugins", "Gasho.Epic"]) {
+      assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Senju", other])), true, other);
+      assert.equal(needsPair(parent(["bump:patch", "ui-ux"], ["Gasho.Senju", other])), true, other);
+    }
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.Senju"], 2)), true);
+  });
   it("does not leave out a ui-ux parent with a sub-issue elsewhere or not all of them read", () => {
     assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.GPUI", "Gasho.Web"])), true);
     assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], ["Gasho.GPUI"], 2)), true);
@@ -55,9 +69,13 @@ describe("the parts", () => {
     assert.equal(needsApproval("patch"), false);
     assert.equal(needsApproval(undefined), true);
   });
-  it("leaves out Gasho.GPUI for now and Gasho.Installer for good", () => {
+  it("leaves out Gasho.GPUI for now, and Gasho.Installer and Gasho.Senju for good", () => {
     assert.deepEqual(PAIR_EXEMPT_REPOS, PAIR_EXEMPTIONS.map((e) => e.repo));
-    assert.deepEqual(PAIR_EXEMPTIONS.map((e) => [e.repo, e.temporary, e.issue]), [["Gasho.GPUI", true, 677], ["Gasho.Installer", false, 1065]]);
+    assert.deepEqual(PAIR_EXEMPTIONS.map((e) => [e.repo, e.temporary, e.issue]), [
+      ["Gasho.GPUI", true, 677],
+      ["Gasho.Installer", false, 1065],
+      ["Gasho.Senju", false, 1112],
+    ]);
   });
   it("isPairExempt needs every sub-issue read and exempt", () => {
     assert.equal(isPairExempt(["Gasho.GPUI"], 1), true);

@@ -9,8 +9,8 @@
 // `review:two-approvals` until #711; main.ts renames the label). Pull requests without `ui-ux` go on as before. No
 // GitHub here: main.ts does the reading and writing.
 //
-// A `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS (Gasho.GPUI for now, #677; Gasho.Installer for good,
-// #1065) does not wait for the approvals: its pull request goes on by its bump:*, as one without `ui-ux` does.
+// A `ui-ux` parent whose sub-issues are all in PAIR_EXEMPT_REPOS (Gasho.GPUI for now, #677; Gasho.Installer and
+// Gasho.Senju for good, #1065, #1112) does not wait for the approvals: its pull request goes on by its bump:*, as one without `ui-ux` does.
 //
 // Who counts: the people of the organization (OrgPeople), but those left out (leftOutOf, #887): the people assigned to
 // the parent, or with no one assigned, the one who opened it (no one when a bot did). When that leaves none of the
@@ -56,7 +56,7 @@ const exemptWhy = (e: PairExemption) =>
 
 /**
  * Why a `ui-ux` pull request does not wait for the approvals, for its body: by the repositories of its sub-issues, each
- * left out for now (Gasho.GPUI, #677) or for good (Gasho.Installer, #1065).
+ * left out for now (Gasho.GPUI, #677) or for good (Gasho.Installer, #1065; Gasho.Senju, #1112).
  */
 export function pairExemptNote(subRepos: string[], exemptions: readonly PairExemption[] = PAIR_EXEMPTIONS): string {
   const repos = [...new Set(subRepos)].sort();
