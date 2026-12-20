@@ -140,7 +140,7 @@ gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(
 
 - Gasho Canary のビルドにだけ入れる（4rtofl/Gasho.Epic#1016）。Gasho（Stable）のビルドには入れない
 - アプリ（Gasho.GPUI）では、Stable の画面の上に分岐を足さず、画面やモジュールの単位で `#[cfg(feature = "canary")]` の別のファイルに書く
-- gasho-hub・gasho-daemon では、口を足す形で入れる。アプリは、対応しているかを見て使う。gasho-daemon が自分から動きを変える機能は、アプリが頼んだときだけ動かす
+- gasho-hub・gasho-daemon では、口を足す形で入れる。アプリは、対応しているかを見て使う。gasho-daemon が自分から動きを変える機能は、アプリが頼んだときだけ動かす（決まりは 4rtofl/Gasho.Hub の `docs/compatibility.md`）
 ```
 
 作業に順番があるとき（protocol を変えてから、それを使う側を変えるなど）は、どれが先に main に入る必要があるかを、親の Issue か sub-issue に書きます。
