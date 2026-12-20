@@ -139,6 +139,21 @@ describe("buildUserMessage", () => {
     assert.deepEqual(omitted, []);
   });
 
+  // #1107 condition 10
+  it("puts each sub PR's 完了の条件と試験 in what the criterion completion reads, even past the body's budget", () => {
+    const map = "## 完了の条件と試験\n\n1. 〜すると、〜になる\n   試験：`scripts/epic/x.test.ts` の `does it`\n";
+    const base = input("+x");
+    const long = `${"前置き。".repeat(3_000)}\n\n${map}`;
+    const { text } = buildUserMessage({ ...base, pulls: [{ ...base.pulls[0]!, body: long }, { repo: "Gasho.Plugins", number: 272, title: "other", body: map, files: [], carried: { parent: 223 } }] });
+    assert.match(text, /<data kind="tests-map" ref="4rtofl\/Gasho\.Hub#2">\n## 完了の条件と試験\n\n1\. 〜すると、〜になる\n   試験：`scripts\/epic\/x\.test\.ts` の `does it`\n*<\/data>/);
+    assert.doesNotMatch(text, /kind="tests-map" ref="4rtofl\/Gasho\.Plugins#272"/, "not for one carried along");
+    const none = buildUserMessage(input("+x")).text;
+    assert.match(none, /<data kind="tests-map" ref="4rtofl\/Gasho\.Hub#2">\n（本文に「## 完了の条件と試験」が無い）\n<\/data>/);
+    assert.match(SYSTEM_PROMPT, /kind="tests-map"/);
+    assert.match(SYSTEM_PROMPT, /試験：の試験が、その条件を確かめているか/);
+    assert.match(SYSTEM_PROMPT, /試験にしない：のわけが通るか/);
+  });
+
   it("leaves out diffs past the budget, says so, and asks for a gap rather than a person", () => {
     const big = "+" + "x".repeat(39_000);
     const many: ReviewInput = { ...input(""), pulls: [{ repo: "Gasho.Hub", number: 2, title: "pr", body: "", files: Array.from({ length: 12 }, (_, i) => ({ filename: `f${i}.go`, additions: 1, deletions: 0, patch: big })) }] };

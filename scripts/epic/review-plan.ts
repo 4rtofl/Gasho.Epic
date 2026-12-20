@@ -13,11 +13,16 @@
 //
 // A gap (what Claude could not make sure of) passes and becomes a follow-up issue (#273). Only a problem, text that
 // tries to steer the review, or a criterion left unanswered sends the pull request to a person.
+//
+// For the criterion completion, Claude reads each sub PR's section `## 完了の条件と試験` apart from its body (#1107,
+// tests-map.ts), so that a long body does not cut it off: whether each test named checks its condition, and whether each
+// reason for not testing one holds. Whether the section is there and complete is the Epic bot's to check, not Claude's.
 
 import { verdictComment, type VerdictKind } from "./lane.ts";
+import { TESTS_HEADING, testsMapOfBody } from "./tests-map.ts";
 
 export const CRITERIA = [
-  { id: "completion", label: "完了の条件", text: "各 sub-issue の「完了の条件」を、マージされた差分が満たしているか" },
+  { id: "completion", label: "完了の条件", text: "各 sub-issue の「完了の条件」を、マージされた差分が満たしているか（sub PR の「完了の条件と試験」の試験が、その条件を確かめているか）" },
   { id: "scope", label: "範囲", text: "sub-issue の「対象外」や範囲の外に手を入れていないか" },
   { id: "tests", label: "試験", text: "新しく足した振る舞いに試験があるか" },
   { id: "protocol", label: "protocol", text: "リポジトリをまたぐ変更で、protocol の使い方が揃っているか" },
@@ -32,7 +37,7 @@ Epic の PR は、ほかの Epic の sub PR や、Epic につながらない PR 
 
 決まった規則が、この PR を「自動レビュー」の側に振り分けました（危ない場所に触らず、変更も小さいと見た）。あなたが見るのは、次の 4 つだけです。
 
-1. completion：各 sub-issue の「完了の条件」（「終わりの条件」など）を、マージされた差分が満たしているか
+1. completion：各 sub-issue の「完了の条件」（「終わりの条件」など）を、マージされた差分が満たしているか。kind="tests-map" は、その sub PR の本文の「## 完了の条件と試験」です。完了の条件ごとに、確かめる試験（試験：）か、試験にしないわけと確かめ方（試験にしない：）が書いてあります。completion では、試験：の試験が、その条件を確かめているか（差分にその試験があり、条件の「〜のとき、〜すると、〜になる」を確かめているか）と、試験にしない：のわけが通るか（見た目や実機でしか見えない動きなど、試験にしにくいものか）も見ます。足りないものの gap と problem の分け方は、ほかと同じです。tests-map に節が無い sub PR は、この決まりより前のものなので、それだけでは gap にも problem にもしません
 2. scope：sub-issue の「対象外」や、sub-issue の範囲の外に手を入れていないか
 3. tests：新しく足した振る舞いに試験があるか
 4. protocol：リポジトリをまたぐ変更で、protocol（メッセージの名前・形）の使い方が揃っているか。protocol に触れていなければ n/a
@@ -214,6 +219,8 @@ export function buildUserMessage(input: ReviewInput): { text: string; omitted: s
   let left = DIFF_BUDGET;
   for (const p of input.pulls) {
     const kind = p.carried ? `kind="carried-pr"${p.carried.parent ? ` epic="${p.carried.parent}"` : ""}` : `kind="sub-pr"`;
+    // The section of the conditions and their tests, apart from the body so that a long body does not cut it off (#1107)
+    if (!p.carried) parts.push(`<data kind="tests-map" ref="4rtofl/${p.repo}#${p.number}">`, cut(testsMapOfBody(p.body) ?? `（本文に「${TESTS_HEADING}」が無い）`, TEXT_BUDGET / 2), "</data>", "");
     parts.push(`<data ${kind} ref="4rtofl/${p.repo}#${p.number}">`, `# ${p.title}`, "", cut(p.body, TEXT_BUDGET / 2), "");
     for (const f of p.files) {
       const head = `## ${f.filename}（${f.status ?? "modified"}、+${f.additions} -${f.deletions}）`;

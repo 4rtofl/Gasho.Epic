@@ -41,6 +41,11 @@
 // not pass, whatever else it waits for. Sub PRs merged before the rule came into main do not count, and those of
 // Gasho.Installer are not asked for them (SHOTS_EXEMPT_REPOS, #1084). What it read is kept in the body; it reads again
 // when the head changes, and every run for the sub PRs that had neither.
+// For every parent (with `ui-ux` or not), the bot reads the same sub PRs' bodies for the section `## 完了の条件と試験`
+// (tests-map.ts, #1107), and the bodies of the sub-issues they close: while one has no such section, has not as many
+// items as its sub-issues have conditions of completion, or has an item with neither `試験：` nor `試験にしない：`,
+// `epic-acceptance` does not pass, whatever else it waits for. The body lists each sub PR's conditions and tests. Sub PRs
+// opened before the rule came into main do not count. It is read again as the screenshots are.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in two groups (other Epics' sub PRs, and pull requests tied to no
 // Epic). Since #894 main takes only approved work, so what it carries waits for nothing (#899: the waiting of #771 and
@@ -73,7 +78,8 @@
 //   node scripts/epic/main.ts            act on the event in GITHUB_EVENT_NAME / GITHUB_EVENT_PATH
 //   node scripts/epic/main.ts plan N     print what it would do for parent N; writes nothing
 //                                        (--any: also for a parent that gets no pull request, to look at it;
-//                                        --shots-since=<ISO time>: when the screenshot rule came in, shots.ts)
+//                                        --shots-since=<ISO time>: when the screenshot rule came in, shots.ts;
+//                                        --tests-since=<ISO time>: when the rule of the tests came in, tests-map.ts)
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (Gasho.Epic's commit statuses to read and write, `epic-acceptance`: the Gasho Triage App's
@@ -163,6 +169,7 @@ import {
 } from "./premerge.ts";
 import { FREE_DESCRIPTION, approveSubPr, approvedDescription, setEpicApproved, waitDescription } from "../sub-pr/run.ts";
 import { SHOTS_FILE, bodiesQuery, merged, missingOf, parseBodies, parseShotsState, shotsGate, shotsSection, splitBySince, toRead, type ShotsState } from "./shots.ts";
+import * as testsMap from "./tests-map.ts";
 import { route, type PullFile, type Routing, type SubPull } from "./route.ts";
 import {
   alreadyInMain,
@@ -1101,6 +1108,48 @@ async function shotsOf(tag: string, own: OwnPull[], head: string, body: string |
   return { state, before };
 }
 
+// ---- The conditions of completion and their tests in every sub PR's body (#1107; tests-map.ts) ----
+
+/** `plan N --tests-since=<ISO time>`: when the rule came in, for a look before it is on main. */
+const TESTS_SINCE_ARG = process.argv.find((a) => a.startsWith("--tests-since="))?.slice("--tests-since=".length);
+
+let testsSince: Promise<string | undefined> | undefined;
+/**
+ * When the rule came into main: the date of the oldest commit on main that has TESTS_FILE (of the last 100 that changed
+ * it, as shotsSinceOnce). Undefined while main does not have it. Read once a run, and only for a parent with a sub PR.
+ */
+const testsSinceOnce = () =>
+  (testsSince ??= TESTS_SINCE_ARG
+    ? Promise.resolve(TESTS_SINCE_ARG)
+    : mainOnce().then(async ({ sha }) => {
+        const commits = await app.rest<{ commit: { committer: { date: string } | null } }[]>("GET", `${REPO}/commits?sha=${sha}&path=${encodeURIComponent(testsMap.TESTS_FILE)}&per_page=100`);
+        return commits.at(-1)?.commit.committer?.date;
+      }));
+
+/**
+ * What the parent's own sub PRs have in their section `## 完了の条件と試験`, against their sub-issues' conditions
+ * (tests-map.ts): kept in the body, and read again only for what may have changed (toRead; #90). Undefined while the rule
+ * is not on main.
+ */
+async function testsOf(tag: string, subs: SubIssue[], own: OwnPull[], head: string, body: string | null | undefined): Promise<testsMap.TestsState | undefined> {
+  const since = await testsSinceOnce();
+  if (!since) {
+    console.log(`${tag}: ${testsMap.TESTS_FILE} is not on main yet; the conditions and their tests are not looked at`);
+    return undefined;
+  }
+  const pulls = own.map((p) => ({ repo: p.repo, number: p.number, issues: testsMap.issuesOf(subs, p) }));
+  const key = reviewKey(own);
+  const { read, kept } = testsMap.toRead(testsMap.parseTestsState(body), head, key, pulls);
+  const got = read.length > 0 ? testsMap.parseTests(await app.graphql<any>(testsMap.testsQuery(read)), read, since) : [];
+  const state: testsMap.TestsState = { head, key, pulls: testsMap.merged(pulls, got, kept) };
+  const missing = testsMap.missingOf(state);
+  const before = state.pulls.filter((p) => p.before).length;
+  console.log(
+    `${tag}: conditions and tests of ${pulls.length} sub PR(s)${read.length ? ` (read ${read.length})` : ""}${missing.length ? `; lacking: ${missing.map((p) => `${p.repo}#${p.number}`).join(" ")}` : ""}${before ? `; opened before the rule: ${before}` : ""}`,
+  );
+  return state;
+}
+
 async function setStatus(sha: string, a: Acceptance, targetUrl: string, dryRun: boolean) {
   if (dryRun) return console.log(`would set ${CONTEXT} on ${sha.slice(0, 7)}: ${a.state} ${a.description}`);
   const current = await statuses().rest<{ context: string; state: string; description: string | null }[]>(
@@ -1291,10 +1340,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // A `ui-ux` parent (one left out by #677 or #1065 too): the screenshots of its sub PRs on main (#811), and of the open ones of
   // a parent that waits for an approval (#897)
   const shots = headSha && isUiUx(labels) ? await shotsOf(tag, own, headSha, open?.body) : undefined;
+  // Every parent with a sub PR: the conditions of completion and their tests in the sub PRs' bodies (#1107)
+  const tests = headSha && own.length > 0 ? await testsOf(tag, subs, own, headSha, open?.body) : undefined;
   if (open && !needsPair && !lane) await dropPairLabel(open, dryRun);
 
-  // A parent that waits for an approval (#897): approved with what it holds now (the approval gates and the screenshots
-  // pass, out of draft or marked ready now, no `hold`), its sub PRs get `epic-approved` and go into main; not approved,
+  // A parent that waits for an approval (#897): approved with what it holds now (the approval gates, the screenshots and
+  // the tests pass, out of draft or marked ready now, no `hold`), its sub PRs get `epic-approved` and go into main; not approved,
   // a success on them goes back to pending. Done before the body is written, so that the body says what blocks it.
   const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   let release: { approved: boolean; blocked?: string } | undefined;
@@ -1317,6 +1368,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
       if (lane) g = laneGate(allReady, g, lane.decision, { active: ACTIVE, approval: got });
     }
     g = shotsGate(allReady, g, shots?.state);
+    g = testsMap.testsGate(allReady, g, tests);
     const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
     const approved = g.state === "success" && !holdNow && !draftAfter;
     release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun) };
@@ -1350,6 +1402,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     carryText,
     shots && { section: shotsSection(shots.state, shots.before) },
     pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged, blocked: release?.approved ? release.blocked : undefined },
+    tests && { section: testsMap.testsSection(tests) },
   );
   let pr = open;
   if (dryRun) {
@@ -1404,6 +1457,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     }
   }
   a = shotsGate(allReady, a, shots?.state);
+  a = testsMap.testsGate(allReady, a, tests);
   // A revert waited for does not hold the sub PRs back (release above): their merge into main takes the revert in.
   a = finish(a);
   await setStatus(headSha, a, parent.html_url, dryRun);

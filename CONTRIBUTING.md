@@ -15,8 +15,8 @@ bot の仕組みと入れ方、細かい規則は [README](README.md) にあり�
 1. Gasho.Epic に、テンプレートから Issue を立てる（親の Issue）
 2. 立てる人がテンプレートで選んだ「変更の大きさ」と「UI/UX の変更」から、bot が `bump:*`・Issue type・`beta`・`ui-ux` を付ける（AI は呼ばない）
 3. 取りかかる人が、変更が要るリポジトリに sub-issue を立てて親の Issue につなぎ、取りかかる。sub-issue に自分を Assign し、Status を「In progress」にする。親の Issue と、それを束ねる `[EpicGames]` の Issue にも、自分を Assign する
-4. そのリポジトリにブランチを作り、自分を Assign した PR（sub PR）を出す。承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの）の sub PR は、必須のチェックが通ると、自動でマージされる。承認の要る Epic（`bump:minor`・`bump:major`、`ui-ux`）の sub PR は、必須のチェックが通っても main に入らず、Epic の PR の承認を待つ
-5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。bot は、sub PR の Assignee を Epic の PR に足す。承認の要らない Epic では、sub-issue がすべて閉じると、必須のチェックが通ってマージされる。承認の要る Epic では、Epic の PR はマージ前の sub PR を指し、sub PR がそろうとレビューに進む。承認されると、bot が sub PR を main に入れてから、Epic の PR をマージする。ほかの Epic の sub PR を一緒に運んでも待たない。ただし、新しい形の前に承認前のまま main に入り、そのあと revert した sub PR を、その revert なしで運ぶあいだは待つ
+4. そのリポジトリにブランチを作り、完了の条件ごとの試験を実装より先のコミットに書いてから実装し、自分を Assign した PR（sub PR）を出す。本文の「完了の条件と試験」に、条件と試験の対応を書く。承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの）の sub PR は、必須のチェックが通ると、自動でマージされる。承認の要る Epic（`bump:minor`・`bump:major`、`ui-ux`）の sub PR は、必須のチェックが通っても main に入らず、Epic の PR の承認を待つ
+5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。bot は、sub PR の Assignee を Epic の PR に足し、sub PR の本文の条件と試験の対応を確かめて並べる。承認の要らない Epic では、sub-issue がすべて閉じると、必須のチェックが通ってマージされる。承認の要る Epic では、Epic の PR はマージ前の sub PR を指し、sub PR がそろうとレビューに進む。承認されると、bot が sub PR を main に入れてから、Epic の PR をマージする。ほかの Epic の sub PR を一緒に運んでも待たない。ただし、新しい形の前に承認前のまま main に入り、そのあと revert した sub PR を、その revert なしで運ぶあいだは待つ
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
 7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは README の「[Beta 機能の流れ](README.md#beta-機能の流れ)」にあります
 
@@ -27,9 +27,10 @@ flowchart TD
   parentIssue["Gasho.Epic に親の Issue を立てる<br>テンプレートで「変更の大きさ」と「UI/UX の変更」を選ぶ"]:::person
   addLabels["選んだ答えからラベルを付ける<br>Feature は bump:minor と beta、patch・nitpick は bump:patch<br>UI/UX の変更が「あり」なら ui-ux も付ける"]:::bot
   subIssue["変更が要るリポジトリに sub-issue を立てる<br>親の Issue につなぎ、Status を In progress にする<br>sub-issue・親の Issue・[EpicGames] の Issue に自分を Assign する"]:::person
-  subPr["ブランチを作り、自分を Assign した sub PR を出す<br>ui-ux の親なら、本文にスクリーンショットか「画面の変更：なし」を書く（Gasho.Installer は求めない）"]:::person
+  subPr["ブランチを作り、完了の条件ごとの試験を実装より先のコミットに書き、<br>自分を Assign した sub PR を出す<br>本文の「完了の条件と試験」に、条件と試験の対応を書く<br>ui-ux の親なら、本文にスクリーンショットか「画面の変更：なし」を書く（Gasho.Installer は求めない）"]:::person
   autoMerge["必須のチェックが通ると、sub PR を自動でマージする<br>Epic の PR の submodule も進め、sub PR の Assignee を Epic の PR に足す"]:::bot
   holdSub["sub PR を main に入れず、epic-approved を pending にして待つ<br>Epic の PR の submodule を、マージ前の sub PR の head に向け、<br>sub PR の Assignee を Epic の PR に足す"]:::bot
+  testsMap["sub PR の本文の完了の条件と試験の対応を Epic の PR に並べる<br>節が無い・項目の数が合わない・試験の行が無い項目がある sub PR があると、<br>Epic の PR を通さない（この決まりより前に開いた sub PR は数えない）"]:::bot
   shots["sub PR の本文のスクリーンショットを Epic の PR に並べる<br>画像も「画面の変更：なし」も無い sub PR があると、Epic の PR を通さない"]:::bot
   undraft["Epic の PR の Draft を外す<br>sub-issue がすべて main に入ったとき<br>（承認の要る Epic では、sub PR がそろったとき）"]:::bot
   askReview["Assign の人（無ければ起票者）以外の Org の人から<br>1 人を選んでレビューを依頼する<br>Web・Hub・Daemon・Plugins の sub-issue があれば、検証ステージにも上げる"]:::bot
@@ -51,10 +52,10 @@ flowchart TD
   subIssue --> subPr
   subPr -->|"承認の要らない Epic（bump:patch で ui-ux なし、外したリポジトリだけの bump:patch）"| autoMerge
   subPr -->|"承認の要る Epic（bump:minor・bump:major、ui-ux）"| holdSub
-  autoMerge -->|"ui-ux あり（外したリポジトリだけの親）"| shots
-  autoMerge -->|"ui-ux なし"| undraft
-  holdSub -->|"ui-ux あり"| shots
-  holdSub -->|"ui-ux なし"| undraft
+  autoMerge --> testsMap
+  holdSub --> testsMap
+  testsMap -->|"ui-ux あり"| shots
+  testsMap -->|"ui-ux なし"| undraft
   shots --> undraft
   undraft -->|"ui-ux あり（外したリポジトリだけの親を除く）"| askReview
   undraft -->|"ui-ux なしか外したリポジトリだけ、bump:patch"| checkOnly
@@ -128,7 +129,9 @@ gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(
 
 1. 親への参照と、この作業が親の中で何のためにあるか。1 行めは `4rtofl/Gasho.Epic#<親の番号> の <n> つめの作業です。`（Gasho.Epic の中なら `#<親の番号>`）
 2. `## やること`：箇条書き
-3. `## 完了の条件`：確かめられる形（「〜すると、〜になる」）の箇条書き。親の「終わりの条件」を、リポジトリごとに分けたもの
+3. `## 完了の条件`：番号を付けた箇条書き（`1.`・`2.`）。親の「終わりの条件」を、リポジトリごとに分けたもの。1 つの条件を 1 つの試験で確かめられる形（「〜のとき、〜すると、〜になる」）で書きます（[#1105](https://github.com/4rtofl/Gasho.Epic/issues/1105)）。番号は、sub PR の本文の「完了の条件と試験」で、条件と試験を対応させるのに使います（下の「[PR の本文](#pr-の本文)」）
+   - 不具合を直す sub-issue では、1 つめの完了の条件を「再現の手順をなぞる試験が、直す前に落ち、直したあとに通る」にします
+   - 試験にしにくい条件（見た目、実機でしか見えない動きなど）は、そうと分かるように書き、確かめ方（スクリーンショット・検証ステージ・実機）を添えます
 4. `## 対象外`：この sub-issue ではやらないこと
 5. Feature（親に `beta` が付いている）なら、`## Beta 機能` の節を足します。`#262` は、Gasho.Epic の中なら `#262`、ほかのリポジトリなら `4rtofl/Gasho.Epic#262` と書きます。判定の Issue の作業では、機能はもうフラグの中にあるので、足しません
 
@@ -211,7 +214,17 @@ Closes 4rtofl/Gasho.Hub#115
 - 閉じる Issue が、すべてそのリポジトリの sub-issue のときだけ、自動マージの対象になります
 - sub-issue は、main に入った PR で閉じます。手で閉じた sub-issue があると、Epic の PR は通りません。やめた作業は、not planned で閉じます
 - 親の Issue に `ui-ux` があるときは、画面を変えた sub PR の本文にスクリーンショット（`![説明](URL)` か `<img ...>`）を貼ります。画面を変えない sub PR（Daemon・Hub の下回りなど）は、本文に `画面の変更：なし` の行を書きます。どちらも無い sub PR があると、Epic の PR は通りません（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)。下の「[Epic の PR](#epic-の-pr)」）。Gasho.Installer の sub PR には求めません。どちらも無くても Epic の PR を止めず、画像があれば同じに並べます（[#1084](https://github.com/4rtofl/Gasho.Epic/issues/1084)）。sub PR の必須のチェックには入らず、止まるのは Epic の PR だけです。マージの前でもあとでも本文を直せます。コードの中（`` ` `` や ```` ``` ````）と HTML のコメントの中に書いたものは数えません
+- 閉じる sub-issue の「完了の条件」と試験の対応を、`## 完了の条件と試験` の節に書きます（[#1105](https://github.com/4rtofl/Gasho.Epic/issues/1105)）。完了の条件を同じ番号で、番号を付けた箇条書きで並べ、それぞれの下に `試験：`（確かめる試験のファイルと名前）か `試験にしない：`（わけと確かめ方）の行を書きます。sub-issue を 2 つ以上閉じる sub PR は、全部の条件を続けて並べます。節が無い・項目の数が閉じる sub-issue の完了の条件の数と合わない・どちらの行も無い項目がある sub PR があると、Epic の PR は通りません（下の「[Epic の PR](#epic-の-pr)」）。スクリーンショットと同じに、sub PR の必須のチェックには入らず、マージの前でもあとでも本文を直せ、コードの中と HTML のコメントの中に書いたものは数えません。この決まりが main に入る前に開いた sub PR には求めません。試験の名前が本当にあるか、その試験が条件を確かめているかは、bot は見ず、自動レビューとレビューする人が見ます
 - 画像は、人は今までどおり、PR の本文の編集で落として user-attachments の URL を貼ってもかまいません。エージェントのセッションは user-attachments に上げられないので、Gasho.Epic のブランチ `screenshots` に `scripts/shots/push.ts` で置き、出た Markdown を本文に貼ります（[#839](https://github.com/4rtofl/Gasho.Epic/issues/839)。人も使えます）。置き場所は `<リポジトリ>/<PR の番号>/<名前>` で、URL は push したコミットに固定されます。`screenshots` は足すだけで、消す・書き換える・force push はしません。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
+
+```markdown
+## 完了の条件と試験
+
+1. 〜すると、〜になる
+   試験：`<ファイル>` の `<試験の名前>`
+2. 〜すると、〜が見える
+   試験にしない：見た目の変化のため。確かめ方：スクリーンショット
+```
 
 ```text
 画面の変更：なし
@@ -230,6 +243,7 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面
 ### コミット
 
 - エージェントが書いたコミットには、そのエージェントの trailer を付けます。Claude Code なら `Co-Authored-By:` と `Claude-Session:` です
+- 取りかかる人（エージェントも含む）は、完了の条件ごとの試験を、実装より先のコミットに書きます（[#1105](https://github.com/4rtofl/Gasho.Epic/issues/1105)）。作ったものに合わせた試験にならず、条件の読み違いを試験で見つけられるようにするためです。手元で試験を流すリポジトリ（Gasho.Hub・Gasho.Web・Gasho.Plugins・Gasho.Epic など）では、実装の前に流して、落ちることを確かめます。手元でビルドしないリポジトリ（下の「[ビルドと試験](#ビルドと試験)」の Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Mobile。[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)）では、落ちることの確かめは求めません。先に落ちたことは、bot は確かめません
 - マージは squash だけです。PR のコミットは、1 つにまとめて main に入ります
 
 ## ビルドと試験
@@ -297,6 +311,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 - bot は、sub PR の Assignee を Epic の PR の Assignee に足します（[#1029](https://github.com/4rtofl/Gasho.Epic/issues/1029)）。足すのは、main に入った sub PR と、承認の要る Epic では、Epic の PR が指すマージ前の sub PR（Draft を除く）の Assignee です。すでに入っている人は重ねて足しません。bot は Assignee を外さないので、人が付けた Assignee は残ります。Epic の PR の Assignee は、`ui-ux` の Approve から除く人（親の Issue の Assignee）には入りません
 - ステータス `epic-acceptance` は、sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。承認の要る Epic では、承認のあとも、sub PR が main に入るまでは「承認済み。sub PR を main に入れるのを待つ」で pending のままです
 - sub-issue がすべて main に入ると（承認の要る Epic では、sub-issue のすべてに、そろった sub PR があると）、bot が Draft を外します。親の Issue に `ui-ux`（UI/UX の変更がある）があれば、`bump:*` によらず、振り分けをせず、ラベル `review:ui-ux` を付けます（#711 までの名前は `review:two-approvals` で、bot が名前を変えます）。`epic-acceptance` は、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人のうち 1 人の Approve が、今の中身に付くと通ります（中身は下の「Approve の数え方」）。bot は、その中からランダムに 1 人を選び、その人にだけレビューを依頼します（[#887](https://github.com/4rtofl/Gasho.Epic/issues/887)）。選んだ人は PR の本文に残し、その人が Assign されるか Org の人でなくなるまで選び直しません。依頼した人でなくても、除いた人以外の Approve なら数えます。Assign の人（無ければ起票者）の Approve は数えません。起票者が bot で Assign が無いときと、Org の人が全員 Assign されているときは、誰も除かず、誰の Approve も数えます。Org の人は、Org のメンバーから bot を除いた人です（Gasho Epic の App に Members の読み取りがあれば、公開していない人も入ります）。Changes requested を付けた人がいると、その人が Approve し直すまで通りません。詳しくは README の「[UI/UX の変更がある Epic の PR](README.md#uiux-の変更がある-epic-の-pr)」にあります
+- どの親でも（`ui-ux` の有無によらず）、bot が、スクリーンショットと同じ sub PR（sub-issue を閉じて main に入った sub PR と、承認の要る Epic では、マージ前の sub PR）と、それが閉じる sub-issue の本文を読みます（[#1105](https://github.com/4rtofl/Gasho.Epic/issues/1105)）。`## 完了の条件と試験` の節が無い、項目の数が閉じる sub-issue の `## 完了の条件` の項目の数（`-` の箇条書きでも番号付きでも数えます）と合わない、`試験：` も `試験にしない：` も無い項目がある、のどれかに当たる sub PR が 1 つでもあれば、Approve などほかの条件がそろっても `epic-acceptance` は通らず、Epic の PR の本文の「完了の条件と試験」の節に、その sub PR と足りないもの（節が無いこと、両方の数、項目の番号）が出ます。そろったら、同じ節に、sub PR ごとの条件と試験の対応が並び、レビューする人が 1 か所で見られます（長いときは、sub PR の本文で見るように出します）。この決まりが main に入る前に開いた sub PR は数えません。読み直しはスクリーンショットと同じです（足りない sub PR があるあいだは作り直すたびに、そろったら head が変わったときだけ）。sub-issue がすべて Gasho.Epic にある親は、bot が Epic の PR を閉じるので対象外です。試験が本当にあるか、条件を確かめているかは、bot では見ません。詳しくは README の「[sub PR の完了の条件と試験](README.md#sub-pr-の完了の条件と試験)」にあります
 - 親の Issue に `ui-ux` があれば（下の外したリポジトリだけの親も）、bot が、sub-issue を閉じて main に入った sub PR（承認の要る Epic では、マージ前の sub PR も）の本文を読み、Epic の PR の本文の「スクリーンショット」の節に、sub PR ごとの画像を並べます（[#809](https://github.com/4rtofl/Gasho.Epic/issues/809)）。画像も `画面の変更：なし` の行も無い sub PR が 1 つでもあれば、Approve などほかの条件がそろっても `epic-acceptance` は通らず、その sub PR の名前と直し方が節に出ます。Gasho.Installer の sub PR は、どちらも無くても止めず、節に「求めない」と出します（画像があれば並べます。[#1084](https://github.com/4rtofl/Gasho.Epic/issues/1084)）。not planned で閉じた sub-issue と、この決まりが main に入る前に main に入った sub PR は数えません。bot は、読んだ中身を本文（隠しコメント）に残し、足りない sub PR があるあいだは、作り直すたびに（10 分ごとの見直しでも）その本文を読み直します。そろったら、head が変わったときだけ読み直します。画像の中身（本当にその画面か）は bot は見ず、レビューする人が見ます。詳しくは README の「[sub PR のスクリーンショット](README.md#sub-pr-のスクリーンショット)」にあります
 - sub-issue がすべて、`review:ui-ux` の Approve から外したリポジトリにある親は、`ui-ux` があってもその Approve を待たず、下の `ui-ux` の無い PR と同じに進みます。`bump:patch` なら、人が見ずにマージされます。外したのは、検証ステージで変更を触れない次のリポジトリです。どちらか一方だけの親も、両方にまたがる親も外します。ほかのリポジトリにも sub-issue がある親（not planned で閉じたものも数えます）と、sub-issue がまだ無い親は、`review:ui-ux` の Approve を待ちます。Epic の PR の本文の「マージ」に、外したリポジトリごとに、一時的な扱いかずっとの扱いかを出します
   - Gasho.GPUI：一時的な扱いです（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）。元に戻すには、`scripts/lib/epic-approval.ts` の `PAIR_EXEMPTIONS` から Gasho.GPUI の行を消し、この扱いを書いた文と図を直します
@@ -316,7 +331,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 
 1. 作業中：submodule は、各リポジトリのマージ前の sub PR の head（積んだものは、いちばん上の head）を指します。Draft の sub PR は指しません
 2. そろった：数に入る sub-issue のすべてが、main に入ったか、マージ前の sub PR がそろうと（Draft でない、積み方が正しい、そのリポジトリの必須のチェックが `epic-approved` のほかすべて通った、Chusai が人の判断を求めていない）、bot が Draft を外し、レビューに進みます（`review:ui-ux`・振り分け・`review:auto`）。振り分けと自動レビューは、マージ前の sub PR の差分を読み、検証ステージは、マージ前の sub PR の head から作られます。待っている sub-issue には、本文のチェックリストに、何を待っているか（sub PR が無い、Draft、チェック待ち、積んでいない、Chusai が人の判断を求めている）が出ます
-3. 承認された：今の中身に Approve が付き（`review:auto` の自動レビューの approve も）、スクリーンショットの関門も通り、`hold` が無ければ、bot が sub PR の `epic-approved` を success にし、sub PR が自動マージで main に入ります（積んだものは下から順に）
+3. 承認された：今の中身に Approve が付き（`review:auto` の自動レビューの approve も）、スクリーンショットと、完了の条件と試験の関門も通り、`hold` が無ければ、bot が sub PR の `epic-approved` を success にし、sub PR が自動マージで main に入ります（積んだものは下から順に）
 4. すべて main に入った：bot が submodule を main のマージのコミットに進めます。中身が同じなので Approve を数え、`epic-acceptance` が通ってマージされます。submodule がマージ前の sub PR の head を指すあいだは、ほかの条件がそろっても `epic-acceptance` は通りません
 
 承認のあとに sub PR を main に入れるのも bot なので、人の手は要りません。入れられないとき（bot の権限が足りないなど）は、Epic の PR の本文の「マージ」の節と `epic-acceptance` に、どの sub PR の何を待っているかが出ます。詳しくは README の「[承認の要る Epic の PR](README.md#承認の要る-epic-の-prマージ前の-sub-pr)」にあります。
