@@ -449,7 +449,7 @@ Gasho.Senju のルールセット（2026-12-16 に置いた）が今求めるの
 
 Gasho.Senju の積み（[4rtofl/Gasho.Senju#6](https://github.com/4rtofl/Gasho.Senju/pull/6)・[#8](https://github.com/4rtofl/Gasho.Senju/pull/8)・[#9](https://github.com/4rtofl/Gasho.Senju/pull/9)・[#11](https://github.com/4rtofl/Gasho.Senju/pull/11)・[#12](https://github.com/4rtofl/Gasho.Senju/pull/12)）は、ほかにも次のチェックを置きます。どれも今は必須ではありません。積みが main に入ってから、人が許したものをルールセットに足し、この表を直します。
 
-- `ci.yml`：`clippy (windows-x64)`・`test (windows-x64)`・`clippy (darwin-arm64)`・`test (darwin-arm64)`・`test (linux-wayland-gnome)`・`test (linux-wayland-kde)`・`scripts`（リリースのスクリプトの試験）
+- `ci.yml`：`clippy (windows-x64)`・`test (windows-x64)`・`darwin-arm64`（macOS の clippy と試験を 1 つの job で。[#1165](https://github.com/4rtofl/Gasho.Epic/issues/1165)）・`test (linux-wayland-gnome)`・`test (linux-wayland-kde)`・`scripts`（リリースのスクリプトの試験）
 - `build.yml`：`build (linux-x64)`（リリースと同じ形の linux-x64 のビルド）・`run (linux-x64, <image>)`（Ubuntu 22.04・24.04、Debian 12・13、Fedora、Arch Linux のコンテナーでの起動。6 つ）
 - `release.yml` の試し：`native (darwin-arm64)`・`native (linux-x64)`・`native (windows-x64)`・`pack`。`release.yml`・`scripts/`・`macos/scripts/` を変えた PR でだけ流れるので、必須にはできません
 
