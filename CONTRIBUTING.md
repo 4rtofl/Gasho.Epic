@@ -18,7 +18,7 @@ bot の仕組みと入れ方、細かい規則は [docs/](docs/) にあります
 4. そのリポジトリにブランチを作り、完了の条件ごとの試験を実装より先のコミットに書いてから実装し、自分を Assign した PR（sub PR）を出す。本文の「完了の条件と試験」に、条件と試験の対応を書く。承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの）の sub PR は、必須のチェックが通ると、自動でマージされる。承認の要る Epic（`bump:minor`・`bump:major`、`ui-ux`）の sub PR は、必須のチェックが通っても main に入らず、Epic の PR の承認を待つ
 5. bot が、Gasho.Epic に submodule を進める PR（Epic の PR）を開いている。bot は、sub PR の Assignee を Epic の PR に足し、sub PR の本文の条件と試験の対応を確かめて並べる。承認の要らない Epic では、sub-issue がすべて閉じると、必須のチェックが通ってマージされる。承認の要る Epic では、Epic の PR はマージ前の sub PR を指し、sub PR がそろうとレビューに進む。承認されると、bot が sub PR を main に入れてから、Epic の PR をマージする。ほかの Epic の sub PR を一緒に運んでも待たない。ただし、新しい形の前に承認前のまま main に入り、そのあと revert した sub PR を、その revert なしで運ぶあいだは待つ
 6. Epic の PR がマージされると、次の 15 分ごとの起動で、各リポジトリのリリースが出る
-7. Feature（`beta` の付いた Issue）なら、Beta に出たあと、bot が「Beta の判定：<元の題>」の Issue を立てる。使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは 「[Beta 機能の流れ](docs/beta.md)」にあります
+7. Feature（`beta` の付いた Issue）は Gasho Canary のビルドにだけ入る。Epic の PR のマージで Gasho Canary に出たら、bot が「Beta の判定：<元の題>」の Issue を立てる。Gasho Canary で使ったコントリビューターが、正規版・プラグイン・改善・廃止を決め、判定のあとの作業を書いて、本文の「変更の大きさ」と「UI/UX の変更」を書き換える。作業の sub-issue は、ほかの Issue と同じに、取りかかる人が立てる。流れは 「[Beta 機能の流れ](docs/beta.md)」にあります
 
 図にすると、次のようになります。橙は人（エージェントも含む）がすること、青は bot がすることです。Gasho.Epic 自身の PR（`epic/` のブランチ以外）や `hold`、待つあいだの衝突を直す Chusai などの例外は、図には入れず、下の各節に書いています。図の「承認の要る Epic」は、Epic の PR が承認を求める親（`bump:minor`・`bump:major`・`bump:*` の無いもの、`ui-ux` のもの。外したリポジトリだけの親は `bump:*` で決める）のことです（[#894](https://github.com/4rtofl/Gasho.Epic/issues/894)。下の「[sub PR](#sub-pr)」）。図の「外したリポジトリだけ」は、sub-issue がすべて、`review:ui-ux` の Approve から外したリポジトリ（一時的に外している Gasho.GPUI。[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)。ずっと外す Gasho.Installer（[#1065](https://github.com/4rtofl/Gasho.Epic/issues/1065)）と Gasho.Senju（[#1112](https://github.com/4rtofl/Gasho.Epic/issues/1112)））にある親のことです（下の「[Epic の PR](#epic-の-pr)」）。
 
@@ -42,10 +42,10 @@ flowchart TD
   subToMain["sub PR の epic-approved を success にし、<br>sub PR を積みの下から main に入れる<br>Epic の PR の submodule を main のマージのコミットに進める"]:::bot
   carryWait["revert した sub PR を、その revert なしで運ぶときは、<br>submodule の範囲に revert が入るまで待つ"]:::bot
   epicMerge["Epic の PR をマージする"]:::bot
-  releaseBeta["リリースを出し、Beta に届ける<br>15 分ごとの起動で、各リポジトリから出る"]:::bot
+  releaseBeta["リリースを出す<br>15 分ごとの起動で、各リポジトリから出る<br>Feature は Gasho Canary のビルドにだけ入る"]:::bot
   judgeIssue["「Beta の判定」の Issue を立てる"]:::bot
-  decideBeta["使ってから、正規版・プラグイン・改善・廃止を決める"]:::person
-  promoteStable["stable.json を書き換える PR を出し、マージする"]:::person
+  decideBeta["Gasho Canary で使ってから、正規版・プラグイン・改善・廃止を決める<br>正規版なら、Canary の実装を Stable の側に移す"]:::person
+  promoteStable["Canary から Gasho（Stable）を切り出して出す<br>手順は #1017 で決める"]:::person
 
   parentIssue --> addLabels
   addLabels --> subIssue
@@ -72,7 +72,7 @@ flowchart TD
   epicMerge --> releaseBeta
   releaseBeta -->|"Feature のとき"| judgeIssue
   judgeIssue --> decideBeta
-  releaseBeta -->|"Stable に上げるとき"| promoteStable
+  releaseBeta -->|"Stable のアプリを出すとき"| promoteStable
 
   classDef person fill:#FDF3E7,stroke:#C9762B,color:#1B232E
   classDef bot fill:#EBF2FA,stroke:#4A7FB8,color:#1B232E
@@ -103,7 +103,7 @@ Issue が立つと、bot（AI は呼ばない）が、答えから次のラベ�
 
 - UI/UX の変更が「あり」なら `ui-ux` を付けます。`ui-ux` の付いた Issue の Epic の PR は、検証ステージで触って確かめ（[#616](https://github.com/4rtofl/Gasho.Epic/issues/616)）、親の Issue に Assign された人（Assign が無ければ起票者）以外の Org の人 1 人の Approve でマージします（[#711](https://github.com/4rtofl/Gasho.Epic/issues/711)・[#887](https://github.com/4rtofl/Gasho.Epic/issues/887)。下の「[Epic の PR](#epic-の-pr)」）。sub-issue がすべて Gasho.GPUI・Gasho.Installer・Gasho.Senju のどれか（またはそのいくつか）にある親は、`ui-ux` があってもその Approve を待ちません。Gasho.GPUI は一時的な扱い（[#677](https://github.com/4rtofl/Gasho.Epic/issues/677)）、Gasho.Installer（[#1065](https://github.com/4rtofl/Gasho.Epic/issues/1065)）と Gasho.Senju（[#1112](https://github.com/4rtofl/Gasho.Epic/issues/1112)）はずっとの扱いです
 - `bump:major` は選択肢に置きません。要るときは、人がラベルを付け替えます
-- Feature は Beta 機能として出し、使ってから正規版・プラグイン・改善・廃止を決めます（#263）。流れは 「[Beta 機能の流れ](docs/beta.md)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
+- Feature は Beta 機能として Gasho Canary のビルドにだけ入れ、使ってから正規版・プラグイン・改善・廃止を決めます（#263・[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。`beta` は、その印です。流れは 「[Beta 機能の流れ](docs/beta.md)」にあります。Feature を立てるときは、テンプレートの「仮説」と「確かめ方」を書きます
 
 見立てが変わったら、本文の答えを書き換えます。bot が、答えの変わった欄のラベルを付け直します。人が付けた・外した `bump:*`・`beta`・`ui-ux` は、bot が上書きしません。人が `bump:*` を付けると、bot は、開いている sub-issue のラベルもそれに合わせます。詳しくは 「[Issue のラベル](docs/issue-labels.md)」にあります。
 
@@ -133,13 +133,14 @@ gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(
    - 不具合を直す sub-issue では、1 つめの完了の条件を「再現の手順をなぞる試験が、直す前に落ち、直したあとに通る」にします
    - 試験にしにくい条件（見た目、実機でしか見えない動きなど）は、そうと分かるように書き、確かめ方（スクリーンショット・検証ステージ・実機）を添えます
 4. `## 対象外`：この sub-issue ではやらないこと
-5. Feature（親に `beta` が付いている）なら、`## Beta 機能` の節を足します。`#262` は、Gasho.Epic の中なら `#262`、ほかのリポジトリなら `4rtofl/Gasho.Epic#262` と書きます。判定の Issue の作業では、機能はもうフラグの中にあるので、足しません
+5. Feature（親に `beta` が付いている）なら、`## Beta 機能` の節を足します。`#1016` は、Gasho.Epic の中なら `#1016`、ほかのリポジトリなら `4rtofl/Gasho.Epic#1016` と書きます。そのリポジトリに当たらない行は消します。判定の Issue の作業では足しません。正規版なら、Canary の実装を Stable の側に移し、古いほうを消すことを「やること」に書きます
 
 ```markdown
 ## Beta 機能
 
-- Beta 機能のフラグで包む（4rtofl/Gasho.Epic#262）。Beta チャネルで On のときだけ動くようにし、Stable では動かさない
-- 機能の ID は 4rtofl/Gasho.Hub の `go/internal/beta/features.json` に足す（Gasho.Hub の作業で）。ほかのリポジトリは、その ID が有効かを読んで分ける
+- Gasho Canary のビルドにだけ入れる（4rtofl/Gasho.Epic#1016）。Gasho（Stable）のビルドには入れない
+- アプリ（Gasho.GPUI）では、Stable の画面の上に分岐を足さず、画面やモジュールの単位で `#[cfg(feature = "canary")]` の別のファイルに書く
+- gasho-hub・gasho-daemon では、口を足す形で入れる。アプリは、対応しているかを見て使う。gasho-daemon が自分から動きを変える機能は、アプリが頼んだときだけ動かす
 ```
 
 作業に順番があるとき（protocol を変えてから、それを使う側を変えるなど）は、どれが先に main に入る必要があるかを、親の Issue か sub-issue に書きます。
@@ -360,7 +361,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 - 対象にしたい Epic の PR にはラベル `staging` を、外したい PR には `staging:skip` を付けます
 - 同じブラウザーで同時に開ける PR は 1 つだけです。今どの PR かは、画面の端の「検証ステージ · PR #<番号>」で分かります
 - プラグインの画面には、その PR の Gasho.Plugins が指すコミットのプラグインが並び、入れて動かせます（[#760](https://github.com/4rtofl/Gasho.Epic/issues/760)）。ステージは外に出ないので、GitHub を読むプラグイン（github など）は GitHub を読めません。プラグインが並ばないときは、画面に理由が出ます
-- その PR がリリースされるときの版で動くので、その PR の Beta 機能も、既定が On ならはじめから有効です（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）。サイドバーの「Beta 機能」で On・Off を切り替えて、両方を確かめられます
+- その PR がリリースされるときの版で動きます（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）。Gasho.Web は、前からある Beta 機能を出したままにしているので（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）、ステージでもそのまま確かめられます
 - 15 分触らないと休みます。「休止中」が出たら「再開する」で起こします。枠が埋まっているときは、順番を待ちます
 - 入れるのは、許可の一覧に Discord のユーザー ID が載っている人だけです。載っていなければ、メンテナーに ID を伝えます
 - 今のコミットに Approve がそろうか、PR が閉じると、検証ステージから消えます。bot のコメントは「破棄しました」と理由に書き換わり、URL が消えます
@@ -389,7 +390,7 @@ Gasho.Epic の sub PR（Gasho.Epic の親につながった Gasho.Epic の sub-i
 
 Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が main を取り込みます（上の「[sub PR](#sub-pr)」）。bot の `epic/` のブランチの PR は扱いません。bot が作り直すたびに、Chusai の push が消えるからです。bot は、その PR にラベル `chusai:skip` を付けます（[#905](https://github.com/4rtofl/Gasho.Epic/issues/905)。外しても、bot が次に動いたときに付け直します）。
 
-ほかの PR（sub-issue を閉じない PR。`stable.json` を書き換える Stable の格上げなど）は、bot の `epic/` のブランチのもののほかは、今までどおり、必須のチェックが通ったあと人がマージします。Gasho.Epic の中だけで終わる親には Epic の PR が無い（bot が Draft を閉じる）ので、あとで人がまとめて見る場所はありません。
+ほかの PR（sub-issue を閉じない PR）は、bot の `epic/` のブランチのもののほかは、今までどおり、必須のチェックが通ったあと人がマージします。Gasho.Epic の中だけで終わる親には Epic の PR が無い（bot が Draft を閉じる）ので、あとで人がまとめて見る場所はありません。
 
 ## リリース
 
@@ -402,13 +403,13 @@ Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が mai
 - Gasho.Installer のタグは `installer-v<版>` で、成果物は `gasho-installer-darwin-arm64.zip`（Gasho.Senju と同じ Developer ID で署名して公証した `Gasho Installer.app`）・`gasho-installer-linux-x64.tar.gz`・`gasho-installer-windows-x64.zip`（署名しない。[#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）と `manifest.json` です（[#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)）。公開の前に、3 つの OS のランナーで展開して開き、ウィンドウが開くことを確かめます。版の決め方は Gasho.Senju と同じです。Worker は、Gasho.Senju と同じ Cron で起動します。App に Gasho.Installer が入るまでは、その Cron の起動は Gasho.Senju のものも含めて落ちます。Gasho.Installer の main に `release.yml` が入るまでは、起動できないことをログに書くだけにしています
 - 版の上げ方（x.y.z と、x.y を揃える系列）は、「[版](docs/versions.md)」にあります。リリースの細かい動きは、各リポジトリの README の「リリース」の節にあります
 
-### チャネル（Beta と Stable）
+### Gasho と Gasho Canary
 
-利用者に届く版は、Beta と Stable の 2 つのチャネルに分かれます（[#261](https://github.com/4rtofl/Gasho.Epic/issues/261)）。
+gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
 
-- Beta：上の流れで出た版は、すべて Beta に届きます。既定のチャネルは Beta です
-- Stable：Gasho.Epic のルートの `stable.json` に書いた版の組（gasho-daemon・gasho-hub・gasho-web）が届きます。Beta で配った版の組を、人が選んで格上げします。格上げは、人が `stable.json` を書き換える PR を出し、必須のチェックが通ったあとにマージして行います。Publish する bot はありません。Gasho.Senju と Gasho.Installer は、Gasho.GPUI と同じく Stable に入らず、Beta だけです。Gasho.Senju の Stable を配る所ができたら、`stable.json` に足します（[#822](https://github.com/4rtofl/Gasho.Epic/issues/822)）
-- `stable.json` の形と CI が確かめること、格上げの手順は、「[チャネル（Beta と Stable）](docs/release.md#チャネルbeta-と-stable)」と「[Stable を Publish する](docs/release.md#stable-を-publish-する)」にあります
+- Gasho.GPUI は、同じコミットから Gasho（Stable）と Gasho Canary の 2 つのアプリを組みます。Gasho Canary は cargo の feature `canary` で組み、Beta 機能はこちらにだけ入ります（「[Beta 機能の流れ](docs/beta.md)」）
+- Stable のアプリを Canary から切り出して出す手順は、[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) で決めます。Gasho.Senju と Gasho.Installer は、1 つのアプリのままです
+- `stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。各リポジトリの `infra/install` の `/<アプリ>/stable/` の取り先が読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出さず、キーは #1017 で消します。CI が確かめることは、「[`stable.json`](docs/release.md#stablejson)」にあります
 
 ## main のルールセット
 
@@ -487,7 +488,7 @@ Gasho.Senju を貢献の流れに入れるために、人が手で行うこと�
 - ブランチと PR の書き方
 - sub PR の自動マージ
 - Epic の PR の振り分けと自動レビュー
-- リリースとチャネル
+- リリースと、Gasho・Gasho Canary の分け方
 - main のルールセットと必須のチェック
 - 各リポジトリの手元で確かめるコマンド
 

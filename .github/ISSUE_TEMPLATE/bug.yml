@@ -59,7 +59,7 @@ body:
       label: 変更の大きさ
       description: 直すのに要る変更の大きさの見立てです。bot がこの答えで、`bump:*` のラベル・Issue type・`beta` を付けます。ふつうの不具合は patch です
       options:
-        - Feature（直すのに機能を足す・変える。版の y を上げ、Beta 機能として出す）
+        - Feature（直すのに機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）
         - patch（直す。版の z を上げる）
         - nitpick（文言・表示のずれなど、小さな直し。版の z を上げる）
     validations:

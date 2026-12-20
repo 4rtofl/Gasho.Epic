@@ -4,7 +4,8 @@
 
 // The judge bot of the Beta flow (4rtofl/Gasho.Epic#263, #264), run by .github/workflows/beta.yml.
 //
-// When a `beta` issue of Gasho.Epic is closed by the merge of its Epic pull request (it went out on the Beta channel),
+// When a `beta` issue of Gasho.Epic is closed by the merge of its Epic pull request (it went into main, and so into the
+// Gasho Canary build, #1016),
 // the bot opens "Beta の判定：<元の題>" in Gasho.Epic: a link to the issue, its hypothesis and how to try it, and the
 // questions of #218. People judge there; the bot decides nothing, sets no deadline and sends no notice. A judge issue
 // that said `beta:iterate` gets `beta` from the labeling bot (scripts/triage/), and when it closes the same way, the bot opens the next
@@ -92,10 +93,14 @@ async function read(number: number) {
   return { issue, refs };
 }
 
-/** Makes a label in Gasho.Epic if it lacks it. */
+/** Makes a label in Gasho.Epic if it lacks it, and puts the description of plan.ts on it if it says something else (#1173). */
 async function ensureLabel(l: { label: string; color: string; description: string }) {
   try {
-    await api.rest("GET", `${REPO}/labels/${encodeURIComponent(l.label)}`);
+    const have = await api.rest<{ description: string | null }>("GET", `${REPO}/labels/${encodeURIComponent(l.label)}`);
+    if ((have.description ?? "") !== l.description) {
+      await api.rest("PATCH", `${REPO}/labels/${encodeURIComponent(l.label)}`, { description: l.description });
+      console.log(`rewrote the description of ${l.label}`);
+    }
   } catch (e) {
     if (!isStatus(e, 404)) throw e;
     await api.rest("POST", `${REPO}/labels`, { name: l.label, color: l.color, description: l.description });

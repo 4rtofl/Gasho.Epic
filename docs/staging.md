@@ -13,7 +13,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 - 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR です。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます
 - Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミット（マージ前の sub PR の head も）から daemon・hub・web とプラグインをビルドし、main の Staging が R2 に置いて受付に知らせ、head にステータス `staging`（Details がステージ）を付けます。bot が、ステージの URL と上がっているコミットを PR に 1 つのコメントで書き、上げ直すと書き換えます
 - 今の中身に Approve がそろったとき・PR が閉じたとき・`staging:skip` が付いたとき：受付と R2 から消し、`staging` とコメントを「破棄した」にします
-- ステージのアプリは、その PR がリリースされるときの版を名乗ります。版が低いと gasho-hub が Beta 機能を無効にするためです
+- ステージのアプリは、その PR がリリースされるときの版を名乗ります。出るときの版のまま確かめるためです（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）
 - 入口の Worker は、main への push で `infra/staging/` が変わったときに Staging deploy がデプロイします
 - 鍵がまだ無いあいだは、どの workflow も落ちずに飛ばし、notice を出します
 

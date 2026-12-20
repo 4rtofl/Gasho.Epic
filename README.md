@@ -47,10 +47,10 @@ bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic 
 |---|---|
 | [bot と GitHub App](docs/bots.md) | bot ごとのワークフロー・App・secret、App の用意 |
 | [Issue のラベル](docs/issue-labels.md) | テンプレートの答えから付く `bump:*`・`beta`・`ui-ux` と Issue type |
-| [Beta 機能の流れ](docs/beta.md) | Feature を Beta に出してから判定するまで |
+| [Beta 機能の流れ](docs/beta.md) | Feature を Gasho Canary のビルドにだけ入れてから判定するまで |
 | [sub PR の自動マージ](docs/sub-pr-auto-merge.md) | sub PR を人が見ずにマージする決まり、`epic-approved`、入れ方 |
 | [版](docs/versions.md) | x.y.z と、アプリで揃える系列 |
 | [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、UI/UX の Approve、スクリーンショット、完了の条件と試験、手で更新するとき |
 | [Epic の PR のレビュー](docs/epic-review.md) | 振り分けの規則、一緒に出るほかの変更、自動レビュー |
-| [リリースとチャネル](docs/release.md) | gitlink から出るリリース、Beta と Stable、Stable を Publish する |
+| [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、install Worker のために残す `stable.json` |
 | [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |

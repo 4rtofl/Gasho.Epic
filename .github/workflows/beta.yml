@@ -4,8 +4,8 @@
 
 # Beta 機能の判定の Issue を立てる bot（#263・#264）。中身は scripts/beta/。
 #
-# `beta` の付いた Issue が、Epic の PR（bot の epic/<n>）の main へのマージで閉じたら（Beta チャネルに出たら）、Gasho.Epic に
-# 「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、元の Issue の仮説・確かめ方、#218 の基準の問い。
+# `beta` の付いた Issue が、Epic の PR（bot の epic/<n>）の main へのマージで閉じたら（main に入り、Gasho Canary のビルドに
+# 出たら。#1016）、Gasho.Epic に「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、元の Issue の仮説・確かめ方、#218 の基準の問い。
 # 判定は人がする。bot は判定を決めず、期限も置かず、知らせも送らない。
 # - not planned で閉じた Issue、手やほかの PR で閉じた Issue、`beta` の無い Issue では立てない
 # - 同じ Issue に 2 つ立てない。閉じた Issue を指す Issue（timeline の cross-reference）の本文に、bot の印があれば立てない
@@ -15,7 +15,7 @@
 # 見ないので、閉じたときの知らせを落とすと拾い直せないため。ここは Issue ごとに 1 つずつ動かす。
 # それでも実行が落ちたときは、workflow_dispatch に閉じた Issue の番号を入れて動かし直す。条件の確かめと、重なりの防ぎは同じ。
 #
-# トークンは Gasho Triage の App（#11）のもの。Issue とラベルを作るだけに絞る。
+# トークンは Gasho Triage の App（#11）のもの。Issue とラベルを作る（ラベルの説明を直す）だけに絞る。
 name: Beta
 
 on:
