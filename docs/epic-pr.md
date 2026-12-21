@@ -18,8 +18,8 @@ SPDX-License-Identifier: MPL-2.0
 - ステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main に入った PR なしで閉じた sub-issue があると通りません。やめた作業は not planned で閉じます。`epic/` 以外のブランチの PR には、CI のあとに bot が success を付けます
 - sub-issue がそろうと、bot が Draft を外し、親で分かれます
   - `ui-ux` がある：[UI/UX の変更がある Epic の PR](#uiux-の変更がある-epic-の-pr) の Approve を待つ
-  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる
-  - `bump:minor`・`bump:major`（`bump:*` の無い親も）：`review:auto` か `review:human` に振り分ける（[Epic の PR のレビュー](epic-review.md)）。`review:human` は [`.github/CODEOWNERS`](../.github/CODEOWNERS) の人の Approve でマージされる
+  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」と同じに扱い、振り分け（H14 で `review:human`）、CODEOWNERS の人の Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）
+  - `bump:minor`・`bump:major`（`bump:*` の無い親も）：`review:auto` か `review:human` に振り分ける（[Epic の PR のレビュー](epic-review.md)）。`review:human` は [`.github/CODEOWNERS`](../.github/CODEOWNERS) の人の Approve でマージされる。sub PR が `.ael/` の下を変えると `review:human`（H14）
 - どの親でも、[スクリーンショット](#sub-pr-のスクリーンショット)（`ui-ux` の親だけ）と[完了の条件と試験](#sub-pr-の完了の条件と試験)がそろうまで、`epic-acceptance` は通りません
 - 中身（sub PR ごとの差分の組）が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます。中身が変わったら Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません
 - Draft を外したあと、bot が自動マージ（squash）を有効にします。bot が人を通さずにマージするのは、`epic/` のブランチの PR だけです
@@ -45,7 +45,7 @@ GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>
 - 中身のキーは、sub PR ごとの差分の足した行と消した行です（[`scripts/epic/content.ts`](../scripts/epic/content.ts)）。Chusai が衝突せずに main を取り込んだだけなら変わりません
 - 承認が外れたとき（中身が変わった、Request changes、`hold`）は、bot が sub PR の `epic-approved` を pending に戻します
 - sub PR を main に入れるトークン（`SUB_PR_TOKEN`）が作れない・書き込みが断られたときは、本文の「マージ」の節と `epic-acceptance` に、何を待っているかを出して待ちます
-- 承認の要らない Epic（`bump:patch` で `ui-ux` の無いものなど）は、sub PR が main に入ってから進めます
+- 承認の要らない Epic（`bump:patch` で `ui-ux` の無いものなど）は、sub PR が main に入ってから進めます。開いた sub PR が `.ael/` の下を変えるときだけは、承認の要る Epic と同じに、マージ前の sub PR を指して CODEOWNERS の人の Approve を待ちます（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot は、`bump:patch` の親の開いた sub PR の変えたファイルを、動くたびに読みます。承認で `epic-approved` を success にし、承認が外れると pending に戻すのは、`.ael/` を変える sub PR だけです。同じ親のほかの sub PR は、sub PR の bot がすぐ success を付け、チェックが通ると main に入ります。`.ael/` を変える sub PR がすべて main に入ると、親は `bump:patch` の扱いに戻り、マージされます
 
 ## UI/UX の変更がある Epic の PR
 
