@@ -164,6 +164,18 @@ describe("gateOf (#896)", () => {
     assert.equal(gateOf(pr({ draft: true }), [under(["bump:minor"])]).kind, "wait");
     assert.equal(gateOf(pr({ baseRef: "feat/91-first" }), [under(["bump:patch"])]).kind, "free");
   });
+  // #1202: a sub PR that changes .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
+  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true };
+  it("waits on a sub PR of a bump:patch Epic without ui-ux that changes .ael/ (#1202)", () => {
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: [], complete: false }), { kind: "wait", parents: [175] }, "files not all read");
+    assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
+  });
+  it("stays free for a sub PR of a bump:patch Epic that changes nothing under .ael/ (#1202)", () => {
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: ["src/ael/x.rs", "docs/.ael.md"], complete: true }), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: null, parentNumber: undefined })], ael), { kind: "free" }, "no Epic to wait for");
+    assert.equal(gateOf(pr({ headRepo: "4rtofl/Gasho.Epic", baseRepo: "4rtofl/Gasho.Epic" }), [under(["bump:patch"], { repo: "4rtofl/Gasho.Epic" })], ael).kind, "none");
+  });
   it("puts nothing on Gasho.Epic's pull requests and closed ones", () => {
     const epic = pr({ headRepo: "4rtofl/Gasho.Epic", baseRepo: "4rtofl/Gasho.Epic" });
     assert.equal(gateOf(epic, [under(["bump:minor"], { repo: "4rtofl/Gasho.Epic" })]).kind, "none");
