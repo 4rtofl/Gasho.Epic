@@ -627,7 +627,7 @@ describe("main.ts", () => {
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
     const [body] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body.body, /## レビューの振り分け[\s\S]*H14 \.ael\/ の設計の変更/);
+    assert.match(body.body, /## レビューの振り分け[\s\S]*H14 `\.ael\/` の設計の変更/);
     assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
     assert.equal(r.output, "reviews=[]\napproved=[]\n", "not handed to the automatic review");
   });
@@ -1774,7 +1774,7 @@ describe("main.ts", () => {
     assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /`bump:patch` ですが、`\.ael\/` を変えた sub PR（4rtofl\/Gasho\.Hub#6）があるので、承認の要る Epic と同じに扱います/);
-    assert.match(body, /H14 \.ael\/ の設計の変更/);
+    assert.match(body, /H14 `\.ael\/` の設計の変更/);
     assert.doesNotMatch(body, /自動でマージします/);
     assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
     assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);

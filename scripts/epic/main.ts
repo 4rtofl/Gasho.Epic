@@ -67,6 +67,13 @@
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
 // the description of `epic-acceptance` (approved.ts, #1049): the staging stage tells Discord of one stalled an hour.
+// A bump:patch parent (without `ui-ux`, or one left out of it) whose open sub PR changes `.ael/` (AEL, #1200, #1202:
+// scripts/lib/epic-approval.ts changesAel) goes the same way: the sub PR bot holds that sub PR (`epic-approved`
+// pending), and the bot points at the open sub PRs' heads, routes the pull request (H14 of rules.ts makes it
+// review:human), waits for a code owner's approval of what it holds now and then puts `epic-approved` on that sub PR.
+// It reads the files of a bump:patch parent's open sub PRs every run for it. The other sub PRs of such a parent wait for
+// nothing: the bot leaves their `epic-approved` alone. Once no open sub PR changes `.ael/` (they went into main), the
+// parent goes by its bump:* again.
 // The bot assigns its pull request to the assignees of the parent's sub PRs (#1029): those on main, and the open ones
 // it points at. It only adds them, so the ones a person put there stay.
 // Pull requests on other branches get `epic-acceptance` from the workflow itself, not from here.
@@ -191,6 +198,7 @@ import { approvedComment, approvedStateOf, parseApprovedState } from "./approved
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
+import { AEL_MAX_FILES, changesAel } from "../lib/epic-approval.ts";
 import { declaresSize } from "../triage/plan.ts";
 import {
   CONTEXT,
@@ -550,6 +558,7 @@ async function routeOf(parent: Issue, subs: SubIssue[], own: OwnPull[], bump: Re
   for (const p of reviewPulls(own, carry)) {
     const files = (await app.all<PullFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)).map((f) => ({
       filename: f.filename,
+      previous_filename: f.previous_filename,
       status: f.status,
       additions: f.additions,
       deletions: f.deletions,
@@ -988,20 +997,42 @@ interface Premerge {
   required: Map<string, string[] | undefined>;
 }
 
-async function premergeOf(subs: SubIssue[]): Promise<Premerge> {
-  // The sub PRs stacked on another one's branch, from their bodies' Closes (#954): one query, only when a pull request
-  // GitHub did not link mentions an open sub-issue. They go into the sub-issues' pulls, for everything after this.
+/**
+ * The open sub PRs of a parent (premerge.ts openPullsOf), with those stacked on another one's branch, from their bodies'
+ * Closes (#954): one query, only when a pull request GitHub did not link mentions an open sub-issue. They go into the
+ * sub-issues' pulls, for everything after this.
+ */
+async function openSubPullsOf(subs: SubIssue[]): Promise<OpenPull[]> {
   const mentioned = mentionedOf(subs);
   if (mentioned.length > 0) {
     const bodies = parseMentioned(await app.graphql<any>(mentionedQuery(mentioned)), mentioned);
     for (const s of subs) if (s.mentioned) s.pulls = stackedOf(s, bodies);
   }
+  return openPullsOf(subs);
+}
+
+/** What the bot reads about the open sub PRs; pulls, when openSubPullsOf read them already. */
+async function premergeOf(subs: SubIssue[], open?: OpenPull[]): Promise<Premerge> {
+  const pulls = open ?? (await openSubPullsOf(subs));
   const stacks = stacksOf(subs);
-  const pulls = openPullsOf(subs);
   const required = new Map<string, string[] | undefined>();
   for (const repo of new Set(pulls.map((p) => p.repo))) required.set(repo, await requiredOnce(repo, subs.find((s) => s.repo === repo)?.defaultBranch ?? "main"));
   const heads = pulls.length > 0 ? parseHeads(await app.graphql<any>(headsQuery(pulls)), pulls) : new Map<string, HeadState>();
   return { stacks, pulls, heads, required };
+}
+
+/**
+ * The open sub PRs that change `.ael/` (#1202, changesAel): their files, AEL_MAX_FILES at most each (past that, it is
+ * taken to), as the sub PR bot reads them. Drafts too: the sub PR bot holds them as well.
+ */
+async function aelPullsOf(pulls: OpenPull[]): Promise<OpenPull[]> {
+  const out: OpenPull[] = [];
+  for (const p of pulls) {
+    const list = await app.all<{ filename: string; previous_filename?: string }>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`);
+    const paths = list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
+    if (changesAel({ paths, complete: list.length <= AEL_MAX_FILES })) out.push(p);
+  }
+  return out;
 }
 
 /**
@@ -1025,13 +1056,16 @@ async function diffsOf(pulls: { repo: string; number: number; sha: string; open:
  * sub PR whose head does not have the Epic bot's success gets it (approveSubPr, which turns on its auto-merge when its base
  * is main). Not approved (or held), a success on an open sub PR's head goes back to pending: the Epic bot's, as the
  * approval of that content no longer stands, and the sub PR bot's FREE_DESCRIPTION, left from before the parent waited
- * for an approval. Without SUB_PR_TOKEN, nothing is written; what blocks it, for the body.
+ * for an approval. Without SUB_PR_TOKEN, nothing is written; what blocks it, for the body. A bump:patch parent that waits
+ * only for its sub PRs that change `.ael/` (#1202) touches only those (only): the others' success is the sub PR bot's,
+ * which it would write again.
  */
-async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved: boolean, dryRun: boolean): Promise<string | undefined> {
+async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved: boolean, dryRun: boolean, only?: OpenPull[]): Promise<string | undefined> {
   const epic = { parent, number: pr.number, url: pr.html_url };
   const api = subPrApi();
   const todo: { p: OpenPull; to: "success" | "pending" }[] = [];
   for (const p of pre.pulls) {
+    if (only && !only.some((o) => o.repo === p.repo && o.number === p.number)) continue;
     const now = pre.heads.get(`${p.repo}#${p.number}`)?.approved;
     if (approved && !(now?.state === "success" && now.description === approvedDescription(epic))) todo.push({ p, to: "success" });
     if (!approved && now?.state === "success") todo.push({ p, to: "pending" });
@@ -1233,10 +1267,21 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
 
   // A parent that waits for an approval (#894, #897): its sub PRs stay out of main until it is approved, and the pull
-  // request points at their heads meanwhile (premerge.ts). Every other parent goes on its sub PRs on main, as before.
+  // request points at their heads meanwhile (premerge.ts). So does any other parent with an open sub PR that changes
+  // `.ael/` (#1202): the sub PR bot holds that one. Every other parent goes on its sub PRs on main, as before.
   const subRepos = subs.map((s) => s.repo);
   const waits = approvalNeeded({ labels, subRepos, total });
-  const pre = waits ? await premergeOf(subs) : undefined;
+  let pre: Premerge | undefined;
+  let ael: OpenPull[] = [];
+  if (waits) pre = await premergeOf(subs);
+  else {
+    const open = await openSubPullsOf(subs);
+    ael = open.length > 0 ? await aelPullsOf(open) : [];
+    if (ael.length > 0) {
+      pre = await premergeOf(subs, open);
+      console.log(`${tag}: ${ael.map((p) => `${OWNER}/${p.repo}#${p.number}`).join(" ")} change .ael/: waits for an approval as a bump:minor parent does`);
+    }
+  }
 
   const changes: Change[] = [];
   const kept: { path: string; why: string }[] = [];
@@ -1319,7 +1364,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const carry = headSha ? await carryOf(parentNumber, subs, own, subStatuses, headSha, open?.body) : undefined;
   // The sub PRs reverted out of main that it carries without their reverts (#899): it waits for them
   const reverts = await revertWaitsOf(tag, subStatuses);
-  const need = needsApproval(bump);
+  // A code owner's approval: bump:minor, bump:major, and a parent with an open sub PR that changes `.ael/` (#1202)
+  const need = needsApproval(bump) || ael.length > 0;
   const exempt = isUiUx(labels) && isPairExempt(subRepos, total);
   const needsPair = isUiUx(labels) && !exempt;
   const ripe = !!open && !!headSha && allReady.state === "success";
@@ -1371,7 +1417,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     g = testsMap.testsGate(allReady, g, tests);
     const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
     const approved = g.state === "success" && !holdNow && !draftAfter;
-    release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun) };
+    release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun, waits ? undefined : ael) };
     const kept = approvedStateOf(parseApprovedState(open.body), approved, contentKey, finish(g).description, Date.now());
     approvedText = kept && approvedComment(kept);
   }
@@ -1401,7 +1447,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
     carryText,
     shots && { section: shotsSection(shots.state, shots.before) },
-    pre && { readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required), diverged, blocked: release?.approved ? release.blocked : undefined },
+    pre && {
+      readiness: readinessOf(subs, pre.stacks, pre.heads, pre.required),
+      diverged,
+      blocked: release?.approved ? release.blocked : undefined,
+      ael: waits ? undefined : ael.map((p) => `${OWNER}/${p.repo}#${p.number}`),
+    },
     tests && { section: testsMap.testsSection(tests) },
   );
   let pr = open;

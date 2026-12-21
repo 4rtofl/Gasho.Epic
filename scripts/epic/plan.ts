@@ -371,6 +371,11 @@ export interface PremergeText {
   diverged: string[];
   /** Why the bot could not put `epic-approved` on the sub PRs (no token, or the App may not write it), when it could not. */
   blocked?: string;
+  /**
+   * A parent that waits only because open sub PRs change `.ael/` (#1202): those sub PRs (owner/repo#number). Undefined
+   * for a parent that waits by its labels.
+   */
+  ael?: string[];
 }
 
 /** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and (lane) how it is reviewed. */
@@ -398,7 +403,19 @@ export function prBody(
   tests?: { section: string },
 ): string {
   const lines = [MARKER];
-  if (premerge) {
+  const ael = premerge?.ael?.length ? premerge.ael : undefined;
+  if (ael) {
+    lines.push(
+      `#${parent.number} は ${bump ? `\`bump:${bump}\`` : "`bump:*` が無い Epic"} ですが、\`.ael/\` を変えた sub PR（${ael.join("・")}）があるので、承認の要る Epic と同じに扱います。その sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
+      "",
+      `Closes #${parent.number}`,
+      "",
+      "## 受け入れの条件",
+      "",
+      `sub-issue のすべてに、必須のチェックが通った sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
+      "",
+    );
+  } else if (premerge) {
     lines.push(
       `#${parent.number} は承認の要る Epic なので、sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
       "",
@@ -452,30 +469,33 @@ export function prBody(
   if (premerge) {
     lines.push(
       "この PR は Draft で開き、sub-issue のすべてに必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと、bot が Draft を外してレビューに進めます。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
-      `承認されると、bot が sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
+      `承認されると、bot が${ael ? " `.ael/` を変えた" : ""} sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
     );
     if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
   } else lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   if (pairExempt) lines.push(pairExempt);
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
+  // A bump:patch parent that waits for its sub PRs that change `.ael/` (#1202)
+  const aelOnly = !!ael && !needsApproval(bump);
+  const since = (particle: string) => (aelOnly ? "`.ael/` を変えた sub PR があるので" : `${asBump}${particle}`);
   if (pair) {
     lines.push(
       `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が、親の Issue に Assign された人（Assign が無ければ立てた人）を除いた Org の人から 1 人を選び、レビューを依頼します。\`${CONTEXT}\` は、今の中身に、除いた人以外の Org の人のうち ${NEEDED} 人の Approve が付くまで通りません（依頼した人でなくても数えます）。自動マージは有効にしておくので、通るとマージします。`,
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
-  } else if (!needsApproval(bump)) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  } else if (!needsApproval(bump) && !ael) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else if (!lane) {
     lines.push(
-      `${asBump}ので、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
+      `${since("ので")}、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
   } else if (lane.lane === "auto" && lane.active) {
     lines.push(
-      `${asBump}ので、\`review:auto\` に振り分けました。bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
+      `${since("ので")}、\`review:auto\` に振り分けました。bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
     );
   } else {
     lines.push(
-      `${asBump}なので、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+      `${since("なので")}、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
   }

@@ -8,7 +8,7 @@
 // anyone can write (an issue's text, comments, the lines of a diff) only ever sends a pull request to a person: the words
 // in rules.ts add points or hit a hard rule, and nothing here takes points off for what a text says.
 //
-// 1. A hard rule (H1–H12) hits: a person.
+// 1. A hard rule (H1–H12, H14) hits: a person.
 // 2. Otherwise the points (S1–S18) are added up: THRESHOLD or more, a person; fewer, the automatic review.
 // 3. The automatic review answers "a person" (H13): a person. That step is in main.ts (effectiveRoute).
 
@@ -41,6 +41,8 @@ import {
 /** A file of a sub PR, as GitHub lists it (GET /pulls/{n}/files). patch is missing for a binary or a very large diff. */
 export interface PullFile {
   filename: string;
+  /** Where a renamed file was before (H14 counts both sides). */
+  previous_filename?: string;
   status?: string;
   additions: number;
   deletions: number;
@@ -351,8 +353,9 @@ export function route(input: RouteInput): Routing {
       if (!NOT_AN_APP.includes(repo)) touched.add(repo);
 
       for (const rule of HARD) {
-        if (!rule.paths || (lines.kind !== "product" && !(rule.withTests && lines.kind === "test"))) continue;
+        if (!rule.paths || (lines.kind !== "product" && !rule.allKinds && !(rule.withTests && lines.kind === "test"))) continue;
         if (matches(rule.paths, repo, path)) hard.add(rule.id, rule.label, here);
+        else if (rule.allKinds && file.previous_filename && matches(rule.paths, repo, file.previous_filename)) hard.add(rule.id, rule.label, where(repo, file.previous_filename));
       }
       if (WORKFLOW.test(path)) {
         const changed = hunks(file.patch ?? "").flatMap((x) => changedLines(x.lines).map((l) => l.text));

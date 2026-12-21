@@ -45,9 +45,11 @@ export interface HardRule {
   added?: RegExp[];
   /** Also the paths of tests (H2 only: a test of the bot is the bot too). */
   withTests?: boolean;
+  /** The paths of every kind of file: tests, documents, generated and lock files too (H14: all of `.ael/` is the design). */
+  allKinds?: boolean;
 }
 
-/** A. Any one of these, and a person reviews. H1, H4, H5, H11, H12 and H13 are worked out in route.ts. */
+/** A. Any one of these, and a person reviews. H1, H4, H5, H10, H11, H12 and H13 are worked out in route.ts (H13 in main.ts). */
 export const HARD: HardRule[] = [
   {
     id: "H2",
@@ -95,6 +97,15 @@ export const HARD: HardRule[] = [
     paths: [{ repo: "Gasho.Daemon", path: /^daemon\/src\/(permissions|hook_relay|tool_hold|accounts)(\/|\.rs$)/ }],
     // dangerouslySetInnerHTML is S14, not a permission.
     added: [/"decision"/, /\ballow_?always\b/i, /\bbypass_?permissions\b/i, /\bskip_?permissions\b/i, /\bdangerously(?!SetInnerHTML)[\w-]*/i],
+  },
+  {
+    // AEL (#1200, #1202): the repository's design, its boundaries and the decisions behind them. A person accepts a change
+    // of them, on the Epic pull request; never `ael check --allow-spec-edit` on a machine. bump:patch parents wait for it
+    // too (scripts/lib/epic-approval.ts changesAel).
+    id: "H14",
+    label: "`.ael/` の設計の変更",
+    allKinds: true,
+    paths: [{ repo: "*", path: /^\.ael\// }],
   },
 ];
 
