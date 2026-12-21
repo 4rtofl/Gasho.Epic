@@ -224,7 +224,7 @@ export function laneSection(state: LaneState, d: LaneDecision, o: { active: bool
     lines.push("必須の条件（1 つでも当たれば人）：", "");
     for (const h of r.hard) lines.push(hitLine(h, false));
     lines.push("");
-  } else lines.push("必須の条件（H1〜H12）には当たりません。", "");
+  } else lines.push("必須の条件（H1〜H12・H14）には当たりません。", "");
   lines.push(`点数：合計 **${r.total} 点**（${r.threshold} 点以上で人）`, "");
   for (const h of r.score) lines.push(hitLine(h, true));
   if (r.score.length > 0) lines.push("");

@@ -21,8 +21,11 @@
 // success on a sub PR that waits (approveSubPr in run.ts), when its Epic pull request is approved; this bot never writes
 // over that. The rulesets of the repositories require `epic-approved` (#894, works 3 to 8), so that it holds a person's
 // merge too.
+//
+// A sub PR that changes `.ael/` (AEL, #1200, #1202) waits the same way, whatever its parent's bump:*: a bump:patch
+// parent's too. Only the sub PR that changes it waits; the others of the same parent go on as before.
 
-import { approvalNeeded, type EpicParent } from "../lib/epic-approval.ts";
+import { approvalNeeded, changesAel, type ChangedPaths, type EpicParent } from "../lib/epic-approval.ts";
 
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
 
@@ -53,12 +56,8 @@ export interface ClosingIssue {
   parent?: EpicParent;
 }
 
-/** The files a pull request changes, by path (both sides of a rename). */
-export interface ChangedFiles {
-  paths: string[];
-  /** False when there were too many to read them all. */
-  complete: boolean;
-}
+/** The files a pull request changes, by path (both sides of a rename); complete is false when there were too many to read them all. */
+export type ChangedFiles = ChangedPaths;
 
 /**
  * Paths of Gasho.Epic that a pull request must not change to merge with no one looking (#866): who approves (CODEOWNERS,
@@ -150,17 +149,19 @@ const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 139)}…` : s);
  * What the pull request's `epic-approved` is to say:
  * - none: Gasho.Epic's own pull requests (its main holds nothing that is released but the gitlinks, #866) and closed ones
  * - free: no closing issue is a sub-issue of a parent in Gasho.Epic whose Epic waits for an approval
- * - wait: the parents (in Gasho.Epic) of the closing issues whose Epic waits for one
+ * - wait: the parents (in Gasho.Epic) of the closing issues whose Epic waits for one; every one of them when the pull
+ *   request changes `.ael/` (files, #1202)
  *
  * The base branch does not count: a sub PR stacked on another one's branch (#894) gets the status too, so that it holds
  * already when GitHub moves its base to main.
  */
 export type Gate = { kind: "none"; why: string } | { kind: "free" } | { kind: "wait"; parents: number[] };
 
-export function gateOf(pr: PullRequest, closing: ClosingIssue[]): Gate {
+export function gateOf(pr: PullRequest, closing: ClosingIssue[], files?: ChangedFiles): Gate {
   if (pr.baseRepo === EPIC_REPO) return { kind: "none", why: "Gasho.Epic の PR には付けない" };
   if (pr.state !== "open") return { kind: "none", why: "閉じている" };
-  const parents = closing.filter((i) => i.parentRepo === EPIC_REPO && i.parentNumber !== undefined && (!i.parent || approvalNeeded(i.parent)));
+  const ael = changesAel(files);
+  const parents = closing.filter((i) => i.parentRepo === EPIC_REPO && i.parentNumber !== undefined && (ael || !i.parent || approvalNeeded(i.parent)));
   if (parents.length === 0) return { kind: "free" };
   return { kind: "wait", parents: [...new Set(parents.map((i) => i.parentNumber!))].sort((a, b) => a - b) };
 }

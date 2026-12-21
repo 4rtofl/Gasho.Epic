@@ -31,6 +31,8 @@ interface World {
   unlinked?: boolean;
   /** How issueOrPullRequest answers for the numbers the body names: an issue under a parent with these labels, a pull request, or nothing. */
   bodyIssues?: Record<number, { parent: number; labels: string[] } | "pull" | null>;
+  /** The files the pull request changes (#1202): one file outside .ael/ by default. */
+  files?: string[];
 }
 
 const parentNode = (number: number, labels: string[]) => ({
@@ -63,6 +65,7 @@ function fake(w: World) {
     async all<T>(path: string): Promise<T[]> {
       calls.push(`GET ${path}`);
       if (path.includes("/rules/branches/")) return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }] } }] as T[];
+      if (path === `/repos/${REPO}/pulls/7/files`) return (w.files ?? ["go/internal/x/x.go"]).map((filename) => ({ filename })) as T[];
       throw new Error(`unexpected ${path}`);
     },
     async text() {
@@ -101,7 +104,7 @@ function fake(w: World) {
             isDraft: false,
             baseRefName: w.baseRef,
             headRefOid: w.head ?? HEAD,
-            changedFiles: 1,
+            changedFiles: (w.files ?? ["go/internal/x/x.go"]).length,
             body: w.body ?? null,
             headRepository: { nameWithOwner: REPO },
             autoMergeRequest: w.autoMergeBy ? { enabledBy: { login: w.autoMergeBy } } : null,
@@ -171,6 +174,42 @@ describe("review (#896)", () => {
     assert.ok(!calls.includes("enable"));
     assert.ok(!calls.some((c) => c.includes("/status")));
     assert.match(lines[0], /トークンが無い/);
+  });
+});
+
+describe("a sub PR that changes .ael/ (#1202)", () => {
+  it("puts pending on a sub PR of a bump:patch Epic that changes .ael/, keeps auto-merge off and tells the Epic bot", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", epicPull: 180, files: ["go/internal/x/x.go", ".ael/hub.k"] };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.gate, { kind: "wait", parents: [175] });
+    assert.deepEqual(w.status, { state: "pending", description: "Epic の PR #180 の承認を待つ" });
+    assert.equal(w.autoMergeBy, undefined);
+    assert.ok(!calls.includes("enable"));
+    assert.ok(calls.includes("POST /repos/4rtofl/Gasho.Epic/dispatches sub-issue-changed"));
+  });
+  it("takes back its own success once a new head of a bump:patch sub PR changes .ael/", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", autoMergeBy: "gasho-triage", status: { state: "success", description: FREE_DESCRIPTION }, files: [".ael/hub.k"] };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.equal(w.status?.state, "pending");
+    assert.ok(calls.includes("disable"));
+  });
+  it("puts success at once on a sub PR of a bump:patch Epic that changes nothing under .ael/, as before", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", files: ["go/internal/ael/x.go", "README.md"] };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.gate, { kind: "free" });
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION });
+    assert.ok(calls.includes("enable"));
+  });
+  it("lets the Epic bot put success on it once its Epic pull request is approved, and turns auto-merge on", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" }, epicPull: 180, files: [".ael/hub.k"] };
+    const { api, calls } = fake(w);
+    const line = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180, url: "https://github.com/4rtofl/Gasho.Epic/pull/180" });
+    assert.deepEqual(w.status, { state: "success", description: "Epic の PR #180 が承認された" });
+    assert.ok(calls.includes("enable"));
+    assert.match(line, /success にした/);
   });
 });
 

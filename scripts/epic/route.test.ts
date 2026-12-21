@@ -450,6 +450,27 @@ describe("fileKind and fileLines", () => {
   });
 });
 
+describe("H14 .ael/ (#1202)", () => {
+  it("sends a pull request whose sub PR changes .ael/ to a person, in any repository and whatever the kind of file", () => {
+    for (const f of [file(".ael/daemon.k", 4, 0, ["component Sessions {"]), file(".ael/README.md", 2, 0), file(".ael/tests/sessions.k", 2, 0), file(".ael/ael.pins", 1, 1)]) {
+      const r = route(input({ issueType: "Task", pulls: [pull("Gasho.Daemon", 360, [f])] }));
+      assert.equal(r.route, "human", f.filename);
+      assert.deepEqual(ids(r.hard), ["H14"], f.filename);
+      assert.deepEqual(r.hard[0].detail, [`Daemon:${f.filename}`]);
+    }
+    const senju = route(input({ issueType: "Task", pulls: [pull("Gasho.Senju", 32, [file(".ael/senju.k", 1, 0)])] }));
+    assert.deepEqual(ids(senju.hard), ["H14"]);
+  });
+  it("also when the file was moved out of .ael/", () => {
+    const moved: PullFile = { ...file("docs/old.k", 0, 0), status: "renamed", previous_filename: ".ael/old.k" };
+    assert.deepEqual(ids(route(input({ issueType: "Task", pulls: [pull("Gasho.Hub", 339, [moved])] })).hard), ["H14"]);
+  });
+  it("does not hit a file next to .ael/", () => {
+    const r = route(input({ issueType: "Task", pulls: [pull("Gasho.Hub", 339, [file("go/internal/ael/x.go", 2, 0), file("docs/.ael.md", 2, 0)])] }));
+    assert.deepEqual(ids(r.hard), []);
+  });
+});
+
 describe("schemaBreaks", () => {
   const s = (o: object) => o as any;
   it("finds what went away or changed type, and nothing in what was only added", () => {

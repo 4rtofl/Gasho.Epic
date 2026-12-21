@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PAIR_EXEMPTIONS, PAIR_EXEMPT_REPOS, approvalNeeded, bumpOf, isPairExempt, needsApproval, needsPair } from "./epic-approval.ts";
+import { AEL_DIR, PAIR_EXEMPTIONS, PAIR_EXEMPT_REPOS, approvalNeeded, bumpOf, changesAel, inAel, isPairExempt, needsApproval, needsPair } from "./epic-approval.ts";
 
 const parent = (labels: string[], subRepos = ["Gasho.Hub"], total = subRepos.length) => ({ labels, subRepos, total });
 
@@ -81,5 +81,19 @@ describe("the parts", () => {
     assert.equal(isPairExempt(["Gasho.GPUI"], 1), true);
     assert.equal(isPairExempt([], 0), false);
     assert.equal(isPairExempt(["Gasho.Web"], 1, ["Gasho.Web"]), true);
+  });
+});
+
+describe("changesAel (#1202)", () => {
+  it("knows a file under .ael/ at the root of the repository, and nothing next to it", () => {
+    assert.equal(AEL_DIR, ".ael/");
+    for (const p of [".ael/main.k", ".ael/decisions/0001.k", ".ael/README.md", ".ael/ael.pins"]) assert.equal(inAel(p), true, p);
+    for (const p of ["ael/main.k", "src/.ael/main.k", ".aelx/main.k", ".ael", "docs/.ael.md"]) assert.equal(inAel(p), false, p);
+  });
+  it("says a sub PR changes .ael/ when one of its files is under it, or when not all of them were read", () => {
+    assert.equal(changesAel({ paths: ["src/lib.rs", ".ael/main.k"], complete: true }), true);
+    assert.equal(changesAel({ paths: ["src/lib.rs", "README.md"], complete: true }), false);
+    assert.equal(changesAel({ paths: [], complete: false }), true, "files not all read: it may change .ael/");
+    assert.equal(changesAel(undefined), false, "no files read at all (Gasho.Epic's own, a closed one)");
   });
 });

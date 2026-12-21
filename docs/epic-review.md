@@ -8,9 +8,9 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 振り分け
 
-`ui-ux` の無い（または [UI/UX のレビューから外している](epic-pr.md#uiux-のレビューから外しているリポジトリ)）`bump:minor`・`bump:major` の Epic の PR は、sub-issue がそろうと、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](../scripts/epic/rules.ts) にあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けません。
+`ui-ux` の無い（または [UI/UX のレビューから外している](epic-pr.md#uiux-のレビューから外しているリポジトリ)）`bump:minor`・`bump:major` の Epic の PR は、sub-issue がそろうと、bot が sub PR の差分から、自動レビュー（`review:auto`）か人のレビュー（`review:human`）かを決めます。決めるのは決まった規則で、Claude には決めさせません。規則（パス・語・重み・閾値）は [`scripts/epic/rules.ts`](../scripts/epic/rules.ts) にあり、`scripts/epic/route.test.ts` で試験します。`bump:patch` は振り分けません。ただし、`.ael/` の下を変える開いた sub PR がある `bump:patch` の親は、承認の要る Epic と同じに扱うので振り分け、H14 に当たって人のレビューになります（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。
 
-1. 必須の条件（H1〜H12）に 1 つでも当たれば、人のレビュー
+1. 必須の条件（H1〜H12・H14）に 1 つでも当たれば、人のレビュー
 2. 当たらなければ、点数（S1〜S18）を足し、**5 点以上なら人のレビュー**、4 点以下なら自動レビュー
 3. 自動レビューが「人に回す」と答えたら、人のレビューに戻す（H13）
 
@@ -28,6 +28,7 @@ SPDX-License-Identifier: MPL-2.0
 | H10 workflow の権限・secret・トークン | workflow の差分の `permissions:`・`secrets.`・`id-token`・`create-github-app-token`・`contents: write`・`pull_request_target` |
 | H11 not planned で閉じた sub-issue がある | 親の終わりの条件を満たすかは人が決める |
 | H12 途中の経過 | `hold` が付いたことがある、`epic/<n>` に bot 以外が push した、Epic の PR に人のコメントがある |
+| H14 `.ael/` の設計の変更 | どのリポジトリでも、ルートの `.ael/` の下のファイル（試験・文書・`ael.pins` も。移した元も）。AEL の設計の変更は人が受け入れる（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)、[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)） |
 
 | 点数 | 点 |
 |---|---|

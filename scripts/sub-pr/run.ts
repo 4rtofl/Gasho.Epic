@@ -12,8 +12,12 @@
 //
 // The issues a pull request closes are those GitHub linked and those its body's closing keywords name (#954): GitHub
 // links none for a pull request whose base is not the default branch, a sub PR stacked on another one's branch (#894).
+//
+// The files of every open pull request are read: in Gasho.Epic for the guarded files (#866), elsewhere for `.ael/`
+// (#1202), which makes a sub PR wait for its Epic pull request's approval whatever the parent's bump:*.
 
 import { closesIn } from "../lib/closing.ts";
+import { AEL_MAX_FILES } from "../lib/epic-approval.ts";
 import { isStatus, type GitHub } from "../lib/github.ts";
 import {
   approvedDescription,
@@ -43,8 +47,11 @@ export { approvedDescription, EPIC_APPROVED, FREE_DESCRIPTION, waitDescription, 
 export const APP_SLUG = "gasho-triage";
 /** Closing issues read at most. */
 const MAX_CLOSING = 50;
-/** Changed files read at most, in Gasho.Epic (#866); past that, a person merges. The REST API lists 3000 at most. */
-const MAX_FILES = 1000;
+/**
+ * Changed files read at most (the REST API lists 3000 at most). Past that, in Gasho.Epic a person merges (#866), and
+ * elsewhere the pull request is taken to change `.ael/` (#1202): the same bound as the Epic bot's.
+ */
+const MAX_FILES = AEL_MAX_FILES;
 const MERGE_METHODS = { squash: "SQUASH", merge: "MERGE", rebase: "REBASE" } as const;
 export type MergeMethod = keyof typeof MERGE_METHODS;
 
@@ -228,9 +235,10 @@ export async function decide(c: Clients, repo: string, number: number): Promise<
   const fromBody = await bodyClosing(c.api, repo, loaded.body, loaded.closing);
   const closing = [...loaded.closing, ...fromBody.issues];
   const closingTotal = loaded.closingTotal + fromBody.issues.length + fromBody.more;
-  // Only Gasho.Epic keeps files out of auto-merge (#866), so only its pull requests' files are read.
-  const changed = pr.baseRepo === EPIC_REPO ? await files(c.api, repo, number, changedFiles) : undefined;
-  const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing);
+  // Gasho.Epic keeps files out of auto-merge (#866); in the other repositories, `.ael/` makes a sub PR wait (#1202). A
+  // closed one needs neither.
+  const changed = pr.state === "open" ? await files(c.api, repo, number, changedFiles) : undefined;
+  const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing, changed);
   const pulls = gate.kind === "wait" ? await epicPulls(c.api, gate.parents) : [];
   const now = gate.kind === "none" ? undefined : await statusOf(c.statuses, repo, pr.headSha);
   const status = statusStep(gate, now, pulls);

@@ -13,6 +13,9 @@
 //   and Gasho.Installer and Gasho.Senju for good, #1065, #1112): then it goes by its bump:*, as one without `ui-ux` does
 // - Otherwise bump:minor and bump:major wait for a code owner's approval (or the automatic review's, review:auto), and
 //   bump:patch does not. A parent with no bump:* waits too
+// - A sub PR that changes `.ael/` (AEL, #1200, #1202) waits for its Epic pull request's approval whatever the parent's
+//   bump:*: the sub PR bot holds it (scripts/sub-pr/plan.ts gateOf), and the Epic bot handles a bump:patch parent with
+//   such an open sub PR as one that waits (scripts/epic/main.ts). changesAel says which sub PR does, for both
 
 /** The label of a parent that changes the UI/UX (#610). */
 export const UI_UX_LABEL = "ui-ux";
@@ -75,3 +78,27 @@ export const needsPair = (p: EpicParent) => isUiUx(p.labels) && !isPairExempt(p.
 
 /** Whether the Epic pull request of the parent waits for an approval, of whatever kind. */
 export const approvalNeeded = (p: EpicParent) => needsPair(p) || needsApproval(bumpOf(p.labels));
+
+/**
+ * The folder AEL (Agentic Engineering Language, #1200) keeps a repository's intent, design and decisions in, at the root
+ * of the repository. Its changes are accepted by a person, on the Epic pull request (#1202), never on the machine.
+ */
+export const AEL_DIR = ".ael/";
+
+/** Whether a path of a repository is under `.ael/`. */
+export const inAel = (path: string) => path.startsWith(AEL_DIR);
+
+/** The files a pull request changes, by path (both sides of a rename), and whether all of them were read. */
+export interface ChangedPaths {
+  paths: string[];
+  complete: boolean;
+}
+
+/** At most this many files of a pull request are read to see whether it changes `.ael/`; past that, it is taken to. */
+export const AEL_MAX_FILES = 1000;
+
+/**
+ * Whether a sub PR changes `.ael/` (#1202): one of its files is under it, or not all of them were read (then it may).
+ * None read at all (Gasho.Epic's own pull requests, closed ones) is no.
+ */
+export const changesAel = (files: ChangedPaths | undefined) => !!files && (!files.complete || files.paths.some(inAel));

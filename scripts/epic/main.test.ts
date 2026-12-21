@@ -621,6 +621,17 @@ describe("main.ts", () => {
     assert.equal(r.output, "reviews=[]\napproved=[]\n");
   });
 
+  it("routes a bump:minor pull request whose sub PR changes .ael/ to review:human by H14 (#1202)", async () => {
+    const gh = minor({ files: [...SMALL, { filename: ".ael/hub.k", status: "modified", additions: 2, deletions: 0, patch: "@@ -1 +1 @@\n+x" }] });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
+    const [body] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body.body, /## レビューの振り分け[\s\S]*H14 `\.ael\/` の設計の変更/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    assert.equal(r.output, "reviews=[]\napproved=[]\n", "not handed to the automatic review");
+  });
+
   it("runs review:auto side by side while EPIC_AUTO_REVIEW is not on: the automatic review is asked for, the code owners still approve", async () => {
     const gh = minor({ files: SMALL });
     const r = await run("workflow_run", ciDone, gh.route);
@@ -1738,13 +1749,66 @@ describe("main.ts", () => {
     assert.ok(!merged.queries.some((q) => q.includes("statusCheckRollup")), "no open sub PR: no heads to read");
   });
 
-  it("a bump:patch parent without ui-ux does not read its open sub PRs, and points at main's commits only, as before", async () => {
-    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true }, premerge: { heads: heads([{ number: 6, head: H }]) } });
-    assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+  it("a bump:patch parent without ui-ux whose open sub PRs change nothing under .ael/ reads only their files, and points at main's commits only, as before", async () => {
+    const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true }, files: SMALL, premerge: { heads: heads([{ number: 6, head: H }]) } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.asked.some((a) => a.startsWith("GET /repos/4rtofl/Gasho.Hub/pulls/6/files")), "the open sub PR's files, for .ael/ (#1202)");
     assert.ok(!gh.queries.some((q) => q.includes("statusCheckRollup")));
     assert.ok(!gh.asked().some((w) => w.path.includes("/rules/")));
+    assert.ok(!r.asked.some((a) => a.includes("/rules/")));
     assert.deepEqual((gh.posted(`${EPIC}/git/trees`) as unknown[]).length, 0, "nothing to move");
     assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.deepEqual(hubStatuses(gh), []);
+  });
+
+  // #1202: a bump:patch parent without ui-ux whose open sub PR changes .ael/ goes as a parent that waits for an approval
+  const AEL = [...SMALL, { filename: ".ael/hub.k", status: "modified", additions: 2, deletions: 0, patch: "@@ -1 +1 @@\n+component Hub {" }];
+  const patchAel = (o: Partial<Parameters<typeof fake>[0]> = {}, pulls = [openPull(6, H)]) =>
+    fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen(pulls)], pull: { draft: true, requested_reviewers: [] }, files: AEL, premerge: { heads: heads(pulls.map((p) => ({ number: p.number, head: p.headRefOid }))) }, ...o });
+
+  it("a bump:patch parent whose open sub PR changes .ael/ points at its head, asks the code owners and does not pass (#1202)", async () => {
+    const gh = patchAel();
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /`bump:patch` ですが、`\.ael\/` を変えた sub PR（4rtofl\/Gasho\.Hub#6）があるので、承認の要る Epic と同じに扱います/);
+    assert.match(body, /H14 `\.ael\/` の設計の変更/);
+    assert.doesNotMatch(body, /自動でマージします/);
+    assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    const status = epicStatus(gh);
+    assert.equal(status.state, "pending");
+    assert.match(status.description, /4rna-y/);
+    assert.deepEqual(hubStatuses(gh), [], "not approved: the sub PR is left pending");
+  });
+
+  it("approved by a code owner, it puts epic-approved success on the sub PR that changes .ael/, and passes once it is on main (#1202)", async () => {
+    const approved = { pull: { draft: false, requested_reviewers: [] }, reviews: [review("4rna-y")] };
+    const dry = patchAel(approved);
+    const p = await run("workflow_run", ciDone, dry.route, {}, ["plan", "73"]);
+    assert.equal(p.code, 0, p.stderr);
+    assert.match(p.stdout, /would set epic-approved of 4rtofl\/Gasho\.Hub#6 at 4444444 to success/);
+    assert.match(p.stdout, /would set epic-acceptance on fffffff: pending 承認済み。sub PR を main に入れるのを待つ（残り：4rtofl\/Gasho\.Hub#6）/);
+    // The sub PR went into main: the Epic pull request points at the merge commit and passes, then merges
+    const merged = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false, requested_reviewers: [] }, reviews: [review("4rna-y")], files: AEL, premerge: {} });
+    const r = await run("workflow_run", ciDone, merged.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((merged.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), ["1".repeat(40)]);
+    assert.equal(epicStatus(merged).state, "success");
+    assert.ok(merged.mutations.some((m) => m.includes("enablePullRequestAutoMerge")));
+  });
+
+  it("leaves alone the success of a sub PR of the same parent that changes nothing under .ael/ (#1202)", async () => {
+    const free = { state: "SUCCESS", description: "Epic の PR の承認は要らない" };
+    const gh = patchAel(
+      { subs: [hubOpen([openPull(6, H)]), hubOpen([openPull(7, H2, { base: "feat/6" })], 15)], premerge: { heads: heads([{ number: 6, head: H }, { number: 7, head: H2, approved: free }]) } },
+    );
+    const r = await run("workflow_run", ciDone, gh.route, { SUB_PR_TOKEN: "triage" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(hubStatuses(gh), [], "#7's success is the sub PR bot's, which it would only write again");
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {
