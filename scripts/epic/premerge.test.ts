@@ -203,6 +203,17 @@ describe("mergedGate", () => {
     assert.equal(mergedGate(ok, notYet, false, []).state, "pending");
   });
 
+  it("names the sub PRs left that a person holds with the hold label (#1449)", () => {
+    const heads = new Map<string, HeadState>([
+      ["Gasho.Daemon#10", { checks: [], chusai: false, hold: true }],
+      ["Gasho.Daemon#11", { checks: [], chusai: false }],
+    ]);
+    assert.equal(
+      mergedGate(ok, notYet, true, [pull(10), pull(11)], heads).description,
+      "承認済み。sub PR を main に入れるのを待つ（残り：4rtofl/Gasho.Daemon#10（`hold` のラベルがある）・4rtofl/Gasho.Daemon#11）",
+    );
+  });
+
   it("passes what the gates made of it once every sub-issue is on main and nothing points at a sub PR's head", () => {
     assert.deepEqual(mergedGate(ok, merged, false, []), ok);
     const waiting = { state: "pending" as const, description: "Approve を待つ" };
@@ -256,6 +267,15 @@ describe("headsQuery and parseHeads", () => {
       chusai: false,
     });
     assert.equal(heads.has("Gasho.Daemon#11"), false);
+  });
+
+  it("reads whether a sub PR has the hold label (#1449)", () => {
+    const [a, b] = [pull(10), pull(11)];
+    assert.match(headsQuery([a]), /labels\(first: 100\) \{ nodes \{ name \} \}/);
+    const node = (head: string, labels: string[]) => ({ headRefOid: head, labels: { nodes: labels.map((name) => ({ name })) }, commits: { nodes: [{ commit: { oid: head, statusCheckRollup: null } }] }, comments: { nodes: [] } });
+    const heads = parseHeads({ r0: { p10: node(a.head, ["hold"]), p11: node(b.head, ["docs"]) } }, [a, b]);
+    assert.equal(heads.get("Gasho.Daemon#10")?.hold, true);
+    assert.ok(!heads.get("Gasho.Daemon#11")?.hold);
   });
 });
 

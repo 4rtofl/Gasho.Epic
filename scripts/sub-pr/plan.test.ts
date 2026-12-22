@@ -31,6 +31,7 @@ const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   headSha: "a".repeat(40),
   nodeId: "PR_x",
   autoMerge: false,
+  hold: false,
   ...over,
 });
 const issue = (over: Partial<ClosingIssue> = {}): ClosingIssue => ({ repo: "4rtofl/Gasho.Hub", number: 92, parentRepo: "4rtofl/Gasho.Epic", parentNumber: 175, ...over });
@@ -128,6 +129,36 @@ describe("step", () => {
     assert.deepEqual(step(pr({ autoMerge: true, autoMergeBy: "gasho-triage" }), { ok: false, why: "x" }, isBot), { kind: "disable", why: "x" });
     assert.equal(step(pr({ autoMerge: true, autoMergeBy: "4rna-y" }), { ok: false, why: "x" }, isBot).kind, "leave");
     assert.equal(step(pr(), { ok: false, why: "x" }, isBot).kind, "leave");
+  });
+});
+
+describe("hold (#1449)", () => {
+  const why = "`hold` のラベルがある";
+  const on = (by: string, over: Partial<PullRequest> = {}) => pr({ hold: true, autoMerge: true, autoMergeBy: by, ...over });
+  it("leaves out a pull request with the hold label, first of the reasons", () => {
+    assert.deepEqual(elig(pr({ hold: true }), [issue()]), { ok: false, why });
+    assert.deepEqual(elig(pr({ hold: true, draft: true }), []), { ok: false, why });
+  });
+  it("does not turn auto-merge on, and turns it off whoever turned it on", () => {
+    const go = (p: PullRequest) => step(p, elig(p, [issue()]), isBot);
+    assert.deepEqual(go(pr({ hold: true })), { kind: "leave", why: `対象外：${why}` });
+    assert.deepEqual(go(on("gasho-triage")), { kind: "disable", why });
+    assert.deepEqual(go(on("4rna-y")), { kind: "disable", why });
+  });
+  it("turns off a person's auto-merge with hold when there is another reason too, and never without hold", () => {
+    const p = on("4rna-y", { baseRef: "feat/91-first" });
+    assert.deepEqual(step(p, elig(p, [issue()]), isBot), { kind: "disable", why });
+    assert.deepEqual(step(p, { ok: false, why: "閉じる Issue が 50 より多い" }, isBot), { kind: "disable", why });
+    const free = { ...p, hold: false };
+    assert.equal(step(free, elig(free, [issue()]), isBot).kind, "leave");
+  });
+  it("leaves a closed one alone", () => {
+    const p = on("4rna-y", { state: "merged" });
+    assert.equal(step(p, elig(p, [issue()]), isBot).kind, "leave");
+  });
+  it("turns auto-merge on again once hold is taken off", () => {
+    const p = pr({ hold: false });
+    assert.deepEqual(step(p, elig(p, [issue()]), isBot), { kind: "enable" });
   });
 });
 
