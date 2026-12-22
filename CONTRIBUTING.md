@@ -251,7 +251,7 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面
 
 Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobile（Gradle・Xcode）、Gasho.iOS（Rust・Xcode）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)。Gasho.Senju は [#822](https://github.com/4rtofl/Gasho.Epic/issues/822)、Gasho.Installer は [#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)、Gasho.iOS は [#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169) で足した）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリとディスクを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。Gasho.iOS の CI は、今は `reuse lint` を流す `fmt` だけで、試作の作業（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)）で、wasm とプラグインの component を組む `web` と、シミュレーターで起動する `ios` の job を足します。GitHub の macOS のランナーでは、シミュレーターが WebGL で描けないので、描けるかは実機（TestFlight）で確かめます。
 
-- 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon と Gasho.GPUI では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.Senju と Gasho.Installer ではそれに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py`（後の 2 つは [4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2) で足す）です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
+- 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.GPUI ではそれに加えて、画面の文の訳を確かめる `node scripts/check-translations.ts`（下の「[Gasho.GPUI の画面の文](#gashogpui-の画面の文)」）、Gasho.Senju と Gasho.Installer では Gasho.Daemon の 2 つに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py`（後の 2 つは [4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2) で足す）です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
 - `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
 - Gasho.Daemon で `protocol/schema/` を変えたときの `protocol/generate.sh` は、手元で流します。作り直したファイルを commit するためで、動かすのは小さな `protogen` だけです
 - 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走ります
@@ -445,7 +445,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 | Gasho.Hub | `go`（`reuse lint` も）・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`gasho-web`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`darwin-arm64`・`epic-approved` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (linux-x64)`・`test`・`typecheck`（`reuse lint` も）・`update (darwin-arm64)`・`update (linux-x64)`・`web:build`・`epic-approved` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
 | Gasho.Mobile | `Android のテストとビルド`・`iOS のテストとビルド`・`デスクトップのテスト`（`reuse lint` も）・`epic-approved` | [Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep` だけ。`./gradlew` のテストとビルドと `xcodebuild` は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
-| Gasho.GPUI | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`・`epic-approved` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint` だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
+| Gasho.GPUI | `fmt`（`reuse lint` と、画面の文の訳の検査も。下の「[Gasho.GPUI の画面の文](#gashogpui-の画面の文)」）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`・`epic-approved` | [Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check`・`pipx run reuse==6.3.0 lint`・`node scripts/check-translations.ts` だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Plugins | `plugins`（`reuse lint` も）・`UI/UX review`・`epic-approved` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
 | Gasho.Senju | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`epic-approved`（下の「[Gasho.Senju のあとで足すチェック](#gashosenju-のあとで足すチェック)」） | [Gasho.Senju](https://github.com/4rtofl/Gasho.Senju/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`（リリースのスクリプトを変えたときは `node --test scripts/*.test.ts` も）だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Installer | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`・`scripts`・`epic-approved` | [Gasho.Installer](https://github.com/4rtofl/Gasho.Installer/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`（リリースのスクリプトを変えたときは `node --test scripts/*.test.ts` も）だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
@@ -491,6 +491,15 @@ Gasho.iOS を貢献の流れに入れ、試作を TestFlight に上げるため�
 - Gasho Triage が入ったら、ルールセット（30044691）の `epic-approved` の出どころを、ほかのリポジトリと同じく Gasho Triage（integration 6081062）に限る
 - Apple の側（App Store Connect の App、App Manager の API キー、Apple Distribution の証明書、内部のテスター）を用意し、Gasho.iOS の Actions の secret に `APPLE_TEAM_ID`・`APPLE_ASC_KEY`・`APPLE_ASC_KEY_ID`・`APPLE_ASC_ISSUER_ID`・`APPLE_DISTRIBUTION_P12`・`APPLE_DISTRIBUTION_PASSWORD` の 6 つを置く。無いあいだ、Gasho.iOS の workflow は TestFlight に上げずに通ります（[4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2)）
 - 必須のチェックに CI の job を足すのは、試作の CI ができてから、利用者が許したものだけです
+
+## Gasho.GPUI の画面の文
+
+Gasho.GPUI の画面の文は、言語ごとの訳のファイル（`locales/<言語>/`）に書きます。文を足す・変える PR には、選べるすべての言語の訳を、同じ PR に入れます（[#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。新しい `.rs` のファイルには、日本語の文を直接書けません。
+
+- 訳が揃っていないと、必須のチェック `fmt` が落ちます。日本語の文を変えて、ほかの言語の訳を直していないときも落ちます
+- 手元では、Gasho.GPUI で `node scripts/check-translations.ts` を流して確かめます。落ちる条件と直し方は、Gasho.GPUI の CONTRIBUTING.md の「[画面の文](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md#画面の文)」にあります
+- 訳し方は、Gasho.GPUI のスキル [translate-texts](https://github.com/4rtofl/Gasho.GPUI/blob/main/.agents/skills/translate-texts/SKILL.md) と[用語集](https://github.com/4rtofl/Gasho.GPUI/blob/main/locales/glossary.md)にあります
+- Gasho サーバー・gasho-daemon のエラー文とプラグインの画面の文は、まだ訳しません
 
 ## 著作権とライセンスの表示
 
