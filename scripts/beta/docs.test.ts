@@ -99,6 +99,13 @@ describe("how Gasho (Stable) goes out (#1452)", () => {
     });
   }
 
+  it("docs/versions.md and docs/release.md tell how Stable is numbered", () => {
+    for (const text of [read("docs/versions.md"), section("docs/release.md", "## Gasho と Gasho Canary")]) {
+      assert.match(text, /z に 1 を足して 100 倍/);
+      for (const v of ["1.122.0", "1.122.100", "1.122.3", "1.122.400", "1.122.401"]) assert.ok(text.includes(v), v);
+    }
+  });
+
   for (const file of DOCS) {
     it(`${file} does not leave the steps to be decided in #1017`, () => {
       assert.doesNotMatch(read(file), /#1017[^\n]{0,80}で(決め|消し)/);

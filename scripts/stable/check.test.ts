@@ -69,14 +69,26 @@ describe("parse", () => {
     assert.deepEqual(parse(JSON.stringify(rest)), { errors: ["web が x.y.z の版でない"] });
   });
   it("reads gpui, and does without it until the first Stable is cut (#1452)", () => {
-    assert.deepEqual(parse(JSON.stringify(stable({ gpui: "1.50.2" }))), { stable: stable({ gpui: "1.50.2" }) });
+    assert.deepEqual(parse(JSON.stringify(stable({ gpui: "1.50.300" }))), { stable: stable({ gpui: "1.50.300" }) });
     assert.ok(!("gpui" in stable()));
     assert.deepEqual(parse(JSON.stringify(stable())), { stable: stable() });
   });
   it("refuses a gpui that is there but not x.y.z (#1452)", () => {
-    for (const gpui of ["1.50", "v1.50.2", "gpui-stable-v1.50.2", "1.50.02", "", 1.5, null]) {
+    for (const gpui of ["1.50", "v1.50.300", "gpui-stable-v1.50.300", "1.50.0300", "", 1.5, null]) {
       assert.deepEqual(parse(JSON.stringify({ ...stable(), gpui })), { errors: ["gpui が x.y.z の版でない"] }, JSON.stringify(gpui));
     }
+  });
+});
+
+describe("parse of a Canary version in gpui (#1452)", () => {
+  // Stable's z is Canary's z plus 1, times 100, and up by one for each fix: 1.122.0 → 1.122.100, then 1.122.101.
+  it("refuses z under 100, which only Canary has", () => {
+    for (const gpui of ["1.122.0", "1.122.3", "1.122.99"]) {
+      assert.deepEqual(parse(JSON.stringify(stable({ gpui }))), { errors: [`gpui ${gpui} は Canary の版（Stable の z は 100 以上）`] });
+    }
+  });
+  it("reads a cut and its fixes", () => {
+    for (const gpui of ["1.122.100", "1.122.400", "1.122.401"]) assert.deepEqual(parse(JSON.stringify(stable({ gpui }))), { stable: stable({ gpui }) });
   });
 });
 
@@ -160,23 +172,23 @@ describe("check of gpui (#1452)", () => {
     assert.deepEqual(read, APPS.map((a) => a.repo));
   });
   it("passes a published release, whatever the Epic commit", async () => {
-    const src = gpui([rel("gpui-v1.51.0", "g2"), rel("gpui-stable-v1.50.2", "s1")]);
-    assert.deepEqual(await check(stable({ gpui: "1.50.2" }), src), []);
-    assert.deepEqual(await check({ ...all(OLD_EPIC, "1.41.0"), gpui: "1.50.2" }, src), []);
+    const src = gpui([rel("gpui-v1.51.0", "g2"), rel("gpui-stable-v1.50.300", "s1")]);
+    assert.deepEqual(await check(stable({ gpui: "1.50.300" }), src), []);
+    assert.deepEqual(await check({ ...all(OLD_EPIC, "1.41.0"), gpui: "1.50.300" }, src), []);
   });
   it("fails a version with no Stable release, though Canary has it", async () => {
-    assert.deepEqual(await check(stable({ gpui: "1.51.0" }), gpui([rel("gpui-v1.51.0", "g2")])), ["gpui 1.51.0：4rtofl/Gasho.GPUI に gpui-stable-v1.51.0 のリリースが無い"]);
+    assert.deepEqual(await check(stable({ gpui: "1.51.100" }), gpui([rel("gpui-v1.51.0", "g2")])), ["gpui 1.51.100：4rtofl/Gasho.GPUI に gpui-stable-v1.51.100 のリリースが無い"]);
   });
   it("fails a draft, a pre-release, and a release whose tag is gone", async () => {
-    const v = stable({ gpui: "1.50.2" });
-    const tag = "gpui-stable-v1.50.2";
-    assert.deepEqual(await check(v, gpui([rel(tag, "s1", { draft: true })])), [`gpui 1.50.2：${tag} のリリースが下書き`]);
-    assert.deepEqual(await check(v, gpui([rel(tag, "s1", { prerelease: true })])), [`gpui 1.50.2：${tag} のリリースが pre-release`]);
-    assert.deepEqual(await check(v, gpui([rel(tag, undefined)])), [`gpui 1.50.2：4rtofl/Gasho.GPUI に ${tag} のタグが無い`]);
+    const v = stable({ gpui: "1.50.300" });
+    const tag = "gpui-stable-v1.50.300";
+    assert.deepEqual(await check(v, gpui([rel(tag, "s1", { draft: true })])), [`gpui 1.50.300：${tag} のリリースが下書き`]);
+    assert.deepEqual(await check(v, gpui([rel(tag, "s1", { prerelease: true })])), [`gpui 1.50.300：${tag} のリリースが pre-release`]);
+    assert.deepEqual(await check(v, gpui([rel(tag, undefined)])), [`gpui 1.50.300：4rtofl/Gasho.GPUI に ${tag} のタグが無い`]);
   });
   it("is told along with what is wrong with the others", async () => {
-    const r = await check(stable({ epic: "0".repeat(40), gpui: "1.50.2" }), gpui([]));
-    assert.deepEqual(r, [`epic ${"0".repeat(40)} が 4rtofl/Gasho.Epic に無い`, "gpui 1.50.2：4rtofl/Gasho.GPUI に gpui-stable-v1.50.2 のリリースが無い"]);
+    const r = await check(stable({ epic: "0".repeat(40), gpui: "1.50.300" }), gpui([]));
+    assert.deepEqual(r, [`epic ${"0".repeat(40)} が 4rtofl/Gasho.Epic に無い`, "gpui 1.50.300：4rtofl/Gasho.GPUI に gpui-stable-v1.50.300 のリリースが無い"]);
   });
 });
 
