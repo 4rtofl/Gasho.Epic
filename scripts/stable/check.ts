@@ -2,13 +2,18 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What stable.json must be (#265): the shape, a commit of Gasho.Epic's main, and for each app a release of what was
-// out at that commit.
+// What stable.json must be (#265): the shape, a commit of Gasho.Epic's main, for each of daemon, hub and web a release of
+// what was out at that commit, and for gpui, if it is there, a published Stable release (#1452).
 //
 // Since #1016, gasho-hub and gasho-daemon (and gasho-web) have one version, always the newest, and Stable and Canary
 // differ in the apps only. stable.json's daemon, hub and web stay for the install Workers only (the /<app>/stable/ paths
-// of 4rtofl/Gasho.Hub, Gasho.Daemon and Gasho.Web read them, and answer 502 without them), until #1017 decides how the
-// apps' Stable versions are written. Nobody raises them any more; the check keeps them pointing at real releases.
+// of 4rtofl/Gasho.Hub, Gasho.Daemon and Gasho.Web read them, and answer 502 without them), until #1020 takes them out.
+// Nobody raises them any more; the check keeps them pointing at real releases.
+//
+// gpui is the version of Gasho (Stable), the app: 4rtofl/Gasho.GPUI releases it as gpui-stable-v<version>, cut from a
+// Canary version or fixed on its branch stable (#1017), and its install Worker's /gpui/stable/latest.json reads the
+// version here. A person writes it once the release is checked, so the key is not there until the first cut. Its commit
+// has nothing to do with epic: a fix is on the branch stable, not in the gitlink's history.
 //
 // A release is tagged on the commit Gasho.Epic's main points its submodule at (the gitlink, #232), so the releases out
 // at an Epic commit are those whose tag is in the history of that commit's gitlink. The Beta channel hands out the
@@ -23,16 +28,21 @@ export interface Stable {
   daemon: string;
   hub: string;
   web: string;
+  /** The version of Gasho (Stable), the app; not there until the first one is cut. */
+  gpui?: string;
 }
 
-export interface App {
-  key: "daemon" | "hub" | "web";
+interface Released {
   /** The repository that releases it (owner/name). */
   repo: string;
-  /** The submodule's path in Gasho.Epic. */
-  path: string;
   /** The tag of version v is prefix + v. */
   prefix: string;
+}
+
+export interface App extends Released {
+  key: "daemon" | "hub" | "web";
+  /** The submodule's path in Gasho.Epic. */
+  path: string;
 }
 
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
@@ -42,6 +52,8 @@ export const APPS: readonly App[] = [
   { key: "hub", repo: "4rtofl/Gasho.Hub", path: "Gasho.Hub", prefix: "hub-v" },
   { key: "web", repo: "4rtofl/Gasho.Web", path: "Gasho.Web", prefix: "web-v" },
 ];
+
+export const GPUI: Released & { key: "gpui" } = { key: "gpui", repo: "4rtofl/Gasho.GPUI", prefix: "gpui-stable-v" };
 
 export interface Release {
   tag: string;
@@ -63,7 +75,7 @@ export interface Source {
 
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const KEYS = ["epic", ...APPS.map((a) => a.key)];
+const KEYS = ["epic", ...APPS.map((a) => a.key), GPUI.key];
 
 /** Reads stable.json's text; errors say what is wrong with it. */
 export function parse(text: string): { stable: Stable } | { errors: string[] } {
@@ -78,10 +90,12 @@ export function parse(text: string): { stable: Stable } | { errors: string[] } {
   const errors: string[] = [];
   for (const k of Object.keys(o)) if (!KEYS.includes(k)) errors.push(`知らないキー ${k}`);
   if (typeof o.epic !== "string" || !SHA.test(o.epic)) errors.push("epic が 40 桁のコミット（小文字の 16 進）でない");
-  for (const a of APPS) {
-    const v = o[a.key];
-    if (typeof v !== "string" || !VERSION.test(v)) errors.push(`${a.key} が x.y.z の版でない`);
+  for (const { key } of GPUI.key in o ? [...APPS, GPUI] : APPS) {
+    const v = o[key];
+    if (typeof v !== "string" || !VERSION.test(v)) errors.push(`${key} が x.y.z の版でない`);
   }
+  // A Canary version: Stable's z is Canary's z plus 1, times 100, and up by one for each fix (#1017).
+  if (typeof o.gpui === "string" && Number(VERSION.exec(o.gpui)?.[3]) < 100) errors.push(`gpui ${o.gpui} は Canary の版（Stable の z は 100 以上）`);
   return errors.length ? { errors } : { stable: o as unknown as Stable };
 }
 
@@ -130,8 +144,26 @@ function shown(versions: string[]): string {
   return versions.length > 3 ? `${head} ほか ${versions.length - 3} 個` : head;
 }
 
+/** What is wrong with gpui: its Stable release must be published. */
+async function checkGpui(v: string, src: Source): Promise<string[]> {
+  const tag = GPUI.prefix + v;
+  const release = (await src.releases(GPUI.repo)).find((r) => r.tag === tag);
+  if (!release) return [`gpui ${v}：${GPUI.repo} に ${tag} のリリースが無い`];
+  const errors: string[] = [];
+  if (release.draft) errors.push(`gpui ${v}：${tag} のリリースが下書き`);
+  if (release.prerelease) errors.push(`gpui ${v}：${tag} のリリースが pre-release`);
+  if (!errors.length && !release.commit) errors.push(`gpui ${v}：${GPUI.repo} に ${tag} のタグが無い`);
+  return errors;
+}
+
 /** What is wrong with stable.json; empty when it is right. main is the branch of Gasho.Epic epic must be on. */
 export async function check(stable: Stable, src: Source, main = "main"): Promise<string[]> {
+  const gpui = stable.gpui === undefined ? [] : await checkGpui(stable.gpui, src);
+  return [...(await checkApps(stable, src, main)), ...gpui];
+}
+
+/** What is wrong with epic, and with daemon, hub and web as of it. */
+async function checkApps(stable: Stable, src: Source, main: string): Promise<string[]> {
   const errors: string[] = [];
   const onMain = await src.contains(EPIC_REPO, main, stable.epic);
   if (onMain === undefined) return [`epic ${stable.epic} が ${EPIC_REPO} に無い`];

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Checks stable.json (#265), run by the scripts job of .github/workflows/ci.yml on every pull request and push, so a
-// wrong stable.json fails a required check. Its daemon, hub and web stay for the install Workers only, until #1017
-// (check.ts).
+// wrong stable.json fails a required check. Its daemon, hub and web stay for the install Workers only, until #1020; gpui
+// is the version of Gasho (Stable), the app (#1452. check.ts).
 //
 //   node scripts/stable/main.ts [file]   check file (stable.json by default); exits 1 with what is wrong
 //
@@ -145,7 +145,7 @@ try {
     process.exitCode = 1;
   } else {
     const s = parsed.stable;
-    summary(`${file} は正しい：epic ${s.epic.slice(0, 7)}、daemon ${s.daemon}・hub ${s.hub}・web ${s.web}（install Worker のためだけに残す版。#1017）`);
+    summary(`${file} は正しい：epic ${s.epic.slice(0, 7)}、daemon ${s.daemon}・hub ${s.hub}・web ${s.web}（install Worker のためだけに残す版。#1020）、gpui ${s.gpui ?? "無し（Stable をまだ切り出していない）"}`);
   }
 } finally {
   reportUsage("stable.json", [{ name: tokenName(), usage: api.usage() }]);
