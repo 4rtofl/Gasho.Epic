@@ -494,7 +494,7 @@ Gasho.iOS を貢献の流れに入れ、試作を TestFlight に上げるため�
 
 ## Gasho.GPUI の画面の文
 
-Gasho.GPUI の画面の文は、言語ごとの訳のファイル（`locales/<言語>/`）に書きます。文を足す・変える PR には、選べるすべての言語の訳を、同じ PR に入れます（[#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。新しい `.rs` のファイルには、日本語の文を直接書けません。
+Gasho.GPUI の画面の文は、言語ごとの訳のファイル（`locales/<言語>/`）に書きます。文を足す・変える PR には、選べるすべての言語の訳を、同じ PR に入れます（[#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。`.rs` のファイルには、新しいものにも前からあるものにも、日本語の文を直接書けません。
 
 - 訳が揃っていないと、必須のチェック `fmt` が落ちます。日本語の文を変えて、ほかの言語の訳を直していないときも落ちます
 - 手元では、Gasho.GPUI で `node scripts/check-translations.ts` を流して確かめます。落ちる条件と直し方は、Gasho.GPUI の CONTRIBUTING.md の「[画面の文](https://github.com/4rtofl/Gasho.GPUI/blob/main/CONTRIBUTING.md#画面の文)」にあります
