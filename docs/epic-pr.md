@@ -39,7 +39,7 @@ GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>
 
 1. **作業中**：submodule はマージ前の sub PR の head を指します。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。積まずに base が main の sub PR が 2 つ以上あると、本文に「積んでください」と出して待ちます。Draft の sub PR は指しません
 2. **そろった**：すべての sub-issue が、main に入ったか、マージ前の sub PR がそろう（Draft でない・積みが正しい・`epic-approved` のほかの必須のチェックが通った・Chusai が人の判断を求めていない）と、bot が Draft を外してレビューに進みます。待っているものは、本文のチェックリストに出ます
-3. **承認された**：今の中身に Approve が付くと（`review:auto` の approve も）、bot が sub PR の `epic-approved` を success にし、sub PR は自動マージで積みの下から順に main に入ります
+3. **承認された**：今の中身に Approve が付くと（`review:auto` の approve も）、bot が sub PR の `epic-approved` を success にし、sub PR は自動マージで積みの下から順に main に入ります。`hold` のラベルがある sub PR は、success になっても、`hold` を外すまで main に入りません（[sub PR の自動マージ](sub-pr-auto-merge.md)）。待っているあいだ、`epic-acceptance` の説明に、`hold` のある sub PR を出します
 4. **すべて main に入った**：bot が submodule を main のマージのコミットに進めます。中身が同じなので Approve を数え、マージされます
 
 - 中身のキーは、sub PR ごとの差分の足した行と消した行です（[`scripts/epic/content.ts`](../scripts/epic/content.ts)）。Chusai が衝突せずに main を取り込んだだけなら変わりません

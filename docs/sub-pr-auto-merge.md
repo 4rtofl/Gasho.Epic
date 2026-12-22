@@ -9,12 +9,13 @@ SPDX-License-Identifier: MPL-2.0
 レビューは、各リポジトリの PR（sub PR）ではなく、このリポジトリの Epic の PR（`epic/<親の番号>`。[Epic の PR](epic-pr.md)）でまとめてします。sub PR は、必須のチェックが通ると、人が見ずにマージされます。中身は [`sub-pr-auto-merge.yml`](../.github/workflows/sub-pr-auto-merge.yml) と `scripts/sub-pr/` で、各リポジトリの `.github/workflows/sub-pr-auto-merge.yml` が、自分の PR でこれを呼びます。Gasho.Epic では [`sub-pr-auto-merge-epic.yml`](../.github/workflows/sub-pr-auto-merge-epic.yml) が呼びます（bot の `epic/` のブランチの PR は除く）。
 
 - 対象は、同じリポジトリのブランチから既定のブランチ（ルールセットに必須のチェックがあるもの）への Draft でない PR で、閉じる Issue がすべてそのリポジトリの、Gasho.Epic の親につながった sub-issue のものです。`bump:*` は問いません。ただし、[承認の要る Epic の sub PR](#承認の要る-epic-の-sub-prepic-approved) は、その Epic の PR の承認まで待ちます。ほかの PR は、人が見てマージします
-- 対象なら、bot（Gasho Triage）が自動マージを有効にします。対象でなくなると、bot が有効にした自動マージだけを外します。人が有効にしたものには触りません
+- 対象なら、bot（Gasho Triage）が自動マージを有効にします。対象でなくなると、bot が有効にした自動マージだけを外します。人が有効にしたものには触りません（`hold` のときを除く。下）
 - 既定のブランチのルールセットに必須のチェックが無いリポジトリは、CI を待たずにマージされるので対象にしません
 - Gasho.Epic の PR だけは、変えたファイルも見ます。`CODEOWNERS`（`.github/`・`docs/`・ルート）、`scripts/sub-pr/`・`scripts/lib/`、ルートの `package.json`・`package-lock.json`、`.github/workflows/sub-pr-auto-merge*.yml` のどれかを変える PR と、変えたファイルが 1000 を超える PR は対象にせず、人がマージします。job の summary に「`<ファイル>` を変えるので、人がマージする」と出ます
 - 判定は、いつも Gasho.Epic の main の `scripts/` で動きます。PR が判定のコードを書き換えても、その PR の判定には効きません
 - Claude は呼ばず、Approve も必須にしません。bot はルールセットをバイパスしません
-- 止めたいときは、Draft にするか、自動マージを外します（push や本文の書き換えで bot が動くと、また有効にします）
+- 止めたいときは、PR に `hold` のラベルを付けます（[#1449](https://github.com/4rtofl/Gasho.Epic/issues/1449)）。bot は自動マージを有効にせず、必須のチェックがもう通っていてもマージしません。自動マージがもう有効なら、bot が有効にしたものも、人が有効にしたものも外します。`epic-approved` の付け方は変わらず、Epic の PR が承認されると success になりますが、`hold` があるあいだは main に入りません。`hold` を外すと、bot がもう一度見て、対象なら自動マージを有効にします（人が有効にしていたものは、対象でなければ戻りません）。bot が動くのは `hold` の付け外しだけで、ほかのラベルでは動きません
+- Draft にしても止まります。自動マージを外すだけでは、push や本文の書き換えで bot が動くと、また有効になります
 
 何も書き換えずに、対象かどうかと bot がすること（`epic-approved` の判定 `gate`・今のステータス・付けるもの `status` も）を見るには、次を使います。
 
@@ -59,7 +60,7 @@ done
 
    on:
      pull_request:
-       types: [opened, reopened, synchronize, ready_for_review, edited]
+       types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled]
      workflow_dispatch:
        inputs:
          pr:

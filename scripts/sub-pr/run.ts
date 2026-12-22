@@ -26,6 +26,7 @@ import {
   eligibility,
   gateOf,
   held,
+  HOLD_LABEL,
   mergeableNow,
   statusStep,
   step,
@@ -90,6 +91,7 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
         pullRequest(number: $number) {
           id number state isDraft baseRefName headRefOid changedFiles body
           headRepository { nameWithOwner }
+          labels(first: 100) { nodes { name } }
           autoMergeRequest { enabledBy { login } }
           closingIssuesReferences(first: ${MAX_CLOSING}) {
             totalCount
@@ -119,6 +121,7 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
       nodeId: p.id,
       autoMerge: p.autoMergeRequest != null,
       autoMergeBy: p.autoMergeRequest?.enabledBy?.login,
+      hold: p.labels.nodes.some((l: any) => l.name === HOLD_LABEL),
     },
     closing: p.closingIssuesReferences.nodes.map(closingIssue),
     closingTotal: p.closingIssuesReferences.totalCount,
@@ -307,16 +310,25 @@ async function enable(api: GitHub, repo: string, pr: PullRequest, key: MergeMeth
   return "必須のチェックがもう通っていたので、すぐにマージした";
 }
 
-/** Does what the decision calls for: the status first, then auto-merge. What it did, line by line, for the summary. */
+/** Turns auto-merge off. What it did, for the summary. */
+async function disable(api: GitHub, pr: PullRequest, why: string): Promise<string> {
+  await api.graphql(`mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: pr.nodeId });
+  return `${isBot(pr.autoMergeBy) ? "bot" : pr.autoMergeBy ?? "だれか"} が有効にした自動マージを外した：${why}`;
+}
+
+/**
+ * Does what the decision calls for: the status first, then auto-merge. What it did, line by line, for the summary. Only
+ * before a success does auto-merge go off first (#1449): the status may be the last check GitHub waited for to merge.
+ */
 export async function act(c: Clients, repo: string, d: Decision, method: MergeMethod = "squash"): Promise<string[]> {
+  const { step } = d;
+  const off = step.kind === "disable" && d.status.write?.state === "success" ? await disable(c.api, d.pr, step.why) : undefined;
   const lines: string[] = [];
   const s = await writeStatus(c, repo, d);
   if (s) lines.push(s);
-  if (d.step.kind === "leave") lines.push(`そのまま：${d.step.why}`);
-  else if (d.step.kind === "disable") {
-    await c.api.graphql(`mutation($id: ID!) { disablePullRequestAutoMerge(input: { pullRequestId: $id }) { clientMutationId } }`, { id: d.pr.nodeId });
-    lines.push(`bot が有効にした自動マージを外した：${d.step.why}`);
-  } else lines.push(await enable(c.api, repo, d.pr, method));
+  if (step.kind === "leave") lines.push(`そのまま：${step.why}`);
+  else if (step.kind === "disable") lines.push(off ?? (await disable(c.api, d.pr, step.why)));
+  else lines.push(await enable(c.api, repo, d.pr, method));
   return lines;
 }
 
@@ -332,7 +344,8 @@ export async function review(c: Clients, repo: string, number: number, method: M
  * is main. Head is the commit the Epic bot checked: when the sub PR has moved on since, nothing is written. A sub PR
  * stacked on another one's branch gets the success too, and its auto-merge once GitHub moves its base to main (the
  * pull request's `edited`). One token does it all: the Gasho Triage App's, with commit statuses to write, so that the
- * auto-merge it turns on is the bot's (isBot).
+ * auto-merge it turns on is the bot's (isBot). A sub PR with `hold` (#1449) gets the success too, but no auto-merge: one
+ * that is on goes off before the success, which may be the last check it waited for.
  */
 export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, method: MergeMethod = "squash"): Promise<string> {
   const c: Clients = { api, statuses: api };
@@ -340,9 +353,10 @@ export async function approveSubPr(api: GitHub, repo: string, number: number, he
   if (first.pr.state !== "open") return `${repo}#${number} は閉じている`;
   if (first.pr.headSha !== head) return `${repo}#${number} の head が ${head.slice(0, 7)} から ${first.pr.headSha.slice(0, 7)} に変わった`;
   if (first.gate.kind !== "wait") return `${repo}#${number} は承認を待たない（${first.gate.kind === "none" ? first.gate.why : "承認の要らない Epic の sub PR"}）`;
+  const off = first.pr.hold && first.step.kind === "disable" ? `${await disable(api, first.pr, first.step.why)}。` : "";
   if (first.now?.state !== "success" || first.now.description !== approvedDescription(pull)) {
     await setEpicApproved(api, repo, head, "success", approvedDescription(pull), pull.url ?? `https://github.com/${EPIC_REPO}/issues/${pull.parent}`);
   }
   const { lines } = await review(c, repo, number, method);
-  return `${repo}#${number}：\`${EPIC_APPROVED}\` を success にした。${lines.join("。")}`;
+  return `${repo}#${number}：\`${EPIC_APPROVED}\` を success にした。${off}${lines.join("。")}`;
 }

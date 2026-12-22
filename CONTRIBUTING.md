@@ -300,7 +300,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 
 - 必須のチェックが通ると、人が見ずに自動でマージされます（[#180](https://github.com/4rtofl/Gasho.Epic/issues/180)）。sub PR に Approve は要りません。ただし、承認の要る Epic の sub PR は、Epic の PR が承認されるまでマージされません（下）
 - 対象は、同じリポジトリのブランチから既定のブランチへの、Draft でない PR で、閉じる Issue がすべてそのリポジトリの sub-issue のものです。ほかの PR は、人が見てマージします
-- 止めたいときは、Draft にするか、自動マージを外します
+- 止めたいときは、PR に `hold` のラベルを付けます。自動マージがもう有効でも、bot が外します（人が有効にしたものも）。`hold` があるあいだは、必須のチェックが通っても、Epic の PR が承認されても、bot はマージしません。`hold` を外すと、条件がそろっていれば、bot がまた自動マージを有効にします（[#1186](https://github.com/4rtofl/Gasho.Epic/issues/1186)）。Draft にしても止まります
 - 仕組みと入れ方は、「[sub PR の自動マージ](docs/sub-pr-auto-merge.md)」にあります
 
 承認の要る Epic の sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#894](https://github.com/4rtofl/Gasho.Epic/issues/894)）。main には承認済みのものしか無くなるので、15 分ごとのリリースに承認前の中身が出ず、承認前の Epic が、それに依らない後続の Epic の PR を止めません。
