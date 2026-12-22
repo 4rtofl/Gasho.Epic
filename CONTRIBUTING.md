@@ -254,7 +254,14 @@ Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobi
 - 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon と Gasho.GPUI では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.Senju と Gasho.Installer ではそれに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py`（後の 2 つは [4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2) で足す）です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
 - `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
 - Gasho.Daemon で `protocol/schema/` を変えたときの `protocol/generate.sh` は、手元で流します。作り直したファイルを commit するためで、動かすのは小さな `protogen` だけです
-- 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走ります
+- 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走りますが、macOS の job だけは、次のように Draft では流れません（[#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）
+  - Gasho.Daemon・Gasho.GPUI・Gasho.Hub・Gasho.Web・Gasho.Senju・Gasho.Installer では、PR で動くどの workflow でも、macOS のランナーを使う job は Draft のあいだ流れません。macOS のランナーが少なく、待ちが長いためです。Draft を外すと、push し直さなくても流れます。Linux と Windows の job は Draft でも流れます
+  - Gasho.Mobile と Gasho.iOS は対象外です。macOS の job が iOS のアプリの確かめそのものなので、Draft でも流します
+- マージさせずに macOS で確かめたいときは、Draft をいったん外して CI の run を作り、すぐ Draft に戻します。`hold` は使えません。sub PR の自動マージは `hold` を見ないためです（`hold` が効くのは Epic の PR です）
+  1. 承認の要らない Epic の、Gasho.Senju か Gasho.Installer の sub PR では、先に本文の `Closes` の行を消します。この 2 つのルールセットは macOS のチェックを求めていないので、消さないと、Draft を外してすぐにマージされることがあります。閉じる Issue の無い PR は、自動マージの対象になりません。`GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>` の `closing` が空になったことを確かめてから、次に進みます
+  2. `gh pr ready <PR の番号> -R 4rtofl/<リポジトリ>` で Draft を外します
+  3. `gh run list -R 4rtofl/<リポジトリ> --branch <ブランチ>` に新しい CI の run が出たら、`gh pr ready <PR の番号> -R 4rtofl/<リポジトリ> --undo` で Draft に戻します。bot が有効にした自動マージは、Draft に戻すと外れます。Draft を外したときにできた run は、そのまま macOS の job も流します。push すると、その run は取り消され、新しい run では macOS の job は流れません
+  4. 1 で `Closes` の行を消したときは、Draft に戻してから、元に戻します
 - できたバイナリが要るとき（画面を撮る、動きを確かめる）は、手元でビルドせず、ビルドの workflow を流して、Artifact を `gh run download` で受け取ります。Gasho.Mobile の Android のデバッグ用の APK も同じです。手順は、下の表と、各リポジトリの CONTRIBUTING.md にあります
 - Gasho.Mobile の画面のテストの正しい画像も、手元では描かず、CI（`ci.yml`）を `record-screenshots` を付けて流し、Artifact `screenshots` を受け取ります（Gasho.Mobile の CONTRIBUTING.md の「[画面のテストの正しい画像を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#画面のテストの正しい画像を受け取る)」）
 - 利用者が手元でのビルドを頼んだときと、GitHub Actions が使えないときだけ、手元でビルドします
@@ -452,6 +459,8 @@ main のルールセットが求めるチェックです。手元で確かめる
 | Gasho.iOS | `epic-approved`（出どころは限っていない。下の「[Gasho.iOS で人が行うこと](#gashoios-で人が行うこと)」） | [Gasho.iOS](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md)（[4rtofl/Gasho.iOS#1](https://github.com/4rtofl/Gasho.iOS/issues/1) で置く）。手元では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py`（後の 2 つは [4rtofl/Gasho.iOS#2](https://github.com/4rtofl/Gasho.iOS/issues/2) で足す）だけ。Rust と Xcode のビルドと試験は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 
 Gasho.Daemon・Gasho.GPUI・Gasho.Plugins・Gasho.Hub・Gasho.Senju・Gasho.Installer の CI には、`ael` の job もあります（上の「[AEL](#aelael)」。[#1200](https://github.com/4rtofl/Gasho.Epic/issues/1200)）。PR と main への push で流れますが、必須のチェックではないので、表には入れていません。落ちても PR は止まりません。必須にするかは、2 週の様子見のあと、別の Issue で決めます。手元で確かめるコマンドはありません（手元の機械では `ael` を動かしません）。
+
+Draft の PR には、macOS の必須のチェック（Gasho.Daemon・Gasho.GPUI・Gasho.Hub の `darwin-arm64` と、Gasho.Web の `update (darwin-arm64)`）が付きません（[#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)。上の「[ビルドと試験](#ビルドと試験)」）。飛ばした job を GitHub は成功と数えるので、その名前では残しません。Draft を外すと macOS の job が流れ、通るまでマージされません（Gasho.Hub の、macOS の確かめが要らない PR では、今までどおり飛ばして成功と数えます）。Gasho.Senju と Gasho.Installer の `darwin-arm64` も Draft では付きませんが、今のルールセットは求めていないので、Draft を外したあと、通るのを待たずにマージされることがあります。
 
 `reuse lint` は、全てのファイルに著作権とライセンスの表示があるかを、[REUSE](https://reuse.software/) の決まりで確かめます（[#766](https://github.com/4rtofl/Gasho.Epic/issues/766)）。ルールセットを変えずに済むように、表の必須のチェックの job の中で流します。書き方は、下の「[著作権とライセンスの表示](#著作権とライセンスの表示)」と、各リポジトリの CONTRIBUTING.md の同じ名前の節にあります。
 
