@@ -14,6 +14,7 @@ SPDX-License-Identifier: MPL-2.0
 - 開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートで変更の大きさを申告して sub-issue を待つ親です。`[EpicGames]` の親には開きません。sub-issue がすべてこのリポジトリにある親と、not planned で閉じた親の Draft は、bot が閉じます。人が閉じた bot の PR は、bot は開き直しません
 - sub-issue の出来事は各リポジトリの `epic-notify.yml` が知らせます。親につないだことは、10 分ごとの見直し（[`infra/release-trigger`](../infra/release-trigger) の Worker が起動する）で拾います。すぐやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべて）
 - bot は、submodule を sub PR のマージのコミットに進めます。承認の要る Epic では、承認まではマージ前の sub PR の head を指します（下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）
+- main が進むと、bot はコミットを新しい main の上に作り直します。ただし、Draft の PR は、進めるもの（submodule の from・to と、系列の from・to）が変わらないあいだ、head を残します（[#1566](https://github.com/4rtofl/Gasho.Epic/issues/1566)）。作り直すたびに、中身が同じでも CI が走るためです。残した head の親は、前の main のコミットのことがあります。進めるものが変わったとき、Draft を外すとき（外す前）、人が push したときは、いまの main の上に作り直します。head を残したときも、本文・ステータス・ラベルは更新します
 - bot は、sub PR の Assignee を Epic の PR の Assignee に足します（外しはしません）
 - ステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main に入った PR なしで閉じた sub-issue があると通りません。やめた作業は not planned で閉じます。`epic/` 以外のブランチの PR には、CI のあとに bot が success を付けます
 - sub-issue がそろうと、bot が Draft を外し、親で分かれます

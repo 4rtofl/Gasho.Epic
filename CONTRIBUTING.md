@@ -324,6 +324,8 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 
 親の Issue が立つと、bot が Gasho.Epic にブランチ `epic/<親の番号>` の PR（Epic の PR）を開きます。sub PR がマージされるたびに、bot が submodule をそのマージのコミットに進めます。承認の要る Epic では、承認までは、マージ前の sub PR の head（積んだものは、いちばん上の head）を指します（下の段落）。`epic/<親の番号>` は bot が作り直すので、手で push しません。
 
+main が進むと、bot は Epic の PR のコミットを新しい main の上に作り直します。ただし、Draft の PR は、進めるもの（submodule の from・to と、系列の from・to）が変わらないあいだ、head を残します（[#1566](https://github.com/4rtofl/Gasho.Epic/issues/1566)）。中身が同じ作り直しで CI を走らせないためです。進めるものが変わったとき、Draft を外すとき（外す前）、人が push したときは、いまの main の上に作り直します。本文（sub-issue のチェックリストなど）とステータスは、head を残したときも更新します。
+
 - sub-issue がすべて Gasho.Epic の中にある親、`[EpicGames]` の親、not planned で閉じた親の Draft は、bot が閉じます（[#180](https://github.com/4rtofl/Gasho.Epic/issues/180)）。bot が自分で閉じた Draft は、ほかのリポジトリの sub-issue をつなぐと、次に bot が動いたときに開き直され、今までどおり submodule が進みます。開き直せないとき（ブランチ `epic/<親の番号>` が消えたときなど）は、新しい PR が開きます（[#816](https://github.com/4rtofl/Gasho.Epic/issues/816)）。人が閉じた Epic の PR は、bot は開き直さず、新しい PR も開きません（[#68](https://github.com/4rtofl/Gasho.Epic/issues/68)）
 - bot は、sub PR の Assignee を Epic の PR の Assignee に足します（[#1029](https://github.com/4rtofl/Gasho.Epic/issues/1029)）。足すのは、main に入った sub PR と、承認の要る Epic では、Epic の PR が指すマージ前の sub PR（Draft を除く）の Assignee です。すでに入っている人は重ねて足しません。bot は Assignee を外さないので、人が付けた Assignee は残ります。Epic の PR の Assignee は、`ui-ux` の Approve から除く人（親の Issue の Assignee）には入りません
 - ステータス `epic-acceptance` は、sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。承認の要る Epic では、承認のあとも、sub PR が main に入るまでは「承認済み。sub PR を main に入れるのを待つ」で pending のままです
@@ -404,7 +406,7 @@ Gasho.Epic の sub PR（Gasho.Epic の親につながった Gasho.Epic の sub-i
 
 変えたファイルが多くて読み切れない PR も、人がマージします。Gasho.Epic の PR には `epic-approved` は付かず、承認の要る Epic の sub PR でも、Epic の PR の承認を待たずに main に入ります。Gasho.Epic の main は、gitlink のほかはリリースに出ないためです（[#896](https://github.com/4rtofl/Gasho.Epic/issues/896)）。判定は Gasho.Epic の main の `scripts/` で動くので、この決まりを書き換える PR にも、その PR の中の書き換えは効きません。
 
-Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が main を取り込みます（上の「[sub PR](#sub-pr)」）。bot の `epic/` のブランチの PR は扱いません。bot が作り直すたびに、Chusai の push が消えるからです。bot は、その PR にラベル `chusai:skip` を付けます（[#905](https://github.com/4rtofl/Gasho.Epic/issues/905)。外しても、bot が次に動いたときに付け直します）。
+Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が main を取り込みます（上の「[sub PR](#sub-pr)」）。bot の `epic/` のブランチの PR は扱いません。bot が作り直すと、Chusai の push が消えるからです。bot は、その PR にラベル `chusai:skip` を付けます（[#905](https://github.com/4rtofl/Gasho.Epic/issues/905)。外しても、bot が次に動いたときに付け直します）。
 
 ほかの PR（sub-issue を閉じない PR）は、bot の `epic/` のブランチのもののほかは、今までどおり、必須のチェックが通ったあと人がマージします。Gasho.Epic の中だけで終わる親には Epic の PR が無い（bot が Draft を閉じる）ので、あとで人がまとめて見る場所はありません。
 

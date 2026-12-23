@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What an Epic pull request holds, apart from its commit (#743, #745). The bot builds the pull request again on top of
-// main whenever main moves (main.ts), so the head changes even when the parent's work in it is the same: an approval of
+// main whenever main moves (main.ts; a draft that moves the same things stays, #1566), so the head changes even when the
+// parent's work in it is the same: an approval of
 // the earlier commit would no longer count. The key of the content is the sub PRs that are on main and the commits they
 // merged as (lane.ts reviewKey): building it again on a newer main, raising the series in versions.json too, keeps it;
 // a new sub PR on main changes it. The bot keeps the key of each head it puts there in the pull request's body (a hidden
