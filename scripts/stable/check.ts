@@ -6,8 +6,9 @@
 // what was out at that commit, and for gpui, if it is there, a published Stable release (#1452).
 //
 // Since #1016, gasho-hub and gasho-daemon (and gasho-web) have one version, always the newest, and Stable and Canary
-// differ in the apps only. stable.json's daemon, hub and web stay for the install Workers only (the /<app>/stable/ paths
-// of 4rtofl/Gasho.Hub, Gasho.Daemon and Gasho.Web read them, and answer 502 without them), until #1020 takes them out.
+// differ in the apps only. stable.json's daemon, hub and web stay for the install Workers only (/web/stable/
+// of 4rtofl/Gasho.Web reads them, and so do /hub/stable/ and /daemon/stable/ until the Workers of #1017 are deployed; they
+// answer 502 without them), until #1020 takes them out.
 // Nobody raises them any more; the check keeps them pointing at real releases.
 //
 // gpui is the version of Gasho (Stable), the app: 4rtofl/Gasho.GPUI releases it as gpui-stable-v<version>, cut from a

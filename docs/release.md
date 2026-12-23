@@ -31,8 +31,8 @@ gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で�
 
 切り出す間隔は人が決めます。知らせる bot はありません。
 
-1. 公開済みの Canary の版を 1 つ選びます。選べるのは、main の gitlink の履歴にあり、今の Stable より古くない版です。z が 100 以上の版は選べません
-2. Gasho.GPUI の手で動かす workflow に、その版を渡します。workflow が、選んだ版のタグのコミットに `stable` ブランチを進め、Gasho（Stable）を 3 つの OS で組んで `gpui-stable-v<版>` で出します。動かし方は、[Gasho.GPUI の README](https://github.com/4rtofl/Gasho.GPUI#readme) の「リリース」の節にあります
+1. 公開済みの Canary の版を 1 つ選びます。選べるのは、main の gitlink の履歴にあり、今の Stable を切り出した版より新しい版です。z が 100 以上の版と、この仕組みが入る前の版は選べません
+2. Gasho.GPUI の手で動かす workflow `stable.yml` に、`cut` とその版を渡します。workflow が、選んだ版のタグのコミットに `stable` ブランチを進め、Gasho（Stable）を 3 つの OS で組んで `gpui-stable-v<版>` で出します。動かし方は、Gasho.GPUI の README の「[Gasho（Stable）を出す](https://github.com/4rtofl/Gasho.GPUI#gashostableを出す)」にあります
 3. 出たアプリを入れて確かめます
 4. `stable.json` の `gpui` にその版を書く PR を Gasho.Epic に出し、人がマージします。これで `https://gasho.4rtofl.org/gpui/stable/latest.json` が、その版を返します
 
@@ -45,10 +45,10 @@ gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で�
 1. 直しを、先に main に入れます。ふつうの sub PR と同じ流れです。`stable` にだけ入れると、次の切り出しで消えるためです
 2. main に入ったコミットを `stable` へ cherry-pick する PR を、Gasho.GPUI に出します（`git cherry-pick -x <コミット>`、`gh pr create --base stable`）。sub-issue は main の PR で閉じるので、本文には `Closes` でなく、main に入った PR の番号を書きます
 3. 必須のチェックが通ったら、人がマージします。`stable` への PR は、sub PR の自動マージの対象になりません（対象は既定のブランチへの PR だけです）
-4. Gasho.GPUI の workflow で、Stable を出し直します。z が 1 つ上がります
+4. 同じ `stable.yml` を `fix` で動かし、Stable を出し直します。z が 1 つ上がります
 5. 切り出しの 3 と 4 と同じに、確かめてから、`stable.json` の `gpui` を新しい版にします
 
-`stable` のルールセットは、PR と、main と同じ必須のチェック（`epic-approved` のほか）を求めます。`stable` を付け替えるのは、切り出しの workflow だけです。ルールセットと、workflow が `stable` を付け替えるための鍵は、人が設定します（[Gasho.GPUI の README](https://github.com/4rtofl/Gasho.GPUI#readme)）。
+`stable` のルールセットは、PR と、main と同じ必須のチェック（`epic-approved` のほか）を求めます。`stable` を付け替えるのは、切り出しの workflow だけです。ルールセットと、workflow が `stable` を付け替えるための鍵は、人が設定します（Gasho.GPUI の README の「[人が設定するもの](https://github.com/4rtofl/Gasho.GPUI#人が設定するもの)」）。
 
 ### Stable の版
 
@@ -64,7 +64,7 @@ Stable の z は、選んだ Canary の z に 1 を足して 100 倍した番号
 
 `gpui` は、今の Gasho（Stable）の版です。Gasho.GPUI の install Worker の `/gpui/stable/latest.json` が、この版の `manifest.json` を返します。最初の切り出しまでは、キーを書きません（そのあいだ、Worker は 404 を返します）。
 
-`stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Hub と Gasho.Daemon の `/<アプリ>/stable/` は最新の版を返す形に直しますが（#1017）、直した Worker を Cloudflare に入れるまでは古い Worker がこの版を読み、キーが無いと 502 を返すためです。Gasho.Web の `/web/stable/` も、この版を読みます。新しく版を上げる PR は出しません。3 つのキーは、`/web/stable/` と一緒に、Gasho.Web の撤退（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）で消します。
+`stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Hub と Gasho.Daemon の `/<アプリ>/stable/` は、この版を読まずに最新の版を返す形に直しましたが（#1017）、直した Worker を Cloudflare に入れるまでは古い Worker がこの版を読み、キーが無いと 502 を返すためです。Gasho.Web の `/web/stable/` も、この版を読みます。新しく版を上げる PR は出しません。3 つのキーは、`/web/stable/` と一緒に、Gasho.Web の撤退（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）で消します。
 
 `epic` は Gasho.Epic の main のコミット（40 桁）で、`daemon`・`hub`・`web` はそのコミットの時点で出ていた版です。`gpui` は `epic` と関わりません。
 
