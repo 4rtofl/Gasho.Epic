@@ -48,7 +48,8 @@ jobs:
         working-directory: infra/release-trigger
       - run: npm test
         working-directory: infra/release-trigger
-      # stable.json の版のリリースがあり、epic のコミットの時点で出ていた版であること。必須のチェック scripts で落ちるように、
+      # stable.json の版のリリースがあり、daemon・hub・web は epic のコミットの時点で出ていた版で、gpui（あれば）は公開済みの
+      # Stable のリリースであること（#1452）。必須のチェック scripts で落ちるように、
       # 別の job にせず、stable.json を変えない PR でも毎回確かめる。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
       # などの 10 回ほどだけ使う（#966）。使った回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す。
       # リリースとタグを読むトークンは、Gasho Epic の App（#86）の、読むリポジトリの Contents の読み取りだけのもの（#965）。
@@ -62,12 +63,13 @@ jobs:
           client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
           private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
           owner: 4rtofl
-          # scripts/stable/check.ts の APPS のリポジトリと Gasho.Epic
+          # scripts/stable/check.ts の APPS と GPUI のリポジトリと、Gasho.Epic
           repositories: |
             Gasho.Epic
             Gasho.Daemon
             Gasho.Hub
             Gasho.Web
+            Gasho.GPUI
           permission-contents: read
       - if: steps.app.outcome != 'success'
         run: echo "::warning title=トークン::Gasho Epic の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。fork の PR には secret が渡らない。ほかは App の権限（Contents）と secret の EPIC_APP_PRIVATE_KEY を確かめる）"

@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# main の macOS の確かめの見張り（#1550）。中身は scripts/macos/。
+#
+# Gasho.GPUI・Gasho.Hub・Gasho.Web は、macOS の確かめを PR でなく main で流す（それぞれの macos.yml。#1549）。落ちても PR は
+# 止まらないので、ここで main の run を調べ、macOS の job が落ちていたら Discord に知らせる。Webhook の secret はこのリポジトリに
+# だけ置くので、各リポジトリからは送らない。
+#
+# - Epic の 10 分ごとの見直し（infra/release-trigger の Worker が workflow_dispatch で起動する）が終わるたびに動く。Worker は変えない。
+#   見直しが取り消されても、落ちても動く（見るのは各リポジトリの run で、Epic の結果ではない）。別の workflow なので、ここが
+#   落ちても、Epic と Staging は止まらない
+# - 知らせるのは、ランナーが付いて落ちた（時間切れも）macOS の job だけ。ランナーが付かずに取り消されたものと、次の push に
+#   譲ったものは知らせない
+# - main に結果の無いコミットは、リリースの中で確かめる（各リポジトリの release.yml）。落ちるとリリースが止まるので、これも
+#   知らせる。結果は、リリースがコミットに残すステータス（macOS (release)）で見る
+# - 見た run とコミットは、#1549 の bot のコメント 1 つに残し、同じものは 1 回だけ知らせる。Discord に送れなかったものは、次の回にまた送る
+# - 手で動かすこともできる（workflow_dispatch）
+#
+# トークンは GITHUB_TOKEN。どちらの App にも Actions の権限が無く、公開のリポジトリの run を読むのには要らない。呼ぶのは 1 回に
+# 5 回ほど（コメント、3 つのリポジトリの run の一覧、main のコミットのステータス）と、新しく落ちた run ごとに 1 回で、1 時間に 30 回ほど。
+name: macOS on main
+
+on:
+  workflow_run:
+    workflows: [Epic] # epic.yml の name。変えるときは、ここも変える
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'workflow_dispatch'
+    concurrency:
+      group: macos-main
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # 見た run を残すコメント（#1549）
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Webhook の URL はログに出さない
+      - run: node scripts/macos/main.ts watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_NAME: GITHUB_TOKEN
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}

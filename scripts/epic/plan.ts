@@ -311,7 +311,8 @@ export function prTitle(parent: { number: number; title: string }): string {
 }
 
 /**
- * The commit on top of main. Its text depends only on the changes, so the same state makes the same message. With no
+ * The commit on top of main. Its text depends only on the changes, so the same state makes the same message, and names
+ * everything the pull request moves: a draft's head stays while the message is the same (keptBase, #1566). With no
  * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
  */
 export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
@@ -341,6 +342,31 @@ export function commitMessage(parent: { number: number; title: string }, changes
   for (const c of changes) lines.push(`- ${c.path}: ${short(c.from)} → ${short(c.to)}${changeRef(c)}`);
   return lines.join("\n");
 }
+
+/** The commit at the head of epic/<n>. */
+export interface Head {
+  sha: string;
+  tree: string;
+  parents: string[];
+  message: string;
+}
+
+/**
+ * The commit of main the head of a draft may stay on (#1566): the one it is on, however far main has moved since, as
+ * long as the pull request moves the same things. commitMessage names them all (each submodule's from and to, and the
+ * series'), so the message tells. Undefined when the bot builds the head on main as it is now: out of draft, in the run
+ * that marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether
+ * the bot wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when
+ * the commit is on main and isHead says it is what the bot writes on it.
+ */
+export function keptBase(pr: { draft: boolean; leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
+  if (!pr?.draft || pr.leavesDraft || !head) return undefined;
+  return head.parents.length === 1 && head.message === message ? head.parents[0] : undefined;
+}
+
+/** Whether the head is the commit the bot writes on base: that one parent, the tree and the message. */
+export const isHead = (head: Head | undefined, want: { base: string; tree: string; message: string }): boolean =>
+  !!head && head.tree === want.tree && head.parents.length === 1 && head.parents[0] === want.base && head.message === want.message;
 
 /** How a bump:minor or bump:major pull request is reviewed (lane.ts): its section of the body, its lane, and whether the automatic side is on. */
 export interface LaneText {
@@ -638,7 +664,8 @@ export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) st
  * that a burst of events does not use up the App's rate limit: one parent issue opened, closed or relabeled is that
  * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from a repository's epic-notify.yml,
  * which carries only the repository and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
- * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main. Only the
+ * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (a draft that moves the
+ * same things keeps its head, keptBase). Only the
  * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also
  * picks up what the others left (a run cancelled while waiting, a run that hit the rate limit, a sub-issue linked by hand).
  */

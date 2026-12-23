@@ -13,7 +13,11 @@
 // closed). The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
 // and for bump:minor and bump:major whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
 // bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
-// keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. Each run works the state out again from GitHub, so running it twice changes nothing.
+// keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. When main
+// moves, the bot builds the commit again on it; a draft that moves the same things (each submodule's from and to, and the
+// series') keeps its head instead, on the commit of main it was built on, so that its CI does not run again for nothing
+// (#1566; keptBase in plan.ts). It is built on main as it is then before the bot marks it ready. Each run works the state
+// out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
@@ -224,6 +228,8 @@ import {
   assigneesToAdd,
   gate,
   isCandidate,
+  isHead,
+  keptBase,
   isEpicGames,
   markReady,
   needsApproval,
@@ -246,6 +252,7 @@ import {
   type Approval,
   type Change,
   type ClosingPull,
+  type Head,
   type LaneText,
   type Review,
   type Scope,
@@ -1217,6 +1224,26 @@ async function readMain(): Promise<MainState> {
   return { sha, tree, entries, submodules, versions: parseVersions(versions) };
 }
 
+/** The commits of main and their trees, newest first, as far as read: a page of 100 at a time, once a run. */
+const mainTrees = new Map<string, string>();
+let mainPages = 0;
+let mainReadAll = false;
+
+/**
+ * The tree of a commit of main, for a draft whose head stays on an earlier one (#1566), or undefined when main has no
+ * such commit. Read from main's history rather than commit by commit, so that the drafts share the requests (#966): one
+ * for the last 100 commits, and another for each 100 further back a draft is.
+ */
+async function mainTreeOf(sha: string): Promise<string | undefined> {
+  const main = (await mainOnce()).sha;
+  while (!mainTrees.has(sha) && !mainReadAll) {
+    const commits = await app.rest<{ sha: string; commit: { tree: { sha: string } } }[]>("GET", `${REPO}/commits?sha=${main}&per_page=100&page=${++mainPages}`);
+    for (const c of commits) mainTrees.set(c.sha, c.commit.tree.sha);
+    mainReadAll = commits.length < 100;
+  }
+  return mainTrees.get(sha);
+}
+
 const released = new Map<string, Promise<boolean>>();
 const seriesReleasedOnce = (series: string) => released.get(series) ?? released.set(series, seriesReleased(series)).get(series)!;
 
@@ -1326,6 +1353,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const pointsPremerge = tgts.some((t) => t.premerge);
   console.log(`${tag}: ${changes.length} submodule(s) to move${pointsPremerge ? " (to sub PRs not on main yet)" : ""}, ${subsDone.state} (${subsDone.description})${pre ? `; ready: ${allReady.state} (${allReady.description})` : ""}`);
 
+  const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   const branch = branchOf(parentNumber);
   const message = commitMessage(parent, changes, series);
   // The branch is built even with no changes (#180): an empty commit on main opens the draft when the parent is opened,
@@ -1336,8 +1364,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   } else {
     const items: object[] = changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to }));
     if (next) items.push({ path: VERSIONS, mode: "100644", type: "blob", content: versionsText(next) });
-    const tree = items.length === 0 ? { sha: mainTree } : await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, { base_tree: mainTree, tree: items });
-    let head: { sha: string; tree: string; parents: string[]; message: string } | undefined;
+    const treeOn = async (base: string) => (items.length === 0 ? base : (await app.rest<{ sha: string }>("POST", `${REPO}/git/trees`, { base_tree: base, tree: items })).sha);
+    let head: Head | undefined;
     try {
       const ref = await app.rest<{ object: { sha: string } }>("GET", `${REPO}/git/ref/heads/${branch}`);
       const c = await app.rest<{ sha: string; tree: { sha: string }; parents: { sha: string }[]; message: string }>("GET", `${REPO}/git/commits/${ref.object.sha}`);
@@ -1345,14 +1373,24 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     } catch (e) {
       if (!isStatus(e, 404)) throw e;
     }
-    const same = head && head.tree === tree.sha && head.parents.length === 1 && head.parents[0] === mainSha && head.message === message;
-    if (same) headSha = head!.sha;
-    else {
-      const commit = await app.rest<{ sha: string }>("POST", `${REPO}/git/commits`, { message, tree: tree.sha, parents: [mainSha] });
-      if (head) await app.rest("PATCH", `${REPO}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
-      else await app.rest("POST", `${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
-      headSha = commit.sha;
-      console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}`);
+    // A draft that moves the same things keeps its head, on the commit of main it was built on (#1566): building it again
+    // would only run its CI again. In the run that marks it ready, it is built on main as it is now, before that.
+    const draftNow = open?.draft ?? false;
+    const base = keptBase(open && { draft: draftNow, leavesDraft: markReady({ draft: draftNow, hold: holdNow }, allReady) }, head, message);
+    const baseTree = base !== undefined && base !== mainSha ? await mainTreeOf(base) : undefined;
+    if (base !== undefined && baseTree !== undefined && isHead(head, { base, tree: await treeOn(baseTree), message })) {
+      headSha = head!.sha;
+      console.log(`${tag}: kept ${branch} at ${headSha.slice(0, 7)}, on ${base.slice(0, 7)} of main: a draft that moves the same things`);
+    } else {
+      const tree = await treeOn(mainTree);
+      if (isHead(head, { base: mainSha, tree, message })) headSha = head!.sha;
+      else {
+        const commit = await app.rest<{ sha: string }>("POST", `${REPO}/git/commits`, { message, tree, parents: [mainSha] });
+        if (head) await app.rest("PATCH", `${REPO}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
+        else await app.rest("POST", `${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
+        headSha = commit.sha;
+        console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}`);
+      }
     }
   }
 
@@ -1393,7 +1431,6 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // A parent that waits for an approval (#897): approved with what it holds now (the approval gates, the screenshots and
   // the tests pass, out of draft or marked ready now, no `hold`), its sub PRs get `epic-approved` and go into main; not approved,
   // a success on them goes back to pending. Done before the body is written, so that the body says what blocks it.
-  const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   let release: { approved: boolean; blocked?: string } | undefined;
   // What `epic-acceptance` says last for such a parent: the reverts it waits for, the sub PRs going into main (mergedGate,
   // #897), and what blocks them once approved
