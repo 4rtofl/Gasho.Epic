@@ -45,7 +45,9 @@ flowchart TD
   releaseBeta["リリースを出す<br>15 分ごとの起動で、各リポジトリから出る<br>Feature は Gasho Canary のビルドにだけ入る"]:::bot
   judgeIssue["「Beta の判定」の Issue を立てる"]:::bot
   decideBeta["Gasho Canary で使ってから、正規版・プラグイン・改善・廃止を決める<br>正規版なら、Canary の実装を Stable の側に移す"]:::person
-  promoteStable["Canary から Gasho（Stable）を切り出して出す<br>手順は #1017 で決める"]:::person
+  promoteStable["公開済みの Canary の版を 1 つ選び、Gasho.GPUI の workflow で Gasho（Stable）を切り出して出す"]:::person
+  recordStable["出たアプリを確かめ、stable.json の gpui に版を書く PR を出してマージする"]:::person
+  fixStable["先に main に入れた直しを stable へ cherry-pick する PR を出し、人がマージする<br>workflow で、z を 1 つ上げた Stable を出し直す"]:::person
 
   parentIssue --> addLabels
   addLabels --> subIssue
@@ -73,6 +75,9 @@ flowchart TD
   releaseBeta -->|"Feature のとき"| judgeIssue
   judgeIssue --> decideBeta
   releaseBeta -->|"Stable のアプリを出すとき"| promoteStable
+  promoteStable --> recordStable
+  recordStable -->|"Stable に急ぎの直しが要るとき"| fixStable
+  fixStable --> recordStable
 
   classDef person fill:#FDF3E7,stroke:#C9762B,color:#1B232E
   classDef bot fill:#EBF2FA,stroke:#4A7FB8,color:#1B232E
@@ -419,8 +424,12 @@ Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が mai
 gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
 
 - Gasho.GPUI は、同じコミットから Gasho（Stable）と Gasho Canary の 2 つのアプリを組みます。Gasho Canary は cargo の feature `canary` で組み、Beta 機能はこちらにだけ入ります（「[Beta 機能の流れ](docs/beta.md)」）
-- Stable のアプリを Canary から切り出して出す手順は、[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) で決めます。Gasho.Senju と Gasho.Installer は、1 つのアプリのままです
-- `stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。各リポジトリの `infra/install` の `/<アプリ>/stable/` の取り先が読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出さず、キーは #1017 で消します。CI が確かめることは、「[`stable.json`](docs/release.md#stablejson)」にあります
+- Gasho Canary は、上の流れのまま、Epic の PR のマージで gitlink が進むと `gpui-v<版>` で出ます。Gasho（Stable）は、人が Canary から切り出したときと、急ぎの直しを入れたときだけ、`gpui-stable-v<版>` で出ます（[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。切り出す間隔は人が決めます。Gasho.Senju と Gasho.Installer は、1 つのアプリのままです
+- 切り出し：公開済みの Canary の版を 1 つ選び、Gasho.GPUI の手で動かす workflow（`stable.yml`）に渡します。workflow が、その版のコミットに `stable` ブランチを進め、Stable を出します。`stable` は 1 本だけで、古い Stable は直しません
+- 版の記録：出た Stable を確かめたら、`stable.json` の `gpui` にその版を書く PR を Gasho.Epic に出し、人がマージします。この PR がマージされるまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します
+- 急ぎの直し：先に main に入れます（ふつうの sub PR と同じ流れ）。そのあと、同じ直しを `stable` へ cherry-pick する PR を Gasho.GPUI に出し、人がマージします。`stable` への PR は、sub PR の自動マージの対象になりません。マージしたら workflow で Stable を出し直し、`stable.json` の `gpui` を新しい版にします
+- 手順の細部と版の番号は、「[Gasho と Gasho Canary](docs/release.md#gasho-と-gasho-canary)」にあります
+- `stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Web の `/web/stable/` と、直した Worker を Cloudflare に入れるまでの Gasho.Hub・Gasho.Daemon の `/<アプリ>/stable/` が読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出さず、キーは [#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020) で消します。CI が確かめることは、「[`stable.json`](docs/release.md#stablejson)」にあります
 
 ## main のルールセット
 
