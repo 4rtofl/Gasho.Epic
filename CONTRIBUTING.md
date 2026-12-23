@@ -473,7 +473,7 @@ gh workflow run macos.yml -R 4rtofl/<Gasho.GPUI か Gasho.Hub か Gasho.Web> --r
 
 リリースは、出すコミットの macOS の確かめで決まります。通っていれば公開し、待ちか実行中なら次の起動で見直し、落ちていれば出しません。結果が無ければ（次の push に譲った、ランナーが付かずに取り消された）、リリースの中で同じ確かめを流し、通ったときだけ公開します。
 
-main の macOS の確かめが落ちると、bot が Discord に、リポジトリ・コミット・落ちた job・run のリンクを知らせます（[`macos-main.yml`](.github/workflows/macos-main.yml)。[#1550](https://github.com/4rtofl/Gasho.Epic/issues/1550)）。10 分ごとに調べ、同じ run は 1 回だけ知らせます。ランナーが付かずに取り消されたものと、次の push に譲ったものは知らせません。知らせが出たら、直す PR を出すか、変更のせいでなければ、その run の落ちた job を流し直します。直るまで、そのコミットはリリースに出ません。bot が今知らせるものは `GH_TOKEN=$(gh auth token) node scripts/macos/main.ts plan` で見られます（送りません）。
+main の macOS の確かめか、リリースの中の macOS の確かめが落ちると、bot が Discord に、リポジトリ・コミット・落ちた所・run のリンクを知らせます（[`macos-main.yml`](.github/workflows/macos-main.yml)。[#1550](https://github.com/4rtofl/Gasho.Epic/issues/1550)）。10 分ごとに調べ、同じ失敗は 1 回だけ知らせます。ランナーが付かずに取り消されたものと、次の push に譲ったものは知らせません。知らせが出たら、直す PR を出すか、変更のせいでなければ、その run の落ちた job を流し直します。直るまで、そのコミットはリリースに出ません。bot が今知らせるものは `GH_TOKEN=$(gh auth token) node scripts/macos/main.ts plan` で見られます（送りません）。
 
 ### Gasho.Senju のあとで足すチェック
 

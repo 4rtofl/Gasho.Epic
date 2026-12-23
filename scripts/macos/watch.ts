@@ -8,13 +8,18 @@
 //
 // - Which runs: those of WORKFLOW on main, by a push or by hand, made within LOOKBACK and completed. A run by hand on
 //   another branch is not main's.
+// - A commit with no result there (its run gave way, or no runner came) is checked in its release, which goes on only when
+//   it passed. The release leaves the result on the commit, as the status RELEASE_STATUS, only when the check ran to its
+//   end; one that failed is told too. The status is read, not the runs of release.yml: those are of the head of main, not
+//   of the commit released, and fail for other reasons.
 // - What is told: a job on a macOS runner (its labels, not its name) that failed, or went past its time limit.
 // - What is not: a job no runner took, or that gave way to the next push. GitHub gives it the conclusion cancelled, with no
 //   runner, though the run's own conclusion may be failure: so the jobs are read, not the run's conclusion alone. A job
 //   that a person stopped is not told either: it is cancelled as one past its limit is, and only its annotation tells
 //   them apart.
-// - Once: the runs looked at are kept in one comment of the bot's on LEDGER_ISSUE. A run told of is not told of again, even
-//   when it is run again and fails again; one not told of is looked at again only when it is run again. The comment is
+// - Once: the runs looked at, and the commits told of, are kept in one comment of the bot's on LEDGER_ISSUE. What was told
+//   is not told again, even when it is run again and fails again; a run not told of is looked at again only when it is run
+//   again. The comment is
 //   written before Discord is told, and what Discord did not take is put back, so the next sweep tries once more.
 
 import { isStatus, type GitHub } from "../lib/github.ts";
@@ -25,11 +30,15 @@ const OWNER = "4rtofl";
 export const REPOS = ["Gasho.GPUI", "Gasho.Hub", "Gasho.Web"] as const;
 /** The workflow of main's macOS checks: the same file name in the three. */
 export const WORKFLOW = "macos.yml";
+/** The commit status a release leaves its own macOS check in (Gasho.Hub writes it in small letters). */
+const RELEASE_STATUS = /^macos \(release\)$/i;
+/** How many of main's last commits are read for it: more than LOOKBACK's pushes. */
+const COMMITS = 100;
 /** The issue whose comment keeps what was looked at: the one that moved the checks to main. It may be closed. */
 export const LEDGER_ISSUE = 1549;
 /** How far back runs are listed, by when they were made: a job may wait for a runner for hours, and then run. */
 export const LOOKBACK = 3 * 24 * 60 * 60 * 1000;
-/** How long the comment keeps a run: longer than it is listed, so that none is forgotten while still listed. */
+/** How long the comment keeps an entry after it is no longer read: a reading that misses it does not tell it again. */
 const KEEP = LOOKBACK + 24 * 60 * 60 * 1000;
 
 export interface Run {
@@ -83,18 +92,19 @@ export function failuresOf(jobs: Job[], overran: (j: Job) => boolean): Failure[]
 export interface Entry {
   /** The attempt looked at. */
   attempt: number;
-  /** When the run was made. */
+  /** When the run was made, or the release left its result. */
   at: string;
-  /** Discord was told of the run: its commit, short. */
+  /** Discord was told: the commit, short. */
   told?: string;
 }
 
 export interface Ledger {
-  /** By `<repository>/<run>`. */
+  /** By `<repository>/<run>`, and `<repository>/<commit>` for the check in a release. */
   runs: Record<string, Entry>;
 }
 
 const MARK = "gasho-macos-main";
+const isSha = (s: string) => /^[0-9a-f]{40}$/.test(s);
 const keyOf = (repo: string, run: Run) => `${repo}/${run.id}`;
 
 export function ledgerBody(ledger: Ledger): string {
@@ -103,7 +113,8 @@ export function ledgerBody(ledger: Ledger): string {
     .sort(([, a], [, b]) => b.at.localeCompare(a.at))
     .map(([key, e]) => {
       const [repo, id] = key.split("/");
-      return `- ${repo} \`${e.told}\`：https://github.com/${OWNER}/${repo}/actions/runs/${id}`;
+      const of = `https://github.com/${OWNER}/${repo}`;
+      return isSha(id) ? `- ${repo} \`${e.told}\`（リリースの中）：${of}/commit/${id}` : `- ${repo} \`${e.told}\`：${of}/actions/runs/${id}`;
     });
   return `<!-- ${MARK} ${JSON.stringify(ledger)} -->
 main の macOS の確かめの見張り（#1550）の記録です。bot が書き換えます。この数日に Discord へ知らせた失敗：
@@ -129,22 +140,30 @@ const ledgerComment = (comments: Comment[]) =>
 
 // ---- The message ----
 
+const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+
+function message(o: { head: string; repo: string; sha: string; title: string; where: string; url: string }): DiscordMessage {
+  const lines = [
+    `${o.head}：${o.repo}`,
+    `コミット：\`${o.sha.slice(0, 7)}\` ${cut(defuse(o.title), 200)} <https://github.com/${OWNER}/${o.repo}/commit/${o.sha}>`,
+    `落ちた所：${cut(o.where, 500)}`,
+    `run：<${o.url}>`,
+  ];
+  return { content: lines.join("\n").slice(0, DISCORD_LIMIT), allowed_mentions: { parse: [], users: [] } };
+}
+
 /** The message of a run whose macOS checks failed. It mentions no one. */
 export function failureMessage(o: { repo: string; run: Run; failures: Failure[] }): DiscordMessage {
-  const { repo, run } = o;
-  const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
   const jobs = o.failures.map((f) => {
     const why = f.timedOut ? "時間切れ" : f.steps.join("・");
     return defuse(why ? `${f.job}（${why}）` : f.job);
   });
-  const lines = [
-    `main の macOS の確かめが落ちました：${repo}`,
-    `コミット：\`${run.head_sha.slice(0, 7)}\` ${cut(defuse(run.display_title), 200)} <https://github.com/${OWNER}/${repo}/commit/${run.head_sha}>`,
-    `落ちた所：${cut(jobs.join("、"), 500)}`,
-    `run：<${run.html_url}>`,
-  ];
-  return { content: lines.join("\n").slice(0, DISCORD_LIMIT), allowed_mentions: { parse: [], users: [] } };
+  return message({ head: "main の macOS の確かめが落ちました", repo: o.repo, sha: o.run.head_sha, title: o.run.display_title, where: jobs.join("、"), url: o.run.html_url });
 }
+
+/** The message of a commit whose macOS check failed in its release. It mentions no one. */
+const releaseMessage = (repo: string, c: ReleaseFailure): DiscordMessage =>
+  message({ head: "リリースの中の macOS の確かめが落ち、リリースが止まっています", repo, sha: c.sha, title: c.title, where: "main に結果の無いコミットの、リリースの中での確かめ", url: c.url });
 
 // ---- The sweep ----
 
@@ -188,6 +207,36 @@ async function failuresIn(gh: GitHub, repo: string, run: Run): Promise<Failure[]
   return failuresOf(jobs, (j) => overran.has(j.id));
 }
 
+interface ReleaseFailure {
+  sha: string;
+  title: string;
+  url: string;
+  /** When the release left the result. */
+  at: string;
+}
+
+interface History {
+  defaultBranchRef: {
+    target: { history?: { nodes: { oid: string; messageHeadline: string; status: { contexts: { context: string; state: string; targetUrl: string | null; createdAt: string }[] } | null }[] } };
+  } | null;
+}
+
+/** The commits of main whose macOS check failed in a release within LOOKBACK, by repository: one request for the three. */
+async function releaseFailures(gh: GitHub, now: number): Promise<Map<string, ReleaseFailure[]>> {
+  const history = `defaultBranchRef { target { ... on Commit { history(first: ${COMMITS}) { nodes { oid messageHeadline status { contexts { context state targetUrl createdAt } } } } } } }`;
+  const data = await gh.graphql<Record<string, History | null>>(`{ ${REPOS.map((r, i) => `r${i}: repository(owner: "${OWNER}", name: "${r}") { ${history} }`).join("\n")} }`);
+  return new Map(
+    REPOS.map((repo, i) => [
+      repo,
+      (data[`r${i}`]?.defaultBranchRef?.target.history?.nodes ?? []).flatMap((c) => {
+        const s = c.status?.contexts.find((s) => RELEASE_STATUS.test(s.context));
+        if (!s || (s.state !== "FAILURE" && s.state !== "ERROR") || now - Date.parse(s.createdAt) > LOOKBACK) return [];
+        return [{ sha: c.oid, title: c.messageHeadline, url: s.targetUrl || `https://github.com/${OWNER}/${repo}/actions/workflows/release.yml`, at: s.createdAt }];
+      }),
+    ]),
+  );
+}
+
 /** Looks at the three repositories once, and tells Discord of what failed. False when a part of it did not go through. */
 export async function sweep(o: Sweep): Promise<boolean> {
   const { gh, now, log } = o;
@@ -200,7 +249,9 @@ export async function sweep(o: Sweep): Promise<boolean> {
   const comment = ledgerComment(await gh.all<Comment>(`/repos/${o.repo}/issues/${LEDGER_ISSUE}/comments`));
   const ledger = ledgerOf(comment?.body ?? undefined);
   const looked: [string, Entry][] = [];
-  const due: { key: string; repo: string; run: Run; failures: Failure[] }[] = [];
+  const due: { key: string; at: string; message: DiscordMessage }[] = [];
+  /** What GitHub still gives: kept however old, as it would be told again. */
+  const given = new Set<string>();
 
   for (const repo of REPOS) {
     let runs: Run[] | undefined;
@@ -221,28 +272,43 @@ export async function sweep(o: Sweep): Promise<boolean> {
     log(`${repo}: ${runs.length} run(s) of ${WORKFLOW} on main, ${ended.length} ended without success`);
     for (const run of ended) {
       const key = keyOf(repo, run);
+      given.add(key);
       const before = ledger.runs[key];
       if (before && (before.told || before.attempt >= run.run_attempt)) continue;
       try {
         const failures = await failuresIn(gh, repo, run);
         const told = failures.length > 0;
         looked.push([key, { attempt: run.run_attempt, at: run.created_at, ...(told ? { told: run.head_sha.slice(0, 7) } : {}) }]);
-        if (told) due.push({ key, repo, run, failures });
+        if (told) due.push({ key, at: run.created_at, message: failureMessage({ repo, run, failures }) });
         log(`${key} attempt ${run.run_attempt} (${run.conclusion}): ${told ? "a macOS check failed" : "no macOS check failed (no runner, gave way, or stopped)"}`);
       } catch (e) {
         warn(`${repo} の run ${run.id} の job を読めなかった。次の回に、もう一度見る：${reason(e)}`);
       }
     }
   }
-  due.sort((a, b) => a.run.created_at.localeCompare(b.run.created_at));
+  try {
+    for (const [repo, commits] of await releaseFailures(gh, now)) {
+      for (const c of commits) {
+        const key = `${repo}/${c.sha}`;
+        given.add(key);
+        if (ledger.runs[key]) continue;
+        looked.push([key, { attempt: 1, at: c.at, told: c.sha.slice(0, 7) }]);
+        due.push({ key, at: c.at, message: releaseMessage(repo, c) });
+        log(`${key}: the macOS check failed in a release`);
+      }
+    }
+  } catch (e) {
+    warn(`リリースの中の macOS の確かめの結果を読めなかった：${reason(e)}`);
+  }
+  due.sort((a, b) => a.at.localeCompare(b.at));
 
   if (!o.post) {
-    for (const d of due) log(`would tell Discord:\n${failureMessage(d).content}`);
+    for (const d of due) log(`would tell Discord:\n${d.message.content}`);
     return ok;
   }
   if (looked.length === 0) return ok;
 
-  const runs = Object.fromEntries([...Object.entries(ledger.runs).filter(([, e]) => now - Date.parse(e.at) < KEEP), ...looked]);
+  const runs = Object.fromEntries([...Object.entries(ledger.runs).filter(([key, e]) => given.has(key) || now - Date.parse(e.at) < KEEP), ...looked]);
   let id = comment?.id;
   const write = async () => {
     const body = ledgerBody({ runs });
@@ -253,12 +319,12 @@ export async function sweep(o: Sweep): Promise<boolean> {
 
   let undo = false;
   for (const d of due) {
-    const failed = await o.post(failureMessage(d));
+    const failed = await o.post(d.message);
     if (!failed) {
       log(`Discord: told of ${d.key}`);
       continue;
     }
-    warn(`${d.repo} の main の macOS の失敗（run ${d.run.id}）を Discord に知らせられなかった（${failed}）。次の回に、もう一度送る`);
+    warn(`macOS の確かめの失敗（${d.key}）を Discord に知らせられなかった（${failed}）。次の回に、もう一度送る`);
     delete runs[d.key];
     undo = true;
   }
