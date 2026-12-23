@@ -45,7 +45,9 @@ flowchart TD
   releaseBeta["リリースを出す<br>15 分ごとの起動で、各リポジトリから出る<br>Feature は Gasho Canary のビルドにだけ入る"]:::bot
   judgeIssue["「Beta の判定」の Issue を立てる"]:::bot
   decideBeta["Gasho Canary で使ってから、正規版・プラグイン・改善・廃止を決める<br>正規版なら、Canary の実装を Stable の側に移す"]:::person
-  promoteStable["Canary から Gasho（Stable）を切り出して出す<br>手順は #1017 で決める"]:::person
+  promoteStable["公開済みの Canary の版を 1 つ選び、Gasho.GPUI の workflow で Gasho（Stable）を切り出して出す"]:::person
+  recordStable["出たアプリを確かめ、stable.json の gpui に版を書く PR を出してマージする"]:::person
+  fixStable["先に main に入れた直しを stable へ cherry-pick する PR を出し、人がマージする<br>workflow で、z を 1 つ上げた Stable を出し直す"]:::person
 
   parentIssue --> addLabels
   addLabels --> subIssue
@@ -73,6 +75,9 @@ flowchart TD
   releaseBeta -->|"Feature のとき"| judgeIssue
   judgeIssue --> decideBeta
   releaseBeta -->|"Stable のアプリを出すとき"| promoteStable
+  promoteStable --> recordStable
+  recordStable -->|"Stable に急ぎの直しが要るとき"| fixStable
+  fixStable --> recordStable
 
   classDef person fill:#FDF3E7,stroke:#C9762B,color:#1B232E
   classDef bot fill:#EBF2FA,stroke:#4A7FB8,color:#1B232E
@@ -249,7 +254,7 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面
 
 ## ビルドと試験
 
-Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobile（Gradle・Xcode）、Gasho.iOS（Rust・Xcode）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)。Gasho.Senju は [#822](https://github.com/4rtofl/Gasho.Epic/issues/822)、Gasho.Installer は [#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)、Gasho.iOS は [#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169) で足した）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリとディスクを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。Gasho.iOS では、`reuse lint`・`cargo fmt --all --check`・`ci/test_check_events.py` を流す `fmt`、アプリに入れるページ（GPUI の画面の wasm とプラグインの component）を Linux で組む `web`、アプリを組んでシミュレーターで起動する `ios` です。main への push と手で流したとき（`workflow_dispatch`）は、TestFlight に上げる `testflight` の job も流れます（下の「[Gasho.iOS で人が行うこと](#gashoios-で人が行うこと)」）。GitHub の macOS のランナーでは、シミュレーターが WebGL で描けないので、描けるかは実機（TestFlight）で確かめます。
+Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobile（Gradle・Xcode）、Gasho.iOS（Rust・Xcode）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)。Gasho.Senju は [#822](https://github.com/4rtofl/Gasho.Epic/issues/822)、Gasho.Installer は [#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)、Gasho.iOS は [#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169) で足した）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリとディスクを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。Gasho.iOS では、`reuse lint`・`cargo fmt --all --check`・`ci/test_check_events.py` を流す `fmt`、アプリに入れるページ（GPUI の画面の wasm とプラグインの component）を Linux で組み、指の動きを流して画面のスクロールを確かめる試験（Linux の `cargo test`）も流す `web`、アプリを組んでシミュレーターで起動する `ios` です。main への push と手で流したとき（`workflow_dispatch`）は、TestFlight に上げる `testflight` の job も流れます（下の「[Gasho.iOS で人が行うこと](#gashoios-で人が行うこと)」）。GitHub の macOS のランナーでは、シミュレーターが WebGL で描けないので、描けるかは実機（TestFlight）で確かめます。
 
 - 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon と Gasho.GPUI では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.Senju と Gasho.Installer ではそれに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py` です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
 - `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
@@ -421,8 +426,12 @@ Gasho.Epic の PR にも、ほかのリポジトリと同じく、Chusai が mai
 gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
 
 - Gasho.GPUI は、同じコミットから Gasho（Stable）と Gasho Canary の 2 つのアプリを組みます。Gasho Canary は cargo の feature `canary` で組み、Beta 機能はこちらにだけ入ります（「[Beta 機能の流れ](docs/beta.md)」）
-- Stable のアプリを Canary から切り出して出す手順は、[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017) で決めます。Gasho.Senju と Gasho.Installer は、1 つのアプリのままです
-- `stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。各リポジトリの `infra/install` の `/<アプリ>/stable/` の取り先が読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出さず、キーは #1017 で消します。CI が確かめることは、「[`stable.json`](docs/release.md#stablejson)」にあります
+- Gasho Canary は、上の流れのまま、Epic の PR のマージで gitlink が進むと `gpui-v<版>` で出ます。Gasho（Stable）は、人が Canary から切り出したときと、急ぎの直しを入れたときだけ、`gpui-stable-v<版>` で出ます（[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。切り出す間隔は人が決めます。Gasho.Senju と Gasho.Installer は、1 つのアプリのままです
+- 切り出し：公開済みの Canary の版を 1 つ選び、Gasho.GPUI の手で動かす workflow（`stable.yml`）に渡します。workflow が、その版のコミットに `stable` ブランチを進め、Stable を出します。`stable` は 1 本だけで、古い Stable は直しません
+- 版の記録：出た Stable を確かめたら、`stable.json` の `gpui` にその版を書く PR を Gasho.Epic に出し、人がマージします。この PR がマージされるまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します
+- 急ぎの直し：先に main に入れます（ふつうの sub PR と同じ流れ）。そのあと、同じ直しを `stable` へ cherry-pick する PR を Gasho.GPUI に出し、人がマージします。`stable` への PR は、sub PR の自動マージの対象になりません。マージしたら workflow で Stable を出し直し、`stable.json` の `gpui` を新しい版にします
+- 手順の細部と版の番号は、「[Gasho と Gasho Canary](docs/release.md#gasho-と-gasho-canary)」にあります
+- `stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Web の `/web/stable/` と、直した Worker を Cloudflare に入れるまでの Gasho.Hub・Gasho.Daemon の `/<アプリ>/stable/` が読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出さず、キーは [#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020) で消します。CI が確かめることは、「[`stable.json`](docs/release.md#stablejson)」にあります
 
 ## main のルールセット
 
@@ -500,12 +509,10 @@ Gasho.Senju を貢献の流れに入れるために、人が手で行うこと�
 
 ### Gasho.iOS で人が行うこと
 
-Gasho.iOS の試作（Gasho Canary。bundle ID は `org.Artofl.gasho.canary`）を TestFlight に上げて確かめるために、人が手で行うことのうち、まだ残っているものです（[#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)・[#1457](https://github.com/4rtofl/Gasho.Epic/issues/1457)）。Gasho.iOS は、リリースの Worker（`infra/release-trigger`）と検証ステージには載せません。TestFlight へは、Gasho.iOS の workflow（`ci.yml` の `testflight`）が上げます。
+Gasho.iOS の試作（Gasho Canary。bundle ID は `org.Artofl.gasho.canary`）について、人が手で行うことのうち、まだ残っているものです（[#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)・[#1457](https://github.com/4rtofl/Gasho.Epic/issues/1457)・[#1562](https://github.com/4rtofl/Gasho.Epic/issues/1562)）。Gasho.iOS は、リリースの Worker（`infra/release-trigger`）と検証ステージには載せません。TestFlight へは、Gasho.iOS の workflow（`ci.yml` の `testflight`）が、main に入るたびに新しいビルドを上げます（最初に上がったのは、2026-12-23 のビルド 194）。Apple の側の準備と、上げ方は、[Gasho.iOS の CONTRIBUTING.md の「TestFlight」](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md#testflight)にあります。
 
 - 組織の App の Gasho Epic の Repository access に Gasho.iOS を足す。変えられるのは、組織のオーナーだけです。Gasho.iOS は公開のリポジトリなので、入っていなくても、Epic の bot は今のところ動いています
-- Apple Distribution の証明書を作り、秘密鍵ごと p12 に書き出す
-- Gasho.iOS の Actions の secret に、`APPLE_ASC_KEY`・`APPLE_ASC_KEY_ID`・`APPLE_ASC_ISSUER_ID`・`APPLE_DISTRIBUTION_P12`・`APPLE_DISTRIBUTION_PASSWORD` の 5 つを置く（`testflight` が使うもう 1 つの `APPLE_TEAM_ID` は、組織の secret から渡る）。そろうまで、`testflight` は TestFlight に上げずに通ります。置き方は、[Gasho.iOS の CONTRIBUTING.md の「TestFlight」](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md#testflight)にあります
-- 試作が TestFlight に上がったら、iPhone に入れて確かめる。見ることは、[Gasho.iOS の CONTRIBUTING.md の「iPhone で確かめる」](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md#iphone-で確かめる)にあります
+- TestFlight の内部のテストに上がっているビルドを、iPhone に入れて確かめる。内部のテストのグループには自動で配るので、新しいビルドは、そのまま iPhone の TestFlight に出ます。見ることは、[Gasho.iOS の CONTRIBUTING.md の「iPhone で確かめる」](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md#iphone-で確かめる)にあります
 
 ## 著作権とライセンスの表示
 
