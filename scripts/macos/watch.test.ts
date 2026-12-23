@@ -47,7 +47,22 @@ const superseded: Job = { ...failed, id: 3, conclusion: "cancelled", runner_id: 
 const stopped: Job = { ...failed, id: 4, conclusion: "cancelled", steps: [{ name: "go test", conclusion: "cancelled" }] };
 const linux: Job = { ...failed, id: 5, name: "supersede", labels: ["ubuntu-latest"] };
 
+/** A commit of main as GraphQL gives it, with the status a release leaves its own check of macOS in. */
+const commit = (o: { state?: string; context?: string; createdAt?: string; oid?: string; run?: number } = {}) => ({
+  oid: o.oid ?? SHA,
+  messageHeadline: "画面を直す（4rtofl/Gasho.Epic#1）",
+  status: {
+    contexts: [
+      { context: "epic-approved", state: "FAILURE", targetUrl: null, createdAt: "2026-12-23T11:00:00Z" },
+      { context: o.context ?? "macOS (release)", state: o.state ?? "FAILURE", targetUrl: `https://github.com/4rtofl/Gasho.Web/actions/runs/${o.run ?? 900}`, createdAt: o.createdAt ?? "2026-12-23T11:00:00Z" },
+    ],
+  },
+});
+type Commit = Omit<ReturnType<typeof commit>, "status"> & { status: ReturnType<typeof commit>["status"] | null };
+
 interface World {
+  /** The commits of main by repository, or what reading them throws. */
+  commits?: Record<string, Commit[]> | Error;
   /** The runs of macos.yml by repository; one not here has no macos.yml (404), and an Error is thrown. */
   runs: Record<string, Run[] | Error>;
   jobs?: Record<number, Job[] | Error>;
@@ -84,6 +99,14 @@ function world(w: World) {
       if (method === "POST" && path === `/repos/4rtofl/Gasho.Epic/issues/${LEDGER_ISSUE}/comments`) return (w.comment = body!.body), { id: 7 };
       if (method === "PATCH" && path === "/repos/4rtofl/Gasho.Epic/issues/comments/7") return void (w.comment = body!.body);
       throw new Error(`unexpected ${method} ${path}`);
+    },
+    async graphql(query: string): Promise<unknown> {
+      calls.push("GET graphql");
+      if (w.commits instanceof Error) throw w.commits;
+      const commits = w.commits ?? {};
+      const names = [...query.matchAll(/(\w+): repository\(owner: "4rtofl", name: "(Gasho\.\w+)"\)/g)];
+      assert.equal(names.length, 3);
+      return Object.fromEntries(names.map(([, alias, name]) => [alias, { defaultBranchRef: { target: { history: { nodes: commits[name] ?? [] } } } }]));
     },
     async all(path: string): Promise<unknown[]> {
       calls.push(`GET ${path}`);
@@ -238,6 +261,60 @@ describe("a run with no failed test (#1550, 3)", () => {
   });
 });
 
+describe("a commit whose macOS check failed in a release (#1550, 5)", () => {
+  for (const [name, context] of [["Gasho.GPUI", "macOS (release)"], ["Gasho.Hub", "macos (release)"], ["Gasho.Web", "macOS (release)"]]) {
+    it(`tells Discord of ${name}, in the same form, once`, async () => {
+      const t = world({ runs: {}, commits: { [name]: [commit({ context })] } });
+      assert.equal(await t.go(), true);
+      assert.equal(await t.go(NOW + 600_000), true);
+      assert.equal(t.sent.length, 1);
+      const { content, allowed_mentions } = t.sent[0];
+      assert.match(content, new RegExp(`${name.replace(".", "\\.")}(?!/)`));
+      assert.match(content, /リリース/);
+      assert.ok(content.includes(`<https://github.com/4rtofl/${name}/commit/${SHA}>`));
+      assert.ok(content.includes("/actions/runs/900>"));
+      assert.deepEqual(allowed_mentions, { parse: [], users: [] });
+    });
+  }
+  it("is not told when it passed, goes on, or no release checked it", async () => {
+    const t = world({ runs: {}, commits: { "Gasho.Web": [commit({ state: "SUCCESS" }), commit({ state: "PENDING" }), { ...commit(), status: null }, commit({ context: "macOS" })] } });
+    assert.equal(await t.go(), true);
+    assert.equal(t.sent.length, 0);
+    assert.deepEqual(writes(t.calls), []);
+  });
+  it("is told once when it is checked again and fails again, however long after", async () => {
+    const t = world({ runs: {}, commits: { "Gasho.Web": [commit()] } });
+    await t.go();
+    const day = 86_400_000;
+    // Checked again two days later, then other commits fail, past the time the first was kept for.
+    t.w.commits = { "Gasho.Web": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 })] };
+    await t.go(NOW + 2 * day);
+    for (const d of [4.5, 4.9]) {
+      t.w.commits = { "Gasho.Web": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 }), commit({ oid: `${d === 4.5 ? "a" : "b"}`.repeat(40), createdAt: "2026-12-27T11:00:00Z" })] };
+      await t.go(NOW + d * day);
+    }
+    assert.equal(t.sent.length, 3);
+    assert.equal(t.sent.filter((m) => m.content.includes(SHA)).length, 1);
+  });
+  it("is not told of an old failure", async () => {
+    const t = world({ runs: {}, commits: { "Gasho.Web": [commit({ createdAt: "2026-12-18T11:00:00Z" })] } });
+    await t.go();
+    assert.equal(t.sent.length, 0);
+  });
+  it("is told again only when Discord did not take it", async () => {
+    const t = world({ runs: {}, commits: { "Gasho.Web": [commit()] }, discord: ["HTTP 500"] });
+    assert.equal(await t.go(), false);
+    assert.equal(await t.go(), true);
+    await t.go();
+    assert.equal(t.sent.length, 1);
+  });
+  it("does not stop main's from being told when it cannot be read", async () => {
+    const t = world({ runs: { "Gasho.Web": [run()] }, commits: new GitHubError(502, "bad") });
+    assert.equal(await t.go(), false);
+    assert.equal(t.sent.length, 1);
+  });
+});
+
 describe("sweep", () => {
   it("goes on with the other repositories when one cannot be read, and says so", async () => {
     const t = world({ runs: { "Gasho.GPUI": new GitHubError(502, "bad"), "Gasho.Web": [run()] } });
@@ -268,7 +345,7 @@ describe("sweep", () => {
   it("without a way to tell (plan), writes and tells nothing", async () => {
     const t = world({ runs: { "Gasho.Web": [run()] } });
     const lines: string[] = [];
-    const gh = { rest: async (m: string, p: string) => (assert.equal(m, "GET"), p.includes("/jobs") ? { jobs: [failed] } : { workflow_runs: p.includes("Gasho.Web") ? [run()] : [] }), all: async () => [] } as unknown as GitHub;
+    const gh = { rest: async (m: string, p: string) => (assert.equal(m, "GET"), p.includes("/jobs") ? { jobs: [failed] } : { workflow_runs: p.includes("Gasho.Web") ? [run()] : [] }), all: async () => [], graphql: async () => ({}) } as unknown as GitHub;
     assert.equal(await sweep({ gh, repo: "4rtofl/Gasho.Epic", now: NOW, log: (s) => void lines.push(s), warn: () => {} }), true);
     assert.ok(lines.some((l) => l.includes("Gasho.Web") && l.includes("runs/100")));
     assert.equal(t.sent.length, 0);
@@ -293,10 +370,11 @@ describe("failureMessage", () => {
 
 describe("ledgerBody", () => {
   it("reads back as written, and lists what was told", () => {
-    const ledger = { runs: { "Gasho.Web/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" } } };
+    const ledger = { runs: { "Gasho.Web/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" }, [`Gasho.GPUI/${SHA}`]: { attempt: 1, at: "2026-12-23T10:00:00Z", told: "0123456" } } };
     const body = ledgerBody(ledger);
     assert.deepEqual(ledgerOf(body), ledger);
     assert.match(body, /^- Gasho\.Web .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.Web\/actions\/runs\/100$/m);
+    assert.match(body, new RegExp(`^- Gasho\\.GPUI .*リリース.*https://github\\.com/4rtofl/Gasho\\.GPUI/commit/${SHA}$`, "m"));
     assert.doesNotMatch(body, /^- Gasho\.Hub/m);
   });
   it("is empty with no comment", () => {
