@@ -27,6 +27,8 @@ import {
   assigneesToAdd,
   gate,
   isCandidate,
+  isHead,
+  keptBase,
   markReady,
   needsApproval,
   parentStance,
@@ -395,6 +397,52 @@ describe("autoMergeStep", () => {
   });
   it("leaves a head the bot did not put there", () => {
     assert.equal(autoMergeStep(pr({ headSha: "d".repeat(40) }), head).kind, "leave");
+  });
+});
+
+describe("keptBase", () => {
+  const parent = { number: 73, title: "parent" };
+  const change = { path: "Gasho.Hub", repo: "Gasho.Hub", from: "a".repeat(40), to: "b".repeat(40), pr: 6 };
+  const message = commitMessage(parent, [change]);
+  const head = { sha: "9".repeat(40), tree: "8".repeat(40), parents: ["7".repeat(40)], message };
+  const stays = { draft: true, leavesDraft: false };
+
+  it("a draft that moves the same things may stay on the commit its head is on (#1567)", () => {
+    assert.equal(keptBase(stays, head, message), "7".repeat(40));
+  });
+
+  it("not once what it moves changed: the submodule's from or to, or the series", () => {
+    assert.equal(keptBase(stays, head, commitMessage(parent, [{ ...change, from: "c".repeat(40) }])), undefined);
+    assert.equal(keptBase(stays, head, commitMessage(parent, [{ ...change, to: "c".repeat(40) }])), undefined);
+    assert.equal(keptBase(stays, head, commitMessage(parent, [change], { from: "1.4", to: "1.5" })), undefined);
+    const series = commitMessage(parent, [], { from: "1.4", to: "1.5" });
+    assert.equal(keptBase(stays, { ...head, message: series }, commitMessage(parent, [], { from: "1.5", to: "1.6" })), undefined);
+  });
+
+  it("not in the run that marks it ready, nor out of draft, nor with no pull request or branch yet", () => {
+    assert.equal(keptBase({ draft: true, leavesDraft: true }, head, message), undefined);
+    assert.equal(keptBase({ draft: false, leavesDraft: false }, head, message), undefined);
+    assert.equal(keptBase(undefined, head, message), undefined);
+    assert.equal(keptBase(stays, undefined, message), undefined);
+  });
+
+  it("not a head a person pushed: another message, or a merge", () => {
+    assert.equal(keptBase(stays, { ...head, message: "by hand" }, message), undefined);
+    assert.equal(keptBase(stays, { ...head, parents: ["7".repeat(40), "6".repeat(40)] }, message), undefined);
+  });
+});
+
+describe("isHead", () => {
+  const want = { base: "7".repeat(40), tree: "8".repeat(40), message: "m" };
+  const head = { sha: "9".repeat(40), tree: want.tree, parents: [want.base], message: "m" };
+
+  it("the commit the bot would write: the base, the tree and the message, all three (#1567)", () => {
+    assert.equal(isHead(head, want), true);
+    assert.equal(isHead(undefined, want), false);
+    assert.equal(isHead({ ...head, tree: "1".repeat(40) }, want), false, "amended with its message");
+    assert.equal(isHead({ ...head, parents: ["1".repeat(40)] }, want), false);
+    assert.equal(isHead({ ...head, parents: [want.base, "1".repeat(40)] }, want), false);
+    assert.equal(isHead({ ...head, message: "n" }, want), false);
   });
 });
 

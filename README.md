@@ -42,6 +42,16 @@ bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic 
 
 親の Issue が `bump:minor`・`bump:major` か `ui-ux` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の下を変える sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
+### Gasho（Stable）の切り出しと直し
+
+Gasho Canary は Epic の PR のマージで gitlink が進むと出ますが、Gasho（Stable）は人が出します（[#1017](https://github.com/4rtofl/Gasho.Epic/issues/1017)）。
+
+1. 切り出し：公開済みの Canary の版を 1 つ選び、Gasho.GPUI の workflow で、`stable` ブランチをその版に進めて `gpui-stable-v<版>` を出す
+2. 版の記録：出たアプリを確かめてから、このリポジトリの `stable.json` の `gpui` に版を書く PR を出し、人がマージする
+3. 急ぎの直し：先に main に入れ、そのあと `stable` へ cherry-pick する PR を出して、人がマージする。workflow で Stable を出し直し、2 と同じに版を書く
+
+手順の細部は、[リリース](docs/release.md#gasho-と-gasho-canary)にあります。
+
 ## docs
 
 | 文書 | 中身 |
@@ -53,5 +63,5 @@ bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic 
 | [版](docs/versions.md) | x.y.z と、アプリで揃える系列 |
 | [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、UI/UX の Approve、スクリーンショット、完了の条件と試験、手で更新するとき |
 | [Epic の PR のレビュー](docs/epic-review.md) | 振り分けの規則、一緒に出るほかの変更、自動レビュー |
-| [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、install Worker のために残す `stable.json` |
+| [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、Stable の切り出しと急ぎの直し、`stable.json` |
 | [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |
