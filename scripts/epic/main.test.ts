@@ -16,7 +16,7 @@ import { approvedComment, parseApprovedState } from "./approved.ts";
 import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS, parsePairState } from "./pair.ts";
-import { CHUSAI_SKIP_LABEL, MARKER } from "./plan.ts";
+import { CHUSAI_SKIP_LABEL, HOLD_LABEL, MARKER, commitMessage } from "./plan.ts";
 import { REVERT_PARENT, REVERT_SUB_ISSUES } from "./revert.ts";
 
 type Reply = { status?: number; headers?: Record<string, string>; body?: unknown };
@@ -110,6 +110,10 @@ const COLLABORATORS = ["4rna-y", "totosuki", "yu1sh", "guest"].map((login) => ({
 const TREE = "e".repeat(40);
 const NEW = "f".repeat(40);
 const OLD = "a".repeat(40);
+/** An earlier commit of main, its tree, and the tree a commit on it that moves something has (#1567). */
+const OLD_MAIN = "7".repeat(40);
+const OLD_TREE = "6".repeat(40);
+const OLD_MOVED = "5".repeat(40);
 
 /** A done (CLOSED) or open sub-issue in Gasho.Hub, as GraphQL gives it. */
 const hubSub = (state: "OPEN" | "CLOSED") => ({
@@ -192,6 +196,10 @@ function fake(o: {
   mentionedBodies?: Record<string, string>;
   /** The assignees of the sub PRs, by `<repo>#<number>` (plan.ts assigneesQuery, #1029): none by default. */
   assignees?: Record<string, string[]>;
+  /** The commit at the head of epic/<n> (#1567): one the bot would build again (another message) by default. */
+  head?: { message: string; parents?: string[]; tree?: string };
+  /** The apps have published `<series>.0`: not by default. */
+  seriesReleased?: boolean;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -299,11 +307,14 @@ function fake(o: {
     }
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${"1".repeat(40)}...1111111`) return { body: { status: "identical" } };
     if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain || o.premerge ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
-    if (path === `${EPIC}/git/trees` && req.method === "POST") return { body: { sha: "0".repeat(40) } };
+    if (path === `${EPIC}/git/trees` && req.method === "POST") return { body: { sha: json.base_tree === OLD_TREE ? OLD_MOVED : "0".repeat(40) } };
+    // main's history, for a draft whose head stays on an earlier commit of it (#1567)
+    if (path === `${EPIC}/commits?sha=${MAIN}&per_page=100&page=1`) return { body: [{ sha: MAIN, commit: { tree: { sha: TREE } } }, { sha: OLD_MAIN, commit: { tree: { sha: OLD_TREE } } }] };
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${OLD}...${"1".repeat(40)}`) return { body: o.carried?.compare };
     if (/^\/repos\/4rtofl\/Gasho\.Hub\/pulls\/\d+\/files/.test(path) && !path.includes("/pulls/6/")) return { body: [] };
     if (path === `${EPIC}/contents/versions.json?ref=${MAIN}`) return { body: '{ "series": "1.5", "issue": 1 }' };
     if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
+    if (path.includes("/releases/tags/") && o.seriesReleased) return { body: { draft: false } };
     if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/pulls/6/files")) return { body: o.files ?? [] };
     // The squash merge commit of a sub PR, for the key of its diff (content.ts diffKey, #897): the sub PR's files
@@ -318,7 +329,7 @@ function fake(o: {
     }
     if (path === `${EPIC}/labels` || path.startsWith(`${EPIC}/issues/9/labels`)) return { body: [] };
     if (path.startsWith(`${EPIC}/git/ref/heads/epic/`)) return pull ? { body: { object: { sha: NEW } } } : { status: 404, body: { message: "Not Found" } };
-    if (path === `${EPIC}/git/commits/${NEW}`) return { body: { sha: NEW, tree: { sha: "0".repeat(40) }, parents: [{ sha: MAIN }], message: "old" } };
+    if (path === `${EPIC}/git/commits/${NEW}`) return { body: { sha: NEW, tree: { sha: o.head?.tree ?? "0".repeat(40) }, parents: (o.head?.parents ?? [MAIN]).map((sha) => ({ sha })), message: o.head?.message ?? "old" } };
     if (path === `${EPIC}/git/commits`) return { body: { sha: NEW } };
     if (path === `${EPIC}/git/refs` || path.startsWith(`${EPIC}/git/refs/heads/`)) return { body: {} };
     if (path === `${EPIC}/pulls` && req.method === "POST") return { body: { ...json, number: 9, state: "open", merged_at: null, html_url: "https://github.com/4rtofl/Gasho.Epic/pull/9", node_id: "PR_9", labels: [], requested_reviewers: [], head: { sha: NEW, ref: json.head, repo: { full_name: "4rtofl/Gasho.Epic" } } } };
@@ -1809,6 +1820,140 @@ describe("main.ts", () => {
     const r = await run("workflow_run", ciDone, gh.route, { SUB_PR_TOKEN: "triage" });
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(hubStatuses(gh), [], "#7's success is the sub PR bot's, which it would only write again");
+  });
+
+  // ---- A draft whose pull request moves the same things stays on the commit of main it was built on (#1566, #1567) ----
+
+  const HUB = "1".repeat(40);
+  const moves = (from = OLD, to = HUB) => [{ path: "Gasho.Hub", repo: "Gasho.Hub", from, to, pr: 6 }];
+  /** What the bot wrote for #73 moving Gasho.Hub, when main was at OLD_MAIN. */
+  const built = { message: commitMessage(issue(73), moves()), parents: [OLD_MAIN], tree: OLD_MOVED };
+  /** What the bot wrote for #73 when there was nothing to move, at OLD_MAIN: an empty commit. */
+  const empty = { message: commitMessage(issue(73), []), parents: [OLD_MAIN], tree: OLD_TREE };
+  const carriesNothing = { compare: { status: "ahead", total_commits: 1, commits: [{ sha: HUB }] }, commits: {} };
+  /** #73 (bump:patch): Gasho.Hub#5 is on main and moves the submodule, and Gasho.Hub#7 is still open, so it stays a draft. */
+  const half = (o: Partial<Parameters<typeof fake>[0]> = {}) =>
+    fake({ parents: [issue(73, ["bump:patch"], 2)], subs: [hubSub("CLOSED"), { ...hubSub("OPEN"), number: 7, title: "later" }], pull: { draft: true }, carried: carriesNothing, head: built, ...o });
+  /** main moved to MAIN: works out #73, the parent of the open pull request. */
+  const mainMoved = (gh: ReturnType<typeof fake>) =>
+    run("push", { after: MAIN }, (req, path, body) => {
+      if (path.startsWith(`${EPIC}/pulls?state=open&base=main`)) return { body: [{ head: { ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } }] };
+      return gh.route(req, path, body);
+    });
+  const assertKept = (gh: ReturnType<typeof fake>, r: Awaited<ReturnType<typeof run>>) => {
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(gh.posted(`${EPIC}/git/commits`), [], "no new commit");
+    assert.deepEqual(gh.patched("/git/refs/heads/epic/73"), [], "the head stays");
+  };
+  const assertRebuilt = (gh: ReturnType<typeof fake>, r: Awaited<ReturnType<typeof run>>, message = built.message, what = "one commit on main as it is now") => {
+    assert.equal(r.code, 0, r.stderr);
+    const commits = gh.posted(`${EPIC}/git/commits`) as { message: string; parents: string[] }[];
+    assert.deepEqual(commits.map((c) => c.parents), [[MAIN]], what);
+    assert.equal(commits[0].message, message);
+    assert.deepEqual(gh.patched("/git/refs/heads/epic/73"), [{ sha: NEW, force: true }]);
+  };
+
+  it("keeps the head of a draft that moves the same things when main moves, whatever starts the run (#1567)", async () => {
+    const pushed = half();
+    assertKept(pushed, await mainMoved(pushed));
+    const events: [string, unknown][] = [
+      ["workflow_dispatch", { inputs: { issue: "" } }],
+      ["workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }],
+      ["issues", { action: "labeled", issue: { ...issue(73, ["bump:patch"], 2), parent_issue_url: null } }],
+    ];
+    for (const [name, event] of events) {
+      const gh = half();
+      assertKept(gh, await run(name, event, gh.route));
+    }
+    // Nothing to move: an empty commit
+    const none = half({ subs: [hubSub("OPEN")], carried: undefined, head: empty });
+    assertKept(none, await mainMoved(none));
+    // Held back: not marked ready, so it stays too
+    const held = half({ subs: [hubSub("CLOSED")], pull: { draft: true, labels: [{ name: HOLD_LABEL }] } });
+    assertKept(held, await mainMoved(held));
+  });
+
+  it("builds a draft again on main when what it moves changed: the submodule's from or to, or the series (#1567)", async () => {
+    const from = half({ head: { ...built, message: commitMessage(issue(73), moves("2".repeat(40))) } });
+    assertRebuilt(from, await mainMoved(from));
+    const to = half({ head: { ...built, message: commitMessage(issue(73), moves(OLD, "2".repeat(40))) } });
+    assertRebuilt(to, await mainMoved(to));
+    const first = half({ head: empty });
+    assertRebuilt(first, await mainMoved(first));
+    // main's series went from 1.4 to 1.5 meanwhile: the pull request raises it to 1.6 now
+    const series = (a: string, b: string) => commitMessage(issue(73), [], { from: a, to: b });
+    const minor = (message: string) =>
+      half({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("OPEN")], carried: undefined, seriesReleased: true, head: { message, parents: [OLD_MAIN], tree: OLD_MOVED } });
+    const raised = minor(series("1.4", "1.5"));
+    assertRebuilt(raised, await mainMoved(raised), series("1.5", "1.6"));
+    const same = minor(series("1.5", "1.6"));
+    assertKept(same, await mainMoved(same));
+  });
+
+  it("builds a draft again on main before it marks it ready (#1567)", async () => {
+    const gh = half({ subs: [hubSub("CLOSED")] });
+    const steps: string[] = [];
+    const r = await run("workflow_dispatch", { inputs: { issue: "73" } }, (req, path, body) => {
+      if (req.method === "PATCH" && path.endsWith("/git/refs/heads/epic/73")) steps.push("head");
+      if (path === "/graphql" && body.includes("markPullRequestReadyForReview")) steps.push("ready");
+      return gh.route(req, path, body);
+    });
+    assertRebuilt(gh, r);
+    assert.deepEqual(steps, ["head", "ready"]);
+  });
+
+  it("builds a pull request out of draft again on main whenever main moves, as before (#1567)", async () => {
+    for (const subs of [[hubSub("CLOSED")], [hubSub("CLOSED"), { ...hubSub("OPEN"), number: 7 }]]) {
+      const gh = half({ subs, pull: { draft: false } });
+      assertRebuilt(gh, await mainMoved(gh));
+    }
+  });
+
+  it("builds a draft again when a person pushed to its branch (#1567)", async () => {
+    const heads = {
+      "a commit on top of the bot's": { message: "by hand", parents: ["2".repeat(40)], tree: "3".repeat(40) },
+      "the bot's commit amended with its message": { ...built, tree: "3".repeat(40) },
+      "the bot's commit on a commit that is not main's": { ...built, parents: ["2".repeat(40)] },
+      "a merge of main with the bot's message": { ...built, parents: [OLD_MAIN, MAIN] },
+      "an empty commit amended with its message": undefined,
+    };
+    for (const [what, head] of Object.entries(heads)) {
+      const gh = head ? half({ head }) : half({ subs: [hubSub("OPEN")], carried: undefined, head: { ...empty, tree: "3".repeat(40) } });
+      assertRebuilt(gh, await mainMoved(gh), head ? built.message : empty.message, what);
+    }
+  });
+
+  it("writes the sub-issues that came and went in the body of a draft whose head it keeps, and its status (#1567)", async () => {
+    const before = "- [ ] 4rtofl/Gasho.Hub#8：gone";
+    const gh = half({ pull: { draft: true, body: `${MARKER}\n${before}` } });
+    assertKept(gh, await mainMoved(gh));
+    const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
+    assert.match(body, /- \[x\] 4rtofl\/Gasho\.Hub#5：hub/);
+    assert.match(body, /- \[ \] 4rtofl\/Gasho\.Hub#7：later/);
+    assert.ok(!body.includes(before));
+    assert.deepEqual((gh.posted(`${EPIC}/statuses/${NEW}`) as { state: string }[]).map((s) => s.state), ["pending"]);
+  });
+
+  it("reads main's history once a run for all the drafts it keeps, and not when every head is on main as it is now (#1567)", async () => {
+    const history = (r: { asked: string[] }) => r.asked.filter((a) => a.startsWith(`GET ${EPIC}/commits?sha=${MAIN}&per_page=100`)).length;
+    const all = { inputs: { issue: "" } };
+    // Three drafts, each with its own head on OLD_MAIN: epic/73 at 7373…, and so on
+    const numbers = [73, 74, 75];
+    const shaOf = (n: number) => String(n).repeat(20);
+    const kept = fake({ parents: numbers.map((n) => issue(n, ["bump:patch"], 1)), subs: [hubSub("OPEN")], pull: { draft: true } });
+    const r = await run("workflow_dispatch", all, (req, path, body) => {
+      const n = numbers.find((n) => path.endsWith(`/epic/${n}`) || path.includes(shaOf(n)));
+      if (n && path === `${EPIC}/git/ref/heads/epic/${n}`) return { body: { object: { sha: shaOf(n) } } };
+      if (n && path === `${EPIC}/git/commits/${shaOf(n)}`) return { body: { sha: shaOf(n), tree: { sha: OLD_TREE }, parents: [{ sha: OLD_MAIN }], message: commitMessage(issue(n), []) } };
+      return kept.route(req, path.replaceAll(n ? shaOf(n) : NEW, NEW), body);
+    });
+    assertKept(kept, r);
+    assert.match(r.stdout, /parents: #73 #74 #75 \(all\)/);
+    assert.equal(history(r), 1);
+    const current = half({ head: { ...built, parents: [MAIN], tree: "0".repeat(40) } });
+    const c = await run("workflow_dispatch", all, current.route);
+    assertKept(current, c);
+    assert.equal(history(c), 0);
   });
 
   it("stops at the rate limit without failing, and logs the parents it did not get to", async () => {
