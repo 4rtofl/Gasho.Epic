@@ -298,7 +298,7 @@ export interface DiscordMessage {
 }
 
 /** Takes the punch out of a mention in text from a person (`@everyone`, `<@…>`): it stays readable but is no mention. */
-const defuse = (s: string) => s.replace(/@/g, "@​").replace(/[\r\n]+/g, " ");
+export const defuse = (s: string) => s.replace(/@/g, "@​").replace(/[\r\n]+/g, " ");
 
 /**
  * The message, one line for each kind. With `again` (#740), it asks those who requested changes to review again, with

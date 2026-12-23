@@ -59,12 +59,12 @@ import {
   stamp,
   trustedReviewer,
   withPairReviewer,
-  type DiscordMessage,
   type FullReview,
   type RereviewPlan,
   type SubPull,
 } from "./discord.ts";
 import { approvedHead, botComment, commentBody, commentSha, commentUrl, commentWrite, discordMarkOf, LABEL, parentOf, plan, SKIP_LABEL, stageUrl, STATUS, withDiscordMark, type Comment, type CommentState, type CrSnapshot, type Parent, type PullRequest } from "./plan.ts";
+import { postDiscord } from "./webhook.ts";
 
 const gh = github(env("GH_TOKEN"));
 const repo = env("GITHUB_REPOSITORY");
@@ -177,25 +177,6 @@ async function writeComment(number: number, comments: Comment[], next: CommentSt
   else await gh.rest("PATCH", `/repos/${repo}/issues/comments/${id}`, { body: write.body });
   console.log(`comment on #${number}: ${next.state}${next.state === "up" && next.discord ? " (Discord told)" : ""} (${write.id === undefined ? "new" : `rewrote ${write.id}`})`);
   return id;
-}
-
-/**
- * Posts to the webhook. What goes in the log is the HTTP status only: an error from fetch may carry the URL, and the
- * message the IDs.
- */
-async function postDiscord(hook: string, message: DiscordMessage): Promise<string | undefined> {
-  try {
-    const res = await fetch(hook, {
-      method: "POST",
-      headers: { "content-type": "application/json", "user-agent": "gasho-epic-bots" },
-      body: JSON.stringify(message),
-      signal: AbortSignal.timeout(15_000),
-    });
-    await res.body?.cancel();
-    return res.ok ? undefined : `HTTP ${res.status}`;
-  } catch (e) {
-    return e instanceof Error && e.name === "TimeoutError" ? "時間切れ" : "つながらなかった";
-  }
 }
 
 interface ApiPullFull extends ApiPull {

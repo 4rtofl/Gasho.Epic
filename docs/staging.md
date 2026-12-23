@@ -53,7 +53,7 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
    - secret `STAGING_R2_ENDPOINT`：`https://<アカウントの ID>.r2.cloudflarestorage.com`
    - secret `STAGING_NOTIFY_TOKEN`：Worker の `NOTIFY_TOKEN` と同じ値
    - 変数 `STAGING_URL`：`https://<ホスト>`
-   - secret `STAGING_DISCORD_WEBHOOK_URL`：知らせるチャンネルの Webhook の URL（「チャンネルの編集」→「連携サービス」→「ウェブフック」）。無いあいだは知らせません
+   - secret `STAGING_DISCORD_WEBHOOK_URL`：知らせるチャンネルの Webhook の URL（「チャンネルの編集」→「連携サービス」→「ウェブフック」）。無いあいだは知らせません。main の macOS の確かめの見張り（[`macos-main.yml`](../.github/workflows/macos-main.yml)）も、ここに送ります
    - secret `STAGING_DISCORD_MENTIONS`：GitHub のユーザー名と Discord のユーザー ID の対応（`totosuki=123…,yu1sh=456…`。区切りはカンマ・空白・改行）。人が増えたら足します。Approve のあと止まった PR の知らせは `4rna-y` の組で送ります
 7. **SDK のパッケージの Actions access**：GitHub のパッケージ `gasho-plugin-sdk` の「Package settings」→「Manage Actions access」に、Gasho.Epic を Read で足します。無いと、プラグインなしで上がります
 

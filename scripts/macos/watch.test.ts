@@ -81,7 +81,7 @@ function world(w: World) {
         if (jobs instanceof Error) throw jobs;
         return { jobs };
       }
-      if (method === "POST" && path === `/repos/4rtofl/Gasho.Epic/issues/${LEDGER_ISSUE}/comments`) return void (w.comment = body!.body);
+      if (method === "POST" && path === `/repos/4rtofl/Gasho.Epic/issues/${LEDGER_ISSUE}/comments`) return (w.comment = body!.body), { id: 7 };
       if (method === "PATCH" && path === "/repos/4rtofl/Gasho.Epic/issues/comments/7") return void (w.comment = body!.body);
       throw new Error(`unexpected ${method} ${path}`);
     },
@@ -186,7 +186,7 @@ describe("the same run looked at twice (#1550, 2)", () => {
     const t = world({ runs: { "Gasho.Web": [run()], "Gasho.Hub": [run({ id: 200, created_at: "2026-12-23T11:01:00Z" })] }, discord: ["HTTP 429"] });
     assert.equal(await t.go(), false);
     assert.equal(t.sent.length, 1);
-    assert.equal(t.warnings.length, 1);
+    assert.equal(t.warnings.filter((s) => !s.includes("が無い")).length, 1);
     assert.equal(await t.go(), true);
     assert.deepEqual(t.sent.map((m) => /runs\/(\d+)/.exec(m.content)![1]), ["200", "100"]);
     await t.go();
@@ -243,7 +243,7 @@ describe("sweep", () => {
     const t = world({ runs: { "Gasho.GPUI": new GitHubError(502, "bad"), "Gasho.Web": [run()] } });
     assert.equal(await t.go(), false);
     assert.equal(t.sent.length, 1);
-    assert.equal(t.warnings.length, 1);
+    assert.equal(t.warnings.filter((s) => !s.includes("が無い")).length, 1);
   });
   it("looks again at a run whose jobs could not be read", async () => {
     const t = world({ runs: { "Gasho.Web": [run()] }, jobs: { 100: new GitHubError(502, "bad") } });
@@ -252,9 +252,10 @@ describe("sweep", () => {
     assert.equal(await t.go(), true);
     assert.equal(t.sent.length, 1);
   });
-  it("takes a repository without macos.yml as having no runs", async () => {
+  it("warns of a repository without macos.yml, and goes on", async () => {
     const t = world({ runs: {} });
     assert.equal(await t.go(), true);
+    assert.equal(t.warnings.length, 3);
     assert.deepEqual(writes(t.calls), []);
   });
   it("forgets the runs too old to be listed", async () => {
@@ -295,8 +296,8 @@ describe("ledgerBody", () => {
     const ledger = { runs: { "Gasho.Web/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" } } };
     const body = ledgerBody(ledger);
     assert.deepEqual(ledgerOf(body), ledger);
-    assert.match(body, /- .*Gasho\.Web.*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.Web\/actions\/runs\/100/);
-    assert.doesNotMatch(body, /- .*Gasho\.Hub/);
+    assert.match(body, /^- Gasho\.Web .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.Web\/actions\/runs\/100$/m);
+    assert.doesNotMatch(body, /^- Gasho\.Hub/m);
   });
   it("is empty with no comment", () => {
     assert.deepEqual(ledgerOf(undefined), { runs: {} });
