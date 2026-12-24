@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
-    "tail": "wrangler tail",
+    "dev": "cf dev",
+    "deploy": "cf deploy",
+    "tail": "cf observability tail --worker gasho-release-trigger",
     "test": "node --test --disable-warning=ExperimentalWarning \"test/*.test.ts\""
   },
   "devDependencies": {
-    "wrangler": "^4.162.0"
+    "cf": "^1.4.0",
+    "wrangler": "^4.177.0"
   }
 }

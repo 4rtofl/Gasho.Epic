@@ -505,7 +505,7 @@ Gasho.Senju を貢献の流れに入れるために、人が手で行うこと�
 - リリースを動かす。次の順で行います（[`infra/release-trigger` の README](infra/release-trigger/README.md#gashosenju-と-gashoinstaller-の-release)）
   1. Gasho.Senju の Actions の secret（macOS の署名と公証の 6 つ）を置き、最初のリリースを pre-release にするなら、変数 `SENJU_PRERELEASE` を `true` にする
   2. リリースの Worker の App（`gasho-release-cron-app`）の Repository access に Gasho.Senju を足す
-  3. Gasho.Epic の main から、`infra/release-trigger` を `npx wrangler deploy` する
+  3. Gasho.Epic の main から、`infra/release-trigger` を `npx cf deploy` する
 
   2 より先にデプロイしても、落ちるのは Gasho.Senju の Cron だけで、ほかのリリースは止まりません
 
