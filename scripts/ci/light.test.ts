@@ -122,7 +122,7 @@ describe("the job scripts of ci.yml", () => {
   it("does nothing heavy before the judgement", () => {
     assert.deepEqual(steps.slice(0, judging).map((s) => s.run), [undefined, undefined]);
     assert.doesNotMatch(steps.slice(0, judging).map((s) => s.text).join(""), /cache/);
-    assert.match(steps[0].text, /^          fetch-depth: 2$/m);
+    assert.match(steps[0].text, /^          fetch-depth: 2\b/m);
   });
 });
 
@@ -182,7 +182,7 @@ describe("the step that judges, on a repository", () => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   }
-  const moveHub = (_: string, git: (...args: string[]) => string) => void git("update-index", "--cacheinfo", `160000,${B},Gasho.Hub`);
+  const moveHub = (_: string, git: (...args: string[]) => string): void => void git("update-index", "--cacheinfo", `160000,${B},Gasho.Hub`);
   const put = (path: string, text: string) => (dir: string, git: (...args: string[]) => string) => {
     write(dir, path, text);
     git("add", path);

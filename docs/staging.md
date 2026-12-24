@@ -10,8 +10,10 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 
 ## 対象ときっかけ
 
-- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR です。bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます
+- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR です。Draft が外れて最初のビルドが終わると、bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます
 - Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミット（マージ前の sub PR の head も）から daemon・hub・web とプラグインをビルドし、main の Staging が R2 に置いて受付に知らせ、head にステータス `staging`（Details がステージ）を付けます。bot が、ステージの URL と上がっているコミットを PR に 1 つのコメントで書き、上げ直すと書き換えます
+- `staging` の付いていない Draft の PR を開いた・push したとき：何も動かしません（[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）。Draft は上げず、上がっている PR には必ず `staging` が付いているので、破棄するものもありません。Draft を外す・PR を閉じる・人が `staging` や `staging:skip` を付け外しすると、Draft でも判定が動きます
+- 判定を飛ばした Staging build は、同じ PR の動いているビルドを取り消さず、そのあとの Staging も動きません
 - 今の中身に Approve がそろったとき・PR が閉じたとき・`staging:skip` が付いたとき：受付と R2 から消し、`staging` とコメントを「破棄した」にします
 - ステージのアプリは、その PR がリリースされるときの版を名乗ります。出るときの版のまま確かめるためです（[#688](https://github.com/4rtofl/Gasho.Epic/issues/688)）
 - 入口の Worker は、main への push で `infra/staging/` が変わったときに Staging deploy がデプロイします

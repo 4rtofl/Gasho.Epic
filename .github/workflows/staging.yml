@@ -5,6 +5,7 @@
 # 検証ステージ（#614・#623）に上げる・破棄する。中身は scripts/staging/ と infra/staging/。
 #
 # - Staging build（staging-build.yml）が終わったら（workflow_run）：その PR を判定し直し（scripts/staging/plan.ts）、
+#   （判定ごと飛ばされた Staging build のあとには動かない。取り消されたもののあとには動く：破棄のための実行だったかもしれないため。#1694）
 #   - deploy：ビルドを R2 の pr/<番号>/<sha>/ に上げ、前の sha のビルドを消し、受付（入口の Worker）に知らせる。PR の head に
 #     ステータス `staging` を付け、詳細の URL をステージのリンク（<STAGING_URL>/<番号>/）にする。そのあと、
 #     リンクとコミットを PR にコメントする（#664。bot のコメントは PR に 1 つで、上げ直したら書き換える）
@@ -88,7 +89,8 @@ jobs:
   pull-request:
     if: >-
       (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Staging build' &&
-        github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number) ||
+        github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'skipped' &&
+        github.event.workflow_run.pull_requests[0].number) ||
       github.event_name == 'workflow_dispatch'
     concurrency:
       group: staging-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}

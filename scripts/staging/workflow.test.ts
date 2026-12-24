@@ -120,7 +120,7 @@ describe("the job plan of Staging build", () => {
 });
 
 describe("the concurrency of Staging build", () => {
-  const text = /^  group: staging-build-\$\{\{ (.*) \}\}$/m.exec(build)?.[1];
+  const text = /^  group: >-\n    staging-build-\$\{\{ ((?:.*\n)+?.*) \}\}$/m.exec(build)?.[1];
   const group = (e: Event) => evaluate(text ?? assert.fail("the group"), github(e));
 
   it("cancels the run before it of the same pull request, for the runs that do something", () => {
@@ -130,6 +130,10 @@ describe("the concurrency of Staging build", () => {
   it("has every event asked for by the workflow", () => {
     const types = /^    types: \[(.*)\]$/m.exec(build)?.[1].split(", ");
     assert.deepEqual([...new Set(everyEvent.map((e) => e.action))].sort(), types?.sort());
+  });
+  it("asks the same as the job's `if`, word for word", () => {
+    const words = (s: string) => s.trim().split(/\s+/).join(" ");
+    assert.equal(words(text ?? ""), `( ${words(jobIf(build, "plan"))} ) && github.event.pull_request.number || format('skipped-{0}', github.run_id)`);
   });
   it("lets a run whose job is left out cancel nothing, and be cancelled by nothing", () => {
     // A left-out run that cancelled the build of ready_for_review would leave the pull request with no stage, and one
