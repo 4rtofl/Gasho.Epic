@@ -20,7 +20,9 @@
 // out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
-// issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
+// issue works out every parent again: the ones the bot handles, and the ones with an open pull request. It starts at
+// another parent each run and starts on none after ABSORB_MS, so that it ends well within the job's time and the ones
+// left (in its warning and summary) are not the same each time (#1706). A Cloudflare
 // Worker (infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
 // sub-issue to a parent. When the App's rate limit runs out, a run stops there and ends without failing: it logs
 // the parents it did not get to, and the next 10-minute run does them. Every run logs the API requests it made.
@@ -1610,8 +1612,9 @@ async function parentsOf(scope: Scope): Promise<number[]> {
 }
 
 /**
- * How long after it started this run still starts on a parent of the dropped runs (#1695): with the 1 minute before
- * main.ts and the parent it is at, it stays within epic.yml's timeout-minutes (10). Its own parents are never left out.
+ * How long after it started this run still starts on a parent of the dropped runs (#1695), or on any in a sweep of every
+ * parent (#1706): with the 1 minute before main.ts and the parent it is at, it stays within epic.yml's timeout-minutes
+ * (10). The parents its own event touches are never left out.
  */
 const ABSORB_MS = Number(process.env.EPIC_ABSORB_MS || 7.5 * 60_000);
 const STARTED = Date.now();
@@ -1731,19 +1734,32 @@ async function main() {
     // This run's own parents, those of the dropped runs, then the rest of a dropped sweep. When its own are all of them
     // (or all with an open pull request), the dropped ones among them go first: someone may wait for them.
     const wide = scope.kind === "all" || scope.kind === "open-pulls";
+    // A sweep of every parent starts at another one each run, and stops starting on them when its time is over (#1706)
+    const sweep = scope.kind === "all";
+    const byRun = (list: number[]) => rotate(list, Number(process.env.GITHUB_RUN_NUMBER) || 0);
+    const late: number[] = [];
+    const attemptOwn = async (p: number) => {
+      if (!sweep || inTime()) await attempt(p);
+      else if (!tried.has(p) && !late.includes(p)) late.push(p);
+    };
     if (dropped && wide) {
       picked = await parentsOfDropped(dropped, scope);
-      for (const p of picked) if (own.includes(p)) await apart(() => attempt(p));
+      for (const p of picked) if (own.includes(p)) await apart(() => attemptOwn(p));
     }
     await apart(async () => {
-      for (const p of own!) await attempt(p);
+      for (const p of sweep ? byRun(own!) : own!) await attemptOwn(p);
     });
+    if (sweep && late.length > 0) {
+      const text = `時間が足りないので、途中で止めた。始めなかった親：${numbers(late)}。次の 10 分ごとの補いで作り直す`;
+      console.log(`::warning title=すべての親の見直し::${text}`);
+      summary(["", text]);
+      late.length = 0;
+    }
     if (dropped) {
       if (!wide) picked = await parentsOfDropped(dropped, scope);
-      const late: number[] = [];
       const absorb = async (parents: number[]) => {
         for (const p of parents) {
-          if (tried.has(p)) continue;
+          if (tried.has(p) || (sweep && own!.includes(p))) continue; // done, or said above not to be started
           if (inTime()) await apart(() => attempt(p));
           else late.push(p);
         }
@@ -1751,7 +1767,7 @@ async function main() {
       await absorb(picked);
       if (dropped.sweep === "due" && scope.kind !== "all" && inTime()) {
         swept = true;
-        await apart(async () => absorb(rotate(await allParents(), Number(process.env.GITHUB_RUN_NUMBER) || 0)));
+        await apart(async () => absorb(byRun(await allParents())));
       }
       if (late.length > 0) {
         const text = `時間が足りないので、押し出された実行の親を作り直さなかった：${numbers(late)}。次の 10 分ごとの補いで作り直す`;

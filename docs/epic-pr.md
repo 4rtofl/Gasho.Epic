@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 - 親の Issue が立つと、bot が `epic/<親の番号>` に Draft の PR を開きます。本文には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
 - 開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートで変更の大きさを申告して sub-issue を待つ親です。`[EpicGames]` の親には開きません。sub-issue がすべてこのリポジトリにある親と、not planned で閉じた親の Draft は、bot が閉じます。人が閉じた bot の PR は、bot は開き直しません
-- sub-issue の出来事は各リポジトリの `epic-notify.yml` が知らせます。親につないだことは、10 分ごとの見直し（[`infra/release-trigger`](../infra/release-trigger) の Worker が起動する）で拾います。すぐやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべて）
+- sub-issue の出来事は各リポジトリの `epic-notify.yml` が知らせます。親につないだことは、10 分ごとの見直し（[`infra/release-trigger`](../infra/release-trigger) の Worker が起動する）で拾います。すぐやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべて）。すべての見直しは、7 分半を過ぎると新しい親を始めずに終わります（[#1706](https://github.com/4rtofl/Gasho.Epic/issues/1706)）。始めなかった親は、実行の Summary に出ます。始める親は実行ごとに変わるので、残りは次の見直しで進みます
 - bot は 1 つずつ動き、待てる実行は 1 つだけです。待っているあいだに新しい実行が来ると、待っていた実行は取り消されます（Actions の一覧では cancelled）。その親は、次に動いた実行が、自分の親のあとに一緒に作り直すので、やり直す必要はありません（[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）。レビューと `hold` などのラベルで動いた実行の親を先にします。取り消された「すべての親の見直し」は、前の見直しから 30 分たっているときだけ拾います。どの親を拾ったかは、実行の Summary に出ます
 - bot は、submodule を sub PR のマージのコミットに進めます。承認の要る Epic では、承認まではマージ前の sub PR の head を指します（下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）
 - main が進むと、bot はコミットを新しい main の上に作り直します。ただし、Draft の PR は、進めるもの（submodule の from・to と、系列の from・to）が変わらないあいだ、head を残します（[#1566](https://github.com/4rtofl/Gasho.Epic/issues/1566)）。作り直すたびに、中身が同じでも CI が走るためです。残した head の親は、前の main のコミットのことがあります。進めるものが変わったとき、Draft を外すとき（外す前）、人が push したときは、いまの main の上に作り直します。head を残したときも、本文・ステータス・ラベルは更新します

@@ -2122,6 +2122,12 @@ describe("the runs that newer ones dropped (#1695)", () => {
       assert.deepEqual(worked(r), []);
       assert.match(r.stdout, /始めなかった親：#70 #73 #75 #80。/);
     });
+    it("condition 1: a dropped run's parent it did not start is among those, said once", async () => {
+      const r = await sweep({ EPIC_ABSORB_MS: "0" }, [dropped(101, "Epic epic/75", 12)]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /始めなかった親：#75 #70 #73 #80。/);
+      assert.doesNotMatch(r.stdout, /押し出された実行の親を作り直さなかった/);
+    });
     it("condition 2: the run's number says which parent it starts at", async () => {
       for (const [number, order] of [["901", [73, 75, 80, 70]], ["902", [75, 80, 70, 73]]] as const) {
         const r = await sweep({ GITHUB_RUN_NUMBER: number });
