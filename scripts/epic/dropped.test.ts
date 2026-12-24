@@ -30,6 +30,8 @@ const ran = (id: number, title: string, created: string, until: string, over: Pa
 
 type Step = { name: string; conclusion: string | null; started_at: string | null; completed_at?: string | null };
 const mainStep = (time: string, conclusion: string | null = "success"): Step => ({ name: MAIN_STEP, conclusion, started_at: at(time), completed_at: at(time) });
+/** The steps of a run that read the list at the time and tried all it took from it. */
+const through = (time: string): Step[] => [mainStep(time), marker(ABSORBED_STEP, time)];
 const marker = (name: string, time: string): Step => ({ name, conclusion: "success", started_at: at(time), completed_at: at(time) });
 
 /** GitHub with these runs (newest first, as the API lists them) and the steps of the job `epic` by run. */
@@ -95,7 +97,7 @@ describe("readDropped", () => {
         run(103, "Epic issue Gasho.Hub#5", "14:13:00", "14:14:00"),
         run(104, "the title of the pull request", "14:14:00", "14:15:00", { event: "pull_request_review", head_branch: "epic/998" }),
       ],
-      { 100: [mainStep("14:10:00")] },
+      { 100: through("14:10:00") },
     );
     const d = await read(a);
     assert.deepEqual(d.targets, [{ kind: "parent", parent: 998 }, issue(5), issue(6)]);
@@ -112,7 +114,7 @@ describe("readDropped", () => {
         ran(100, "Epic issue Gasho.Web#1", "14:07:00", "14:12:00"),
         run(101, "Epic issue Gasho.Hub#4", "14:07:30", "14:08:30"), // made after 100, but cancelled while it waited for a runner: read by it
       ],
-      { 100: [mainStep("14:10:00")] },
+      { 100: through("14:10:00") },
     );
     assert.deepEqual((await read(a)).targets, [issue(2), issue(3)]);
   });
@@ -132,7 +134,7 @@ describe("readDropped", () => {
       const before = readers.slice(0, i).map((x) => ({ ...ran(x.id, "Epic epic/1", "13:00:00", "13:00:00"), created_at: clock(x.r - 60), updated_at: clock(x.r + 30) }));
       // What GitHub lists at that time: what was cancelled in the last 3 s is not cancelled yet
       const listed = dropped.filter((d) => Date.parse(d.created_at) < Date.parse(clock(me.r))).map((d) => (Date.parse(d.updated_at) <= Date.parse(clock(me.r - 3)) ? d : { ...d, status: "pending", conclusion: null }));
-      const steps = Object.fromEntries(readers.slice(0, i).map((x) => [x.id, [{ name: MAIN_STEP, conclusion: "success", started_at: clock(x.r - 1) }]]));
+      const steps = Object.fromEntries(readers.slice(0, i).map((x) => [x.id, [MAIN_STEP, ABSORBED_STEP].map((name) => ({ name, conclusion: "success", started_at: clock(x.r - 1) }))]));
       const got = await readDropped(api([...before, ...listed], steps), { run: me.id, repos: REPOS, now: Date.parse(clock(me.r)) });
       for (const t of got.targets) if (t.kind === "issue") given.add(t.number);
     }
@@ -150,7 +152,7 @@ describe("readDropped", () => {
         ran(104, "Epic epic/4", "13:40:00", "13:50:00", { conclusion: "failure" }), // npm ci failed: its own parent is not done either
         run(105, "Epic issue Gasho.Hub#5", "13:50:00", "13:55:00"),
       ],
-      { 100: [mainStep("13:10:00")], 102: [mainStep("13:21:00", "failure")], 104: [mainStep("13:41:00", "skipped")] },
+      { 100: through("13:10:00"), 102: [mainStep("13:21:00", "failure")], 104: [mainStep("13:41:00", "skipped")] },
     );
     assert.deepEqual((await read(a)).targets, [issue(1), issue(3), { kind: "parent", parent: 4 }, issue(5)]);
   });
@@ -162,16 +164,21 @@ describe("readDropped", () => {
     assert.deepEqual((await read(a)).targets, [{ kind: "parent", parent: 2 }]);
   });
 
+  it("goes further back past a run that ended well without having read the list, or stopped at the API's limit", async () => {
+    const a = api([ran(100, "Epic epic/1", "13:00:00", "13:12:00"), run(101, "Epic epic/7", "13:12:00", "13:20:00"), ran(102, "Epic epic/2", "13:20:00", "13:31:00")], { 100: through("13:10:00"), 102: [mainStep("13:30:00")] });
+    assert.deepEqual((await read(a)).targets, [{ kind: "parent", parent: 7 }]);
+  });
+
   it("gives a run that ran out of time (GitHub calls it cancelled too) or that a person cancelled as the others, and goes back past it", async () => {
     const a = api([ran(100, "Epic epic/1", "13:00:00", "13:12:00"), run(101, "Epic epic/7", "13:12:00", "13:30:00"), run(102, "Epic epic/8", "13:30:00", "13:41:00", { conclusion: "timed_out" })], {
-      100: [mainStep("13:10:00")],
+      100: through("13:10:00"),
       101: [mainStep("13:15:00", "cancelled")],
     });
     assert.deepEqual((await read(a)).targets, [{ kind: "parent", parent: 7 }, { kind: "parent", parent: 8 }]);
   });
 
   it("takes for the last run one still going on: its automatic review runs after the job epic", async () => {
-    const a = api([run(99, "Epic epic/9", "13:00:00", "13:05:00"), ran(100, "Epic epic/1", "13:05:00", "13:12:00", { status: "in_progress", conclusion: null }), run(101, "Epic epic/2", "13:12:00", "13:20:00")], { 100: [mainStep("13:10:00")] });
+    const a = api([run(99, "Epic epic/9", "13:00:00", "13:05:00"), ran(100, "Epic epic/1", "13:05:00", "13:12:00", { status: "in_progress", conclusion: null }), run(101, "Epic epic/2", "13:12:00", "13:20:00")], { 100: through("13:10:00") });
     assert.deepEqual((await read(a)).targets, [{ kind: "parent", parent: 2 }]);
   });
 
@@ -192,7 +199,7 @@ describe("readDropped", () => {
 
   it("reads the next page while the last run is not on the first, and a bounded number of runs' jobs", async () => {
     const many = Array.from({ length: 150 }, (_, i) => run(200 + i, `Epic issue Gasho.Hub#${i + 1}`, "14:00:00", "14:30:00"));
-    const a = api([ran(100, "Epic epic/1", "13:00:00", "13:12:00"), ...many], { 100: [mainStep("13:10:00")] });
+    const a = api([ran(100, "Epic epic/1", "13:00:00", "13:12:00"), ...many], { 100: through("13:10:00") });
     assert.equal((await read(a)).targets.length, 150);
     assert.equal(a.asked.length, 3);
 
@@ -205,7 +212,7 @@ describe("readDropped", () => {
   });
 
   it("says that main moved", async () => {
-    const a = api([ran(100, "Epic epic/1", "14:00:00", "14:12:00"), run(101, "Epic main", "14:12:00", "14:13:00", { event: "push" })], { 100: [mainStep("14:10:00")] });
+    const a = api([ran(100, "Epic epic/1", "14:00:00", "14:12:00"), run(101, "Epic main", "14:12:00", "14:13:00", { event: "push" })], { 100: through("14:10:00") });
     const d = await read(a);
     assert.deepEqual([d.main, d.sweep, d.targets], [true, "none", []]);
   });
@@ -213,21 +220,21 @@ describe("readDropped", () => {
   describe("a dropped sweep of every parent", () => {
     const sweep = run(150, "Epic all", "14:50:00", "14:51:00", { event: "workflow_dispatch" });
     it("is taken on when the last sweep is 30 minutes ago or more", async () => {
-      const a = api([ran(90, "Epic all", "14:20:00", "14:29:00", { event: "workflow_dispatch" }), ran(100, "Epic epic/1", "14:40:00", "14:46:00"), sweep], { 100: [mainStep("14:45:00")] });
+      const a = api([ran(90, "Epic all", "14:20:00", "14:29:00", { event: "workflow_dispatch" }), ran(100, "Epic epic/1", "14:40:00", "14:46:00"), sweep], { 100: through("14:45:00") });
       assert.equal((await read(a)).sweep, "due");
     });
     it("is left when a sweep ended in the last 30 minutes", async () => {
-      const a = api([ran(90, "Epic all", "14:30:00", "14:39:00", { event: "workflow_dispatch" }), ran(100, "Epic epic/1", "14:40:00", "14:46:00"), sweep], { 100: [mainStep("14:45:00")] });
+      const a = api([ran(90, "Epic all", "14:30:00", "14:39:00", { event: "workflow_dispatch" }), ran(100, "Epic epic/1", "14:40:00", "14:46:00"), sweep], { 100: through("14:45:00") });
       assert.equal((await read(a)).sweep, "recent");
     });
     it("is left when another run took one on in the last 30 minutes, which only its steps tell", async () => {
       const runs = [ran(90, "Epic epic/2", "14:30:00", "14:39:00"), ran(100, "Epic epic/1", "14:40:00", "14:46:00"), sweep];
-      const swept = { 90: [mainStep("14:33:00"), marker(SWEPT_STEP, "14:39:00")], 100: [mainStep("14:45:00")] };
+      const swept = { 90: [...through("14:33:00"), marker(SWEPT_STEP, "14:39:00")], 100: through("14:45:00") };
       assert.equal((await read(api(runs, swept))).sweep, "recent");
-      assert.equal((await read(api(runs, { ...swept, 90: [mainStep("14:33:00")] }))).sweep, "due");
+      assert.equal((await read(api(runs, { ...swept, 90: through("14:33:00") }))).sweep, "due");
     });
     it("is nothing to do when none was dropped, and then no more jobs are read", async () => {
-      const a = api([ran(90, "Epic epic/2", "14:30:00", "14:39:00"), ran(100, "Epic epic/1", "14:40:00", "14:46:00")], { 100: [mainStep("14:45:00")] });
+      const a = api([ran(90, "Epic epic/2", "14:30:00", "14:39:00"), ran(100, "Epic epic/1", "14:40:00", "14:46:00")], { 100: through("14:45:00") });
       assert.equal((await read(a)).sweep, "none");
       assert.equal(a.jobReads(), 1);
     });

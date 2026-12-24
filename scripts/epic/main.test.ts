@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment, parseApprovedState } from "./approved.ts";
-import { MAIN_STEP } from "./dropped.ts";
+import { ABSORBED_STEP, MAIN_STEP } from "./dropped.ts";
 import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS, parsePairState } from "./pair.ts";
@@ -2017,7 +2017,7 @@ describe("the runs that newer ones dropped (#1695)", () => {
   /** The API with the runs (oldest first), over the route for the rest. */
   const withRuns = (runs: object[], rest: Route = unhandled): Route => (req, path, body) => {
     if (path.startsWith(RUNS)) return { body: { workflow_runs: [LAST, ...runs].reverse() } };
-    if (path.startsWith(`${EPIC}/actions/runs/100/jobs`)) return { body: { jobs: [{ name: "epic", steps: [{ name: MAIN_STEP, conclusion: "success", started_at: ago(20) }] }] } };
+    if (path.startsWith(`${EPIC}/actions/runs/100/jobs`)) return { body: { jobs: [{ name: "epic", steps: [MAIN_STEP, ABSORBED_STEP].map((name) => ({ name, conclusion: "success", started_at: ago(20) })) }] } };
     const m = /^\/repos\/4rtofl\/Gasho\.Hub\/issues\/(\d+)\/parent$/.exec(path);
     // Gasho.Hub#5 and #6 are under #80, #7 under #70, and the others under none
     if (m) return ["5", "6", "7"].includes(m[1]) ? { body: { number: m[1] === "7" ? 70 : 80, repository_url: "https://api.github.com/repos/4rtofl/Gasho.Epic" } } : { status: 404, body: { message: "Not Found" } };
@@ -2147,6 +2147,7 @@ describe("the runs that newer ones dropped (#1695)", () => {
       assert.equal(r.code, 0, r.stderr);
       assert.deepEqual(worked(r), [73, 80]);
       assert.match(r.stdout, /終えなかった親：#80 #70。/);
+      assert.doesNotMatch(r.output, /absorbed/, "the next run goes further back");
     });
     it("the parent of a dropped sub-issue that cannot be looked up is left to the next sweep, with a warning", async () => {
       const base = withRuns([dropped(101, "Epic issue Gasho.Hub#5", 12), dropped(102, "Epic issue Gasho.Hub#7", 10)]);

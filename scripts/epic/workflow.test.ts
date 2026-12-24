@@ -89,8 +89,7 @@ describe("what dropped.ts reads of a run (#1695)", () => {
     for (const r of ["Gasho.Epic", "Gasho.Daemon", "Gasho.iOS"]) assert.ok(repos.includes(r), r);
   });
   it("no workflow tells this one by workflow_run.name, which the run-name changes: by event.workflow.name instead", () => {
-    for (const f of readdirSync(new URL("../../.github/workflows/", import.meta.url))) {
-      assert.doesNotMatch(file(`.github/workflows/${f}`), /workflow_run\.name == 'Epic'/, f);
-    }
+    const files = readdirSync(new URL("../../.github/workflows/", import.meta.url));
+    assert.deepEqual(files.filter((f) => /workflow_run\.name == 'Epic'/.test(file(`.github/workflows/${f}`))), []);
   });
 });
