@@ -16,6 +16,8 @@
 # - 対象なら、Gasho Triage の App が自動マージを有効にする。必須のチェックがもう通っていれば、すぐにマージする。App の
 #   トークンでマージするので、マージで動くほかのワークフロー（epic-notify など）も動く
 # - 本文の書き換えなどで対象でなくなれば、bot が有効にした自動マージを外す。人が有効にした自動マージには触らない
+# - hold のラベルを付けた PR は、自動マージを有効にせず、すぐのマージもしない（#1449）。もう有効なら、人が有効にしたものも外す。
+#   hold を外すと、もう一度見て、対象なら有効にする。呼ぶ側の types に labeled・unlabeled が要る
 # - Claude は呼ばない。レビューは、Gasho.Epic の submodule の更新の PR（epic/<親の番号>）でまとめてする（#175）
 # - PR の head に、コミットのステータス epic-approved を付ける（#896。親は #894）。承認の要る Epic（bump:minor・bump:major、
 #   ui-ux。判定は scripts/lib/epic-approval.ts）の sub PR には pending を付け、その Epic の PR が承認されるまで自動マージを
@@ -43,11 +45,13 @@ permissions: {}
 
 jobs:
   auto-merge:
-    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない（本文と base の書き換えでは動く）
+    # fork からの PR には secret が渡らない。題だけの書き換えでは動かない（本文と base の書き換えでは動く）。ラベルの付け外しで
+    # 動くのは、hold のときだけ（#1449）
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null))
+       (github.event.action != 'edited' || github.event.changes.body != null || github.event.changes.base != null) &&
+       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'hold'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

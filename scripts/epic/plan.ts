@@ -9,6 +9,7 @@
 import { NEEDED } from "./pair.ts";
 import type { OpenPull, Readiness } from "./premerge.ts";
 import { bumpOf, needsApproval } from "../lib/epic-approval.ts";
+import { HOLD_LABEL } from "../sub-pr/plan.ts";
 
 // bumpOf and needsApproval are in scripts/lib/epic-approval.ts, with approvalNeeded, which the sub PR auto-merge reads
 // too (#896).
@@ -76,8 +77,8 @@ export function parentOfBranch(ref: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
-export const HOLD_LABEL = "hold";
+/** On an Epic pull request, it holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
+export { HOLD_LABEL };
 
 /**
  * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json

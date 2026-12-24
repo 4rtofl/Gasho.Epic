@@ -1436,7 +1436,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // #897), and what blocks them once approved
   const finish = (x: Acceptance): Acceptance => {
     if (!pre) return revertGate(subsDone, x, reverts);
-    let y = mergedGate(revertGate(allReady, x, reverts), subsDone, pointsPremerge, pre.pulls);
+    let y = mergedGate(revertGate(allReady, x, reverts), subsDone, pointsPremerge, pre.pulls, pre.heads);
     if (release?.blocked && release.approved) y = { state: "pending", description: clip(`承認済み。${release.blocked}`) };
     return y;
   };

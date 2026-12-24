@@ -22,12 +22,19 @@
 // over that. The rulesets of the repositories require `epic-approved` (#894, works 3 to 8), so that it holds a person's
 // merge too.
 //
+// The `hold` label (#1449) stops a pull request whatever else holds: while it is there, the bot neither turns auto-merge on
+// nor merges, and it turns off auto-merge that is on, a person's too. `epic-approved` says what it says without it.
+//
 // A sub PR that changes `.ael/` (AEL, #1200, #1202) waits the same way, whatever its parent's bump:*: a bump:patch
 // parent's too. Only the sub PR that changes it waits; the others of the same parent go on as before.
 
 import { approvalNeeded, changesAel, type ChangedPaths, type EpicParent } from "../lib/epic-approval.ts";
 
 export const EPIC_REPO = "4rtofl/Gasho.Epic";
+
+/** The label that holds a pull request back (#1449): a sub PR here, an Epic pull request in scripts/epic/ (#180). */
+export const HOLD_LABEL = "hold";
+const HOLD_WHY = `\`${HOLD_LABEL}\` のラベルがある`;
 
 export interface PullRequest {
   number: number;
@@ -43,6 +50,8 @@ export interface PullRequest {
   /** Login of whoever turned auto-merge on, if it is on. */
   autoMergeBy?: string;
   autoMerge: boolean;
+  /** Whether it has HOLD_LABEL. */
+  hold: boolean;
 }
 
 export interface ClosingIssue {
@@ -79,7 +88,7 @@ export type Eligibility = { ok: true } | { ok: false; why: string };
 const ref = (i: ClosingIssue) => `${i.repo}#${i.number}`;
 
 /**
- * Whether the pull request gets auto-merge: open, not a draft, from a branch of the same repository into the default
+ * Whether the pull request gets auto-merge: open, without `hold` (#1449), not a draft, from a branch of the same repository into the default
  * branch, which the rulesets give required checks (without them, GitHub would call it mergeable at once and the bot
  * would merge it before CI ends, as in #33), closing at least one issue, every one of them in the same repository and a
  * sub-issue of a parent in Gasho.Epic. Issues of other repositories are left out: the Epic bot moves a submodule to the
@@ -90,6 +99,7 @@ const ref = (i: ClosingIssue) => `${i.repo}#${i.number}`;
  */
 export function eligibility(pr: PullRequest, closing: ClosingIssue[], requiredChecks: number, files?: ChangedFiles): Eligibility {
   if (pr.state !== "open") return { ok: false, why: "閉じている" };
+  if (pr.hold) return { ok: false, why: HOLD_WHY };
   if (pr.draft) return { ok: false, why: "Draft である" };
   if (pr.headRepo !== pr.baseRepo) return { ok: false, why: "fork からの PR である" };
   if (pr.baseRef !== pr.defaultBranch) return { ok: false, why: `${pr.defaultBranch} 以外のブランチへの PR である` };
@@ -112,9 +122,11 @@ export type Step = { kind: "enable" } | { kind: "disable"; why: string } | { kin
 
 /**
  * Turns auto-merge on when the pull request qualifies and it is off. When it no longer qualifies (the body now closes
- * something else, say), turns off the auto-merge the bot itself turned on. Auto-merge a person turned on stays theirs.
+ * something else, say), turns off the auto-merge the bot itself turned on. Auto-merge a person turned on stays theirs,
+ * but for `hold` (#1449): that turns it off whoever turned it on, and whatever else is said of the pull request.
  */
 export function step(pr: PullRequest, verdict: Eligibility, isBot: (login: string | undefined) => boolean): Step {
+  if (pr.hold && pr.autoMerge && pr.state === "open") return { kind: "disable", why: HOLD_WHY };
   if (verdict.ok) return pr.autoMerge ? { kind: "leave", why: `自動マージは、もう有効（${pr.autoMergeBy ?? "だれか"}）` } : { kind: "enable" };
   if (pr.autoMerge && isBot(pr.autoMergeBy)) return { kind: "disable", why: verdict.why };
   return { kind: "leave", why: `対象外：${verdict.why}` };
