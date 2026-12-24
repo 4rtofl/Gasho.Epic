@@ -5,6 +5,7 @@
 # 検証ステージ（#614・#623）に上げる・破棄する。中身は scripts/staging/ と infra/staging/。
 #
 # - Staging build（staging-build.yml）が終わったら（workflow_run）：その PR を判定し直し（scripts/staging/plan.ts）、
+#   （判定ごと飛ばされた Staging build のあとには動かない。取り消されたもののあとには動く：破棄のための実行だったかもしれないため。#1694）
 #   - deploy：ビルドを R2 の pr/<番号>/<sha>/ に上げ、前の sha のビルドを消し、受付（入口の Worker）に知らせる。PR の head に
 #     ステータス `staging` を付け、詳細の URL をステージのリンク（<STAGING_URL>/<番号>/）にする。そのあと、
 #     リンクとコミットを PR にコメントする（#664。bot のコメントは PR に 1 つで、上げ直したら書き換える）
@@ -63,6 +64,9 @@
 # なる（戻ったときと #965 の前は github-actions[bot]。scripts/staging/plan.ts はどちらのコメントも bot のものと見る）。
 # App のトークンで付けたラベル `staging` では Staging build が動くので、staging-build.yml は bot の付けた `staging` では動かない。
 # Staging build の artifact を取るのだけは、GITHUB_TOKEN のまま（どちらの App にも Actions の権限が無い）
+#
+# どの workflow のあとかは、run の名前（workflow_run の name）ではなく、workflow の名前（github.event.workflow.name）で見る。run-name を
+# 付けた workflow では、run の名前が変わるため（#1695 の準備）
 name: Staging
 
 on:
@@ -87,8 +91,9 @@ env:
 jobs:
   pull-request:
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Staging build' &&
-        github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.pull_requests[0].number) ||
+      (github.event_name == 'workflow_run' && github.event.workflow.name == 'Staging build' &&
+        github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'skipped' &&
+        github.event.workflow_run.pull_requests[0].number) ||
       github.event_name == 'workflow_dispatch'
     concurrency:
       group: staging-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr }}
@@ -224,7 +229,7 @@ jobs:
   # Approve がそろった PR を破棄する（#611 が epic.yml で PR の本文に書いたあと）。取り消された・飛ばされた Epic のあとには動かない
   approved:
     if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Epic' &&
+      github.event_name == 'workflow_run' && github.event.workflow.name == 'Epic' &&
       github.event.workflow_run.conclusion == 'success'
     concurrency:
       group: staging-approved
@@ -286,7 +291,7 @@ jobs:
   # 補い（CF の Worker が workflow_dispatch で起動する）が成功で終わったときだけ動く（#966）
   remind:
     if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Epic' &&
+      github.event_name == 'workflow_run' && github.event.workflow.name == 'Epic' &&
       github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success'
     concurrency:
       group: staging-remind

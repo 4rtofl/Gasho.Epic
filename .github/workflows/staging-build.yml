@@ -21,6 +21,12 @@
 #   渡らない・App の権限が足りない）は、落ちずに warning を出し、GITHUB_TOKEN で続ける
 # - staging.yml は、対象にした PR にラベル `staging` を App のトークンで付ける。GITHUB_TOKEN と違い、それでもこの
 #   ワークフローが動くので、bot が付け外しした `staging` では動かない（#965。上げ直しは staging.yml が今の実行で続ける）
+# - `staging` の付いていない Draft の PR を開いた・push したときは、判定も動かさない（#1694）。Draft は上げず（plan.ts）、上がっている PR には
+#   必ず `staging` が付いている（staging.yml が上げる前に付ける）ので、破棄するものも無い。対象の PR の `staging` は、Draft が外れたときの
+#   実行のあとに付く
+# - 判定（job plan）を飛ばす実行は、concurrency の group を実行ごとに分ける（#1694）。飛ばす実行も group に入ると、Draft が外れたときの
+#   ビルドを取り消して、上がらないままにしたり、飛ばす実行どうしが取り消し合って cancelled になり、staging.yml が動いたりするため。
+#   group の条件は、job plan の if と同じにする（片方だけ変えると scripts/staging/workflow.test.ts が落ちる）
 name: Staging build
 
 on:
@@ -31,17 +37,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: staging-build-${{ github.event.pull_request.number }}
+  # 飛ばす実行は、実行ごとの group（#1694）。中の条件は、job plan の if と同じ
+  group: >-
+    staging-build-${{ (
+      startsWith(github.head_ref, 'epic/') &&
+      ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
+        (startsWith(github.event.label.name, 'staging') &&
+          (github.event.label.name != 'staging' || github.event.sender.type != 'Bot'))) &&
+      ((github.event.action != 'opened' && github.event.action != 'reopened' && github.event.action != 'synchronize') ||
+        !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'staging'))
+    ) && github.event.pull_request.number || format('skipped-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
   plan:
-    # ラベルは staging・staging:skip のときだけ。bot が付け外しした staging では動かない（#965）
+    # ラベルは staging・staging:skip のときだけ。bot が付け外しした staging では動かない（#965）。開いた・push したときは、
+    # Draft でないか、staging が付いているときだけ（#1694）。変えるときは、上の concurrency の group の条件も同じに変える
     if: >-
       startsWith(github.head_ref, 'epic/') &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
         (startsWith(github.event.label.name, 'staging') &&
-          (github.event.label.name != 'staging' || github.event.sender.type != 'Bot')))
+          (github.event.label.name != 'staging' || github.event.sender.type != 'Bot'))) &&
+      ((github.event.action != 'opened' && github.event.action != 'reopened' && github.event.action != 'synchronize') ||
+        !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'staging'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

@@ -3,6 +3,16 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # scripts/ の型と試験と、stable.json（#265）と、検証ステージの入口の Worker（infra/staging/。#623）の型と試験と、定期実行の Worker（infra/release-trigger/。#813）の試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
+#
+# PR が変えるものが submodule の指す先（gitlink）と versions.json だけのとき（Epic の bot の PR）は、重い手順を省いて成功で終える
+# （#1694）。残りのファイルは main の CI が確かめたものと同じため。scripts は必須のチェックで、job ごと飛ばすと成功と数えられるので、
+# job は飛ばさず、手順だけを省く。
+# - 判定（手順 light。scripts/ci/light.ts）は、ブランチの名前ではなく、マージのコミットとその 1 つめの親（main の側）の差で行う。
+#   epic/ のブランチには人も push できるため。submodule を足す・消す、.gitmodules やほかのファイルを変える PR は、すべてを流す
+# - 判定には main の側の light.ts を使う。light.ts を書き換えた PR も、書き換える前の判定で、すべてを流す
+# - 判定できない・落ちたときと、main への push では、出力 light が空なので、すべてを流す
+# - 省いたときも、versions.json の中身を見る試験（scripts/epic/plan.test.ts）は流す
+# 手順を足すときは、if に `steps.light.outputs.light != 'true'` を付ける（scripts/ci/light.test.ts が確かめる）
 name: CI
 
 on:
@@ -21,7 +31,26 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 2 # 判定が、マージのコミットを 1 つめの親と比べる
+      # 判定と、省いたときの試験のための Node。npm のキャッシュは、すべてを流すときだけ、下で戻す
       - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: light
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          git show HEAD^1:scripts/ci/light.ts > "$RUNNER_TEMP/light.mts"
+          node "$RUNNER_TEMP/light.mts"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # 省いたときも、versions.json が読めることは確かめる（依存は要らない）
+      - if: steps.light.outputs.light == 'true'
+        run: node --test scripts/epic/plan.test.ts
+
+      # ---- ここから下は、省かないときだけ ----
+      - if: steps.light.outputs.light != 'true'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -31,32 +60,42 @@ jobs:
             infra/release-trigger/package-lock.json
       # 全てのファイルに著作権とライセンスの表示があること（REUSE、#766）。コメントを書けないファイルは REUSE.toml に書く。
       # 必須のチェック scripts の中で確かめる（ルールセットは変えない）
-      - run: pipx run reuse==6.3.0 lint
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+      - if: steps.light.outputs.light != 'true'
+        run: pipx run reuse==6.3.0 lint
+      - if: steps.light.outputs.light != 'true'
+        run: npm ci
+      - if: steps.light.outputs.light != 'true'
+        run: npm run typecheck
+      - if: steps.light.outputs.light != 'true'
+        run: npm test
       # 検証ステージの入口の Worker・受付の DO（#623）。必須のチェック scripts の中で確かめる（ルールセットは変えない）
-      - run: npm ci
+      - if: steps.light.outputs.light != 'true'
+        run: npm ci
         working-directory: infra/staging
-      - run: npm run typecheck
+      - if: steps.light.outputs.light != 'true'
+        run: npm run typecheck
         working-directory: infra/staging
-      - run: npm test
+      - if: steps.light.outputs.light != 'true'
+        run: npm test
         working-directory: infra/staging
       # 定期実行の Worker（10 分ごとに Epic を、15 分ごとに各リポジトリの release.yml を起動する。#813）。型の確かめは無い。
       # 必須のチェック scripts の中で確かめる（ルールセットは変えない）
-      - run: npm ci
+      - if: steps.light.outputs.light != 'true'
+        run: npm ci
         working-directory: infra/release-trigger
-      - run: npm test
+      - if: steps.light.outputs.light != 'true'
+        run: npm test
         working-directory: infra/release-trigger
       # stable.json の版のリリースがあり、daemon・hub・web は epic のコミットの時点で出ていた版で、gpui（あれば）は公開済みの
       # Stable のリリースであること（#1452）。必須のチェック scripts で落ちるように、
-      # 別の job にせず、stable.json を変えない PR でも毎回確かめる。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
+      # 別の job にせず、stable.json を変えない PR でも確かめる（重い手順を省く PR のほかは。#1694）。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
       # などの 10 回ほどだけ使う（#966）。使った回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す。
       # リリースとタグを読むトークンは、Gasho Epic の App（#86）の、読むリポジトリの Contents の読み取りだけのもの（#965）。
       # Actions のトークン（GITHUB_TOKEN）の API の上限は、このリポジトリの全部のワークフローで分け合い、それを使い切って
       # 落ちていたため（#963）。この job は PR のコードを動かすので、読み取りだけに絞る。作れないとき（fork の PR には secret
       # が渡らない・App の権限が足りない）は、落ちずに warning を出し、GITHUB_TOKEN で続ける
-      - id: app
+      - if: steps.light.outputs.light != 'true'
+        id: app
         continue-on-error: true
         uses: actions/create-github-app-token@v3
         with:
@@ -71,9 +110,10 @@ jobs:
             Gasho.Web
             Gasho.GPUI
           permission-contents: read
-      - if: steps.app.outcome != 'success'
+      - if: steps.light.outputs.light != 'true' && steps.app.outcome != 'success'
         run: echo "::warning title=トークン::Gasho Epic の App のトークンを作れなかったので、GITHUB_TOKEN で続ける（#965。fork の PR には secret が渡らない。ほかは App の権限（Contents）と secret の EPIC_APP_PRIVATE_KEY を確かめる）"
-      - run: node scripts/stable/main.ts
+      - if: steps.light.outputs.light != 'true'
+        run: node scripts/stable/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           GH_TOKEN_NAME: ${{ steps.app.outputs.token && 'Gasho Epic App' || 'GITHUB_TOKEN' }}
