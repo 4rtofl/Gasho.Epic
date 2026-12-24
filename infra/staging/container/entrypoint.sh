@@ -96,7 +96,7 @@ cat >/tmp/Caddyfile <<EOF
 	persist_config off
 }
 :8080 {
-	@hub path /api /api/* /ws /ws/* /plugins/* /media/*
+	@hub path /api /api/* /ws /ws/* /plugins/* /plugin-assets/* /media/*
 	handle @hub {
 		reverse_proxy 127.0.0.1:7742 {
 			header_up Cookie "$cookie"

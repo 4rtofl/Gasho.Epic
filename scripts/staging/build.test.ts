@@ -157,6 +157,11 @@ describe("the stage's build and image", () => {
     }
   });
 
+  it("take the plugins' components and pictures to gasho-hub, not to gasho-web", () => {
+    const hub = /^\t@hub path (.+)$/m.exec(read("infra/staging/container/entrypoint.sh"))?.[1]?.split(" ") ?? [];
+    for (const path of ["/plugins/*", "/plugin-assets/*"]) assert.ok(hub.includes(path), `${path}: ${hub.join(" ")}`);
+  });
+
   it("have no Node.js in the container: the plugins are components", () => {
     // The lines that do something, without the comments.
     const code = (path: string) => read(path).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
