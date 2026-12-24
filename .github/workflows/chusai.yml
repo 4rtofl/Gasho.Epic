@@ -27,7 +27,7 @@ permissions:
 jobs:
   chusai:
     if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'epic/')
-    uses: 4rtofl/Chusai/.github/workflows/resolve.yml@main
+    uses: 4rtofl/Chusai/.github/workflows/resolve.yml@feat/1696-single-job
     with:
       # Half the per-token price of the default, claude-opus-5-5. When the result fails the commands in
       # .github/chusai.json, Chusai pushes nothing and asks in a comment on the pull request instead.
