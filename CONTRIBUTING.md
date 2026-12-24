@@ -158,7 +158,7 @@ gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(
 - 前の sub PR を直したら、上の sub PR のブランチにも取り込みます（`git merge`）。Epic の PR と検証ステージは、いちばん上の sub PR の head だけを見るためです
 - 承認の要らない Epic（`bump:patch` で `ui-ux` の無いもの）では、sub PR はチェックが通るとすぐ main に入るので、積まずに、どれも base を main にします
 
-親につないだ sub-issue は、10 分ごとの見直しで、Epic の bot に拾われます。Epic の PR のチェックリストと `epic-acceptance` に、その sub-issue が入ります。すぐに反映するなら、Actions の「Epic」を、親の番号を入れて手で動かします。
+親につないだ sub-issue は、10 分ごとの見直しで、Epic の bot に拾われます。bot の実行が混んでいると、見直しが取り消され、30 分より長くかかることがあります。Epic の PR のチェックリストと `epic-acceptance` に、その sub-issue が入ります。すぐに反映するなら、Actions の「Epic」を、親の番号を入れて手で動かします。
 
 ### いくつかの Issue を束ねる
 

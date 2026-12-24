@@ -22,9 +22,13 @@
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
 // issue works out every parent again: the ones the bot handles, and the ones with an open pull request. A Cloudflare
 // Worker (infra/release-trigger) starts that every 10 minutes: GitHub has no event for linking a
-// sub-issue to a parent, and the workflow runs one at a time and drops all but the newest waiting run, so it also picks
-// up what the dropped runs left. When the App's rate limit runs out, a run stops there and ends without failing: it logs
+// sub-issue to a parent. When the App's rate limit runs out, a run stops there and ends without failing: it logs
 // the parents it did not get to, and the next 10-minute run does them. Every run logs the API requests it made.
+// The workflow runs one at a time and keeps only the newest waiting run, so a run also takes on what the runs dropped
+// since the one before it were for (dropped.ts, #1695): its own parents first, then theirs, each once, then, when the
+// last sweep of every parent ended 30 minutes ago or more and one was dropped, every other parent. It starts on none of
+// those after ABSORB_MS, to stay within the job's time, and leaves them to the next 10-minute run. One of them failing
+// fails the run at the end, after the others; the dropped runs not being readable only gives a warning.
 // Things every parent reads the same (main, .gitmodules, versions.json, the releases) are read once a run.
 // For a bump:minor or bump:major parent, the same commit raises the series in versions.json (#14), once the series on
 // main has come out (an app published <series>.0); until then the series on main takes the parent's work too.
@@ -95,10 +99,12 @@
 // Environment: GH_TOKEN (the Gasho Epic App's token, #86: Gasho.Epic contents and pull requests, issues of all the
 // repositories), STATUS_TOKEN (Gasho.Epic's commit statuses to read and write, `epic-acceptance`: the Gasho Triage App's
 // token, #965, or the workflow's GITHUB_TOKEN while that cannot be made; not for plan), STATUS_TOKEN_NAME (which of them,
-// for the usage in the summary; GITHUB_TOKEN when missing), SUB_PR_TOKEN (the Gasho
+// for the usage in the summary; GITHUB_TOKEN when missing), RUNS_TOKEN (the workflow's GITHUB_TOKEN with actions: read,
+// for the dropped runs, #1695; missing, they are not looked at), GITHUB_RUN_ID and GITHUB_RUN_NUMBER (this run),
+// EPIC_ABSORB_MS (instead of ABSORB_MS, for the tests), SUB_PR_TOKEN (the Gasho
 // Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
 // `epic-approved`; missing, the bot does not touch the sub PRs and says so), EPIC_AUTO_REVIEW (`on`: the automatic side
-// is on), GITHUB_OUTPUT (where `reviews` and `approved` go).
+// is on), GITHUB_OUTPUT (where `reviews`, `approved`, `absorbed` and `swept` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
@@ -199,6 +205,7 @@ import {
   type Range,
 } from "./carry.ts";
 import { approvedComment, approvedStateOf, parseApprovedState } from "./approved.ts";
+import { SWEEP_MS, knownRepos, readDropped, rotate, type Dropped } from "./dropped.ts";
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { PROTOCOL_SCHEMA, NOT_AN_APP } from "./rules.ts";
 import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
@@ -269,6 +276,10 @@ const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
 // read (GH_TOKEN, without the Members permission, may get the public members only, with 200, and miss the rest quietly).
 let membersClient: GitHub | undefined;
 const members = () => (process.env.MEMBERS_TOKEN ? (membersClient ??= github(process.env.MEMBERS_TOKEN)) : undefined);
+// The token that reads the workflow's runs (#1695): GITHUB_TOKEN with actions: read, which neither App has. Missing (by
+// hand, in tests): the dropped runs are not looked at.
+let runsClient: GitHub | undefined;
+const runsApi = () => (process.env.RUNS_TOKEN ? (runsClient ??= github(process.env.RUNS_TOKEN)) : undefined);
 const REPO = `/repos/${OWNER}/${EPIC}`;
 // The token for the sub PRs' `epic-approved` and their auto-merge (#897): the Gasho Triage App's, whose auto-merge the sub
 // PR bot knows as its own (scripts/sub-pr). Missing: the bot leaves the sub PRs alone, and the body says why.
@@ -1562,10 +1573,10 @@ async function allParents(): Promise<number[]> {
   return [...new Set([...handled.map((i) => i.number), ...(await openPullParents())])].sort((a, b) => a - b);
 }
 
-/** The parents whose pull request (on the bot's branch epic/<n>) is open. */
-async function openPullParents(): Promise<number[]> {
+/** The parents whose pull request (on the bot's branch epic/<n>) is open, or only those out of draft. */
+async function openPullParents(ready = false): Promise<number[]> {
   const pulls = await app.all<Pull>(`${REPO}/pulls?state=open&base=main`);
-  const parents = pulls.filter((p) => p.head.repo?.full_name === `${OWNER}/${EPIC}`).map((p) => parentOfBranch(p.head.ref));
+  const parents = pulls.filter((p) => p.head.repo?.full_name === `${OWNER}/${EPIC}` && !(ready && p.draft)).map((p) => parentOfBranch(p.head.ref));
   return [...new Set(parents.filter((n) => n !== undefined))].sort((a, b) => a - b);
 }
 
@@ -1598,6 +1609,51 @@ async function parentsOf(scope: Scope): Promise<number[]> {
   }
 }
 
+/**
+ * How long after it started this run still starts on a parent of the dropped runs (#1695): with the 1 minute before
+ * main.ts and the parent it is at, it stays within epic.yml's timeout-minutes (10). Its own parents are never left out.
+ */
+const ABSORB_MS = Number(process.env.EPIC_ABSORB_MS || 7.5 * 60_000);
+const STARTED = Date.now();
+const inTime = () => Date.now() - STARTED < ABSORB_MS;
+const warnDropped = (text: string, e?: unknown) => console.log(`::warning title=押し出された実行::${text}${e === undefined ? "" : `：${String(e instanceof Error ? e.message : e).replace(/\s+/g, " ")}`}`);
+
+/** The runs dropped since the run before looked (dropped.ts), or undefined when they cannot be read: that stops nothing. */
+async function droppedRuns(): Promise<Dropped | undefined> {
+  const api = runsApi();
+  if (!api) return undefined;
+  try {
+    const d = await readDropped(api, { run: Number(env("GITHUB_RUN_ID")), repos: knownRepos(), now: Date.now() });
+    const what = d.targets.map((t) => (t.kind === "parent" ? `#${t.parent}` : `${t.repo}#${t.number}`));
+    console.log(`dropped runs: ${d.runs} (${[...what, ...(d.main ? ["main moved"] : []), ...(d.sweep === "none" ? [] : ["every parent"])].join(" ") || "none"})`);
+    if (d.sweep === "recent") console.log(`押し出された、すべての親の見直しは拾わない：前の見直しから ${SWEEP_MS / 60_000} 分たっていない`);
+    return d;
+  } catch (e) {
+    warnDropped("押し出された実行を読めなかったので、この実行の親だけを作り直す", e);
+    return undefined;
+  }
+}
+
+/** The parents of the dropped runs, in order. What cannot be looked up is left to the next sweep of every parent. */
+async function parentsOfDropped(d: Dropped, scope: Scope): Promise<number[]> {
+  const parents = new Set<number>();
+  const look = async (what: string, read: () => Promise<number[]>) => {
+    try {
+      for (const p of await read()) parents.add(p);
+    } catch (e) {
+      if (isRateLimited(e)) throw e;
+      warnDropped(`${what} を読めなかったので、次の見直しに任せる`, e);
+    }
+  };
+  for (const t of d.targets) {
+    if (t.kind === "parent") parents.add(t.parent);
+    else await look(`${t.repo}#${t.number} の親`, async () => issueParents(t, await parentOf(t.repo, t.number)));
+  }
+  // main moved: the pull requests out of draft are to be built on it. The drafts keep their head anyway (#1566)
+  if (d.main && scope.kind !== "all" && scope.kind !== "open-pulls") await look("開いている PR", () => openPullParents(true));
+  return [...parents];
+}
+
 /** Writes to the log, and to the job summary when there is one (GITHUB_STEP_SUMMARY). */
 function summary(lines: string[]) {
   for (const l of lines) console.log(l);
@@ -1607,20 +1663,26 @@ function summary(lines: string[]) {
 
 /**
  * Hands the pull requests for the automatic review to the next job (epic.yml's `auto-review`), and those NEEDED people
- * approved (`approved`, for #614), as JSON lists.
+ * approved (`approved`, for #614), as JSON lists. And whether it tried all it took from the dropped runs (`absorbed`) and
+ * took a sweep on (`swept`), which the job's last steps keep for the next runs to read (dropped.ts, #1695).
  */
 function writeReviewQueue() {
   const file = process.env.GITHUB_OUTPUT;
-  if (file) appendFileSync(file, `reviews=${JSON.stringify(reviewQueue)}\napproved=${JSON.stringify(approvedQueue)}\n`);
+  if (file) appendFileSync(file, `reviews=${JSON.stringify(reviewQueue)}\napproved=${JSON.stringify(approvedQueue)}\n${absorbed ? "absorbed=true\n" : ""}${swept ? "swept=true\n" : ""}`);
   if (reviewQueue.length > 0) summary(["", "### 自動レビュー", "", ...reviewQueue.map((r) => `- #${r.pr}（親 #${r.parent}、\`${r.head.slice(0, 7)}\`）`)]);
 }
 
 function reportUsage() {
   const clients = [{ name: "Gasho Epic App", usage: app.usage() }];
   if (statusClient) clients.push({ name: `${process.env.STATUS_TOKEN_NAME || "GITHUB_TOKEN"} (statuses)`, usage: statusClient.usage() });
+  if (runsClient) clients.push({ name: "GITHUB_TOKEN (runs)", usage: runsClient.usage() });
   if (membersClient) clients.push({ name: "Gasho Epic App (members)", usage: membersClient.usage() });
   summary(["", "### API", "", ...usageLines(clients).map((l) => `- ${l}`)]);
 }
+
+/** For the job's last steps (writeReviewQueue): it tried all it took from the dropped runs, and took a sweep on. */
+let absorbed = false;
+let swept = false;
 
 async function main() {
   if (process.argv[2] === "plan") return reconcile(Number(process.argv[3]), true, process.argv.includes("--any"));
@@ -1628,33 +1690,86 @@ async function main() {
   const event = JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8"));
   const scope = scopeOf(name, event);
   console.log(`${name}: ${scope.why}`);
-  let parents: number[] | undefined;
+  const numbers = (list: number[]) => list.map((p) => `#${p}`).join(" ") || "なし";
+  let own: number[] | undefined;
+  let picked: number[] = [];
+  const tried = new Set<number>();
   const done: number[] = [];
-  try {
-    parents = await parentsOf(scope);
-    console.log(`parents: ${parents.map((p) => `#${p}`).join(" ") || "none"}${scope.kind === "all" ? " (all)" : ""}`);
-    for (const p of parents) {
-      await reconcile(p);
-      done.push(p);
+  let failure: { error: unknown } | undefined;
+  const attempt = async (p: number) => {
+    if (tried.has(p)) return;
+    tried.add(p);
+    await reconcile(p);
+    done.push(p);
+  };
+  // What fails for a dropped run's parent, or for this run's own, does not keep the others waiting: the run fails at the
+  // end. The rate limit stops it at once, as ever.
+  const apart = async (work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (e) {
+      if (isRateLimited(e)) throw e;
+      if (failure) console.log(`::error::${String(e instanceof Error ? e.message : e).replace(/\s+/g, " ")}`);
+      failure ??= { error: e };
     }
-    summary([`### Epic`, "", `${name}: ${scope.why}`, "", `作り直した親：${done.map((p) => `#${p}`).join(" ") || "なし"}`]);
-  } catch (e) {
-    if (!isRateLimited(e)) throw e;
-    // The rate limit ran out: stop here and end without failing. The next 10-minute run works out every parent (#91).
-    const left = parents ? parents.filter((p) => !done.includes(p)) : undefined;
-    const what = left ? left.map((p) => `#${p}`).join(" ") : `作り直す親を決められなかった（${scope.why}）`;
-    console.log(`::warning::API の上限に当たったので、作り直しを止めた。終えなかった親：${what}。次の 10 分ごとの補いで作り直す`);
-    console.log(String(e instanceof Error ? e.message : e));
+  };
+  const report = (stopped: string[] = []) =>
     summary([
       `### Epic`,
       "",
       `${name}: ${scope.why}`,
       "",
-      `作り直した親：${done.map((p) => `#${p}`).join(" ") || "なし"}`,
-      "",
-      `**API の上限に当たったので止めた。** 終えなかった親：${what}。次の 10 分ごとの補いで作り直します。`,
+      `作り直した親：${numbers(done)}`,
+      ...(picked.length > 0 ? ["", `押し出された実行から拾った親：${numbers(picked)}`] : []),
+      ...(swept ? ["", "押し出された、すべての親の見直しも拾いました。"] : []),
+      ...stopped,
     ]);
+  try {
+    own = await parentsOf(scope);
+    console.log(`parents: ${own.map((p) => `#${p}`).join(" ") || "none"}${scope.kind === "all" ? " (all)" : ""}`);
+    const dropped = await droppedRuns();
+    // This run's own parents, those of the dropped runs, then the rest of a dropped sweep. When its own are all of them
+    // (or all with an open pull request), the dropped ones among them go first: someone may wait for them.
+    const wide = scope.kind === "all" || scope.kind === "open-pulls";
+    if (dropped && wide) {
+      picked = await parentsOfDropped(dropped, scope);
+      for (const p of picked) if (own.includes(p)) await apart(() => attempt(p));
+    }
+    await apart(async () => {
+      for (const p of own!) await attempt(p);
+    });
+    if (dropped) {
+      if (!wide) picked = await parentsOfDropped(dropped, scope);
+      const late: number[] = [];
+      const absorb = async (parents: number[]) => {
+        for (const p of parents) {
+          if (tried.has(p)) continue;
+          if (inTime()) await apart(() => attempt(p));
+          else late.push(p);
+        }
+      };
+      await absorb(picked);
+      if (dropped.sweep === "due" && scope.kind !== "all" && inTime()) {
+        swept = true;
+        await apart(async () => absorb(rotate(await allParents(), Number(process.env.GITHUB_RUN_NUMBER) || 0)));
+      }
+      if (late.length > 0) {
+        const text = `時間が足りないので、押し出された実行の親を作り直さなかった：${numbers(late)}。次の 10 分ごとの補いで作り直す`;
+        warnDropped(text);
+        summary(["", text]);
+      }
+      absorbed = true;
+    }
+    report();
+  } catch (e) {
+    if (!isRateLimited(e)) throw e;
+    // The rate limit ran out: stop here and end without failing. The next 10-minute run works out every parent (#91).
+    const what = own ? numbers([...new Set([...own, ...picked])].filter((p) => !done.includes(p))) : `作り直す親を決められなかった（${scope.why}）`;
+    console.log(`::warning::API の上限に当たったので、作り直しを止めた。終えなかった親：${what}。次の 10 分ごとの補いで作り直す`);
+    console.log(String(e instanceof Error ? e.message : e));
+    report(["", `**API の上限に当たったので止めた。** 終えなかった親：${what}。次の 10 分ごとの補いで作り直します。`]);
   }
+  if (failure) throw failure.error;
 }
 
 try {

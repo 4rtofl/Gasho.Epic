@@ -77,14 +77,29 @@
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を、新しい main の上に作り直す（進めるものが変わらない Draft は head を残す。#1566）
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
-#   すでにある Issue を手でつないだときは、これで拾う。待つ間に取り消された実行や、API の上限で止まった実行の残りも、
-#   これで拾う。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
+#   すでにある Issue を手でつないだときは、これで拾う。API の上限や時間で止まった実行の残りも、これで拾う（待つ間に押し出された
+#   実行の親は、次に動いた実行が先に拾う。下の「押し出された実行」）。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
 #   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
 #   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
 #   成功で終わったどの実行のあとにも動く（#966）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
 # - epic/<n> の PR にレビューが付いた・外された（pull_request_review。自動レビューの答えも）、`hold` を付け外しした・人が
 #   `review:auto`・`review:human` を付け外しした（pull_request）。親 n を作り直す
+#
+# 押し出された実行（#1695。中身は scripts/epic/dropped.ts）。job epic は 1 つずつ動き、待てる実行は 1 つだけで、あとから来た実行が
+# 待っている実行を押し出して取り消す。そこで、動き出した実行は、前に動いた実行が見たあとに取り消された実行を調べ、その親も作り直す：
+# - どの親のための実行かは、実行の名前（下の run-name）で読む。PR のきっかけの実行は、名前でなく、GitHub が付けるブランチで読む
+# - 順番は、自分のきっかけの親、押し出された親（レビューと PR のラベルのものが先）、残り。同じ親は 1 回だけ。自分がすべての親の
+#   見直しか main が進んだ実行なら、押し出された親を先にする
+# - 押し出された「すべての親の見直し」は、前の見直しが終わってから 30 分たっているときだけ、残りとして拾う。見直しは 4〜7 分
+#   かかり、いつも拾うと、どの実行も長くなって Approve の実行を待たせるため
+# - 押し出された「main が進んだ」は、Draft でない PR の親だけを作り直す（Draft は、上の決まりで head を残すため）
+# - 拾った分は、main.ts が動き出して 7 分半を過ぎたら新しく始めない（timeout-minutes の 10 分に収める）。残りはログ（警告）と
+#   Summary に出し、10 分ごとの補いに任せる
+# - 手で取り消した実行と、timeout-minutes で止まった実行（GitHub は cancelled にする）も、同じに拾う。見分けるには実行ごとに
+#   API を呼ぶことになり、作り直しは何度しても同じになるため
+# - 押し出された実行を読めないときは、警告を出し、自分の親だけを作り直す。次の実行が、その分までさかのぼって拾う
+# - 拾った親の作り直しに失敗しても、自分の親と残りの親は作り直し、実行は最後に失敗で終わる
 #
 # どの実行も、使った API の回数と残りの回数を、ログと job の Summary に出す。API の上限（403・429 の rate limit）に
 # 当たったら、その時点で作り直しを止め、終えなかった親をログ（警告）と Summary に出して、成功で終える。
@@ -103,8 +118,31 @@
 # Commit statuses が無い）。それまでの Actions のトークン（GITHUB_TOKEN）の上限は、このリポジトリの全部のワークフローで
 # 分け合い、それを使い切ると、bot が全部の親の作り直しを止めていたため（#963）。作れないとき（App の権限が足りない・
 # secret が無い）は、落ちずに warning を出し、GITHUB_TOKEN で書く（job の permissions の statuses: write は、その戻り先）。
-# ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる
+# ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる。
+# 押し出された実行を読むトークン（RUNS_TOKEN。#1695）だけは、いつも GITHUB_TOKEN（actions: read）。どちらの App にも Actions の
+# 権限が無いため。呼ぶのは 1 回の実行でふだん 2 回、多くて 7 回
 name: Epic
+
+# 実行の名前は、どの親（または Issue）のための実行かを、あとの実行が読むためのもの（#1695。scripts/epic/dropped.ts の
+# parseRunName。形を変えるときは、そちらも変える）。だれでも書ける文字列（題・本文・fork のブランチの名前）は入れない。epic/ の
+# ブランチは、このリポジトリに push できる人だけが作れる。読む側も、決まった形の番号と、知っているリポジトリだけを受け付ける。
+# - Epic issue <リポジトリ>#<番号>：Issue と、その親  - Epic epic/<n>・Epic parent <n>：親 n
+# - Epic main：main が進んだ  - Epic all：すべての親の見直し  - Epic other：どの親のためでもない
+# ほかのワークフローの github.event.workflow_run.name も、この名前になる。この workflow かどうかは github.event.workflow.name で見る
+run-name: >-
+  Epic ${{
+  (github.event_name == 'push' && 'main') ||
+  (github.event_name == 'workflow_dispatch' && ((github.event.inputs.issue && format('parent {0}', github.event.inputs.issue)) || 'all')) ||
+  (github.event_name == 'issues' && format('issue Gasho.Epic#{0}', github.event.issue.number)) ||
+  (github.event_name == 'repository_dispatch' && format('issue {0}#{1}', github.event.client_payload.repo, github.event.client_payload.number)) ||
+  (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+  github.event.workflow_run.head_repository.full_name == github.repository &&
+  startsWith(github.event.workflow_run.head_branch, 'epic/') && github.event.workflow_run.head_branch) ||
+  ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') &&
+  github.event.pull_request.head.repo.full_name == github.repository &&
+  startsWith(github.event.pull_request.head.ref, 'epic/') && github.event.pull_request.head.ref) ||
+  'other'
+  }}
 
 on:
   repository_dispatch:
@@ -177,7 +215,8 @@ jobs:
           (github.event_name != 'pull_request' || github.event.label.name == 'hold' ||
             ((github.event.label.name == 'review:auto' || github.event.label.name == 'review:human') &&
               github.event.sender.type != 'Bot'))))
-    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。取り消された実行の親は、10 分ごとの補いが拾う
+    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。押し出されて取り消された実行の親は、次に動いた実行が
+    # 拾う（#1695。冒頭の「押し出された実行」）
     concurrency:
       group: epic
       cancel-in-progress: false
@@ -185,6 +224,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # 押し出された実行の一覧を読む（RUNS_TOKEN。#1695）。どちらの App にも Actions の権限が無い
       statuses: write # epic-acceptance を付ける（STATUS_TOKEN の App のトークンを作れなかったときの GITHUB_TOKEN のため）
     outputs:
       # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
@@ -253,7 +293,9 @@ jobs:
           permission-statuses: write
       - if: steps.statuses.outcome != 'success'
         run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、epic-acceptance を GITHUB_TOKEN で書く（#965。App の権限（Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
-      - id: epic
+      # この step と、下の 2 つの step の名前は、次の実行が scripts/epic/dropped.ts で読む（#1695）
+      - name: 親を作り直す
+        id: epic
         run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -262,8 +304,16 @@ jobs:
           # Summary の「### API」に出す、STATUS_TOKEN の名前
           STATUS_TOKEN_NAME: ${{ steps.statuses.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
+          RUNS_TOKEN: ${{ github.token }}
           # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
           EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
+      # 次の実行に、この実行が何をしたかを残す（#1695）。上の step が親の失敗で落ちたときも残す
+      - name: 押し出された実行の分まで終えた
+        if: ${{ !cancelled() && steps.epic.outputs.absorbed == 'true' }}
+        run: echo "押し出された実行を読み、その親を作り直した。次の実行は、この実行のあとに取り消されたものだけを拾う"
+      - name: 押し出された見直しを拾った
+        if: ${{ !cancelled() && steps.epic.outputs.swept == 'true' }}
+        run: echo "押し出された、すべての親の見直しを拾った"
 
   # review:auto の Epic の PR を、Claude で軽くレビューする（#215・#216。中身は scripts/epic/review.ts）。答えは PR にレビューの
   # コメントで書くだけで、ラベルや epic-acceptance は、答えのレビューで動く次の epic が変える。
