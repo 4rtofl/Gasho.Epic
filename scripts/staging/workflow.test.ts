@@ -154,7 +154,7 @@ describe("a draft again while its build runs", () => {
 describe("the job pull-request of Staging", () => {
   const after = (conclusion: string, over: object = {}) => ({
     event_name: "workflow_run",
-    event: { workflow_run: { name: "Staging build", event: "pull_request", conclusion, pull_requests: [{ number: 700 }], ...over } },
+    event: { workflow: { name: "Staging build" }, workflow_run: { event: "pull_request", conclusion, pull_requests: [{ number: 700 }] }, ...over },
   });
   const runsAfter = (g: unknown) => Boolean(evaluate(jobIf(staging, "pull-request").replaceAll("pull_requests[0]", "pull_requests?.[0]"), g));
 
@@ -166,7 +166,25 @@ describe("the job pull-request of Staging", () => {
   });
   it("runs by hand, and not after Epic or for a run with no pull request, as before", () => {
     assert.equal(runsAfter({ event_name: "workflow_dispatch", event: { inputs: { pr: "7" } } }), true);
-    assert.equal(runsAfter(after("success", { name: "Epic" })), false);
-    assert.equal(runsAfter(after("success", { pull_requests: [] })), false);
+    assert.equal(runsAfter(after("success", { workflow: { name: "Epic" } })), false);
+    assert.equal(runsAfter(after("success", { workflow_run: { event: "pull_request", conclusion: "success", pull_requests: [] } })), false);
+  });
+});
+
+describe("which workflow Staging runs after", () => {
+  it("goes by the workflow's own name, never by the run's: a run-name changes that one (#1695)", () => {
+    assert.doesNotMatch(staging.replace(/^\s*#.*$/gm, ""), /workflow_run\.name/);
+    // The jobs after Epic (approved, remind), with the run named otherwise.
+    const epic = (event: string, conclusion: string) => ({
+      event_name: "workflow_run",
+      event: { workflow: { name: "Epic" }, workflow_run: { name: "Epic #1695", event, conclusion } },
+    });
+    const runsJob = (job: string, g: unknown) => Boolean(evaluate(jobIf(staging, job), g));
+    assert.equal(runsJob("approved", epic("issues", "success")), true);
+    assert.equal(runsJob("approved", epic("issues", "cancelled")), false);
+    assert.equal(runsJob("remind", epic("workflow_dispatch", "success")), true);
+    assert.equal(runsJob("remind", epic("issues", "success")), false);
+    const build = { event_name: "workflow_run", event: { workflow: { name: "Staging build" }, workflow_run: { name: "Epic", event: "workflow_dispatch", conclusion: "success" } } };
+    for (const job of ["approved", "remind"]) assert.equal(runsJob(job, build), false, job);
   });
 });
