@@ -2097,6 +2097,58 @@ describe("the runs that newer ones dropped (#1695)", () => {
     assert.doesNotMatch(r.output, /swept/, "its name says it is a sweep");
   });
 
+  describe("a sweep of every parent is bounded and starts at another parent each time (#1706)", () => {
+    const parents = [70, 73, 75, 80];
+    const sweep = (extra: Record<string, string>, runs: object[] = [], over: Route = allRoute(parents)) => run("workflow_dispatch", RUN_ALL, withRuns(runs, over), { ...RUN_ENV, ...extra });
+    /** Answers a parent after ms, so that the time runs out while the sweep is at it. */
+    const slow = (n: number, ms: number): Route => (req, path, body) => {
+      if (path === `${EPIC}/issues/${n}`) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      return allRoute(parents)(req, path, body);
+    };
+
+    it("condition 1: past its time it starts no other parent, ends well, and says which it did not start, in the log and the summary", async () => {
+      // 900 is at #70 of the four; the time (5 s) runs out while #73 is worked out
+      const r = await sweep({ EPIC_ABSORB_MS: "5000" }, [], slow(73, 6000));
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [70, 73]);
+      assert.match(r.stdout, /::warning title=すべての親の見直し::時間が足りないので、途中で止めた。始めなかった親：#75 #80。/);
+      assert.match(r.summary, /始めなかった親：#75 #80。/);
+      assert.match(r.summary, /作り直した親：#70 #73\n/);
+      assert.match(r.output, /^absorbed=true$/m);
+    });
+    it("condition 1: it is bounded without the list of the runs too", async () => {
+      const r = await run("workflow_dispatch", RUN_ALL, allRoute(parents), { EPIC_ABSORB_MS: "0" });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), []);
+      assert.match(r.stdout, /始めなかった親：#70 #73 #75 #80。/);
+    });
+    it("condition 1: a dropped run's parent it did not start is among those, said once", async () => {
+      const r = await sweep({ EPIC_ABSORB_MS: "0" }, [dropped(101, "Epic epic/75", 12)]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /始めなかった親：#75 #70 #73 #80。/);
+      assert.doesNotMatch(r.stdout, /押し出された実行の親を作り直さなかった/);
+    });
+    it("condition 2: the run's number says which parent it starts at", async () => {
+      for (const [number, order] of [["901", [73, 75, 80, 70]], ["902", [75, 80, 70, 73]]] as const) {
+        const r = await sweep({ GITHUB_RUN_NUMBER: number });
+        assert.equal(r.code, 0, r.stderr);
+        assert.deepEqual(worked(r), order);
+        assert.doesNotMatch(r.stdout, /始めなかった親/);
+      }
+    });
+    it("condition 3: the parents of the dropped runs go first all the same, wherever it starts", async () => {
+      const r = await sweep({ GITHUB_RUN_NUMBER: "903" }, [dropped(101, "Epic epic/75", 12), review(102, 70, 10)]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [70, 75, 80, 73]);
+    });
+    it("condition 4: a run for one parent works its own out whatever the time", async () => {
+      const r = await run("workflow_dispatch", { inputs: { issue: "73" } }, withRuns([]), { ...RUN_ENV, EPIC_ABSORB_MS: "0" });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [73]);
+      assert.doesNotMatch(r.stdout, /::warning/);
+    });
+  });
+
   it("main moved in a dropped run: the parents whose pull request is out of draft are worked out, the drafts keep their head (#1566)", async () => {
     const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic main", 10, { event: "push" })], allRoute([], [74, 75], [76])), RUN_ENV);
     assert.equal(r.code, 0, r.stderr);

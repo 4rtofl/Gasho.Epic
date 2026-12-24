@@ -77,6 +77,8 @@
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を、新しい main の上に作り直す（進めるものが変わらない Draft は head を残す。#1566）
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
+#   始める親は実行の番号でずらし、main.ts が動き出して 7 分半を過ぎたら新しい親を始めずに成功で終わる（timeout-minutes の 10 分に
+#   収める。始めなかった親は、警告と Summary に出す。#1706）。
 #   すでにある Issue を手でつないだときは、これで拾う。API の上限や時間で止まった実行の残りも、これで拾う（待つ間に押し出された
 #   実行の親は、次に動いた実行が先に拾う。下の「押し出された実行」）。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
 #   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
