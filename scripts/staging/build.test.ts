@@ -33,7 +33,10 @@ interface Built {
   log: string;
   /** The tarball's files, unpacked. */
   bundle: string;
-  /** What npm was called with, one call a line: the folder, the arguments, and NODE_AUTH_TOKEN when it had one. */
+  /**
+   * What npm was called with, one call a line: the folder, the arguments, and that it had NODE_AUTH_TOKEN, or cargo's
+   * settings of the release profile, when it had.
+   */
   npm: string[];
 }
 
@@ -90,7 +93,7 @@ for (const [file, text] of [["catalog/catalog.json", "{}"], ["git-v2.0.0/git-2.0
     join(bin, "npm"),
     `#!/bin/sh
 here=$(basename "$PWD")
-echo "$here: $*\${NODE_AUTH_TOKEN:+ (with a token)}" >>"${calls}"
+echo "$here: $*\${NODE_AUTH_TOKEN:+ (with a token)}\${CARGO_PROFILE_RELEASE_LTO:+ (lto)}\${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:+ (codegen-units)}" >>"${calls}"
 if [ -n "${npmFails}" ] && [ "$here" = Gasho.Plugins ]; then case "$*" in "${npmFails}"*) exit 1 ;; esac; fi
 exit 0
 `,
@@ -126,6 +129,12 @@ describe("build.sh", () => {
       assert.ok(plugins.includes("Gasho.Plugins: run build"), plugins.join("\n"));
     });
   }
+
+  it("builds the components as a release does, without the lighter profile CI builds the programs with", () => {
+    const b = build({ env: { CARGO_PROFILE_RELEASE_LTO: "false", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" } });
+    assert.equal(b.status, 0, b.log);
+    assert.ok(b.npm.includes("Gasho.Plugins: run build"), b.npm.join("\n"));
+  });
 
   it("puts gasho-plugin-host, which runs the plugins' hub parts, beside gasho-hub", () => {
     const b = build();
