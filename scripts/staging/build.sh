@@ -109,7 +109,9 @@ plugins_problem() {
     echo "Gasho.Plugins のコミット $plugins_short の依存を入れられませんでした"
     return
   fi
-  if ! (cd "$plugins_dir" && npm run build >&2); then
+  # The components are built as the releases build them: without the lighter release profile that staging-build.yml sets
+  # for the programs of Gasho.Daemon and Gasho.Hub.
+  if ! (cd "$plugins_dir" && env -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS npm run build >&2); then
     echo "Gasho.Plugins のコミット $plugins_short のビルドに失敗しました"
     return
   fi
