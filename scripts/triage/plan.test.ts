@@ -66,6 +66,25 @@ describe("the issue forms", () => {
   }
 });
 
+describe("the repositories of change.yml", () => {
+  const text = readFileSync(new URL("../../.github/ISSUE_TEMPLATE/change.yml", import.meta.url), "utf8");
+  const block = text.slice(text.indexOf("    id: repos\n")).split(/\n  - type:/)[0];
+  const options = [...block.matchAll(/^        - (.+)$/gm)].map((m) => m[1]);
+  it("has no plugin-sdk (#1703)", () => {
+    assert.ok(options.includes("Gasho.Web（画面・gasho-web・E2E）"), options.join("\n"));
+    assert.doesNotMatch(text, /plugin-sdk/);
+  });
+  it("triages an issue written with the option of before as one written with today's", () => {
+    // As GitHub writes the answer to a dropdown with several options picked: with commas between them.
+    const body = (web: string) =>
+      form({ 背景: "b", やりたいこと: "c", 変更の大きさ: SIZE.Feature, "UI/UX の変更": "なし", 関わりそうなリポジトリ: `Gasho.Hub（gasho-hub・protocol）, ${web}`, "守ること・対象外": "_No response_" });
+    const before = buildPlan(issue({ body: body("Gasho.Web（画面・gasho-web・plugin-sdk・E2E）") }), { kind: "opened" });
+    assert.deepEqual(before.labels, ["bump:minor", "beta"]);
+    assert.deepEqual(before.unreadable, []);
+    assert.deepEqual(before, buildPlan(issue({ body: body("Gasho.Web（画面・gasho-web・E2E）") }), { kind: "opened" }));
+  });
+});
+
 describe("readDeclaration", () => {
   it("reads the options of the forms", () => {
     assert.deepEqual(readDeclaration(change(SIZE.Feature, "あり（画面の見た目や操作が変わる）")), { size: "Feature", ui: true });

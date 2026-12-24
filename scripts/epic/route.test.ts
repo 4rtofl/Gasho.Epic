@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { THRESHOLD } from "./rules.ts";
-import { fileKind, fileLines, newDependencies, route, schemaBreaks, vanishedExports, type PullFile, type RouteInput, type SubPull } from "./route.ts";
+import { HARD, SCORE, THRESHOLD } from "./rules.ts";
+import { fileKind, fileLines, newDependencies, route, schemaBreaks, type PullFile, type RouteInput, type SubPull } from "./route.ts";
 
 // ---- Small fixtures: a file of a sub PR, as GitHub lists it ----
 
@@ -80,7 +80,7 @@ describe("the examples of #215", () => {
     assert.equal(r.total, 2);
   });
 
-  it("#96 Remote Control Shell: H8 sends it to a person (and it has 13 points besides)", () => {
+  it("#96 Remote Control Shell: H8 sends it to a person (and it has 12 points besides)", () => {
     const r = route(
       input({
         pulls: [
@@ -119,8 +119,8 @@ describe("the examples of #215", () => {
     );
     assert.equal(r.route, "human");
     assert.deepEqual(ids(r.hard), ["H8"]);
-    assert.deepEqual(points(r), { S1: 3, S2: 2, S5: 1, S6: 1, S7: 1, S9: 1, S10: 1, S11: 1, S17: 1, S18: 1 });
-    assert.equal(r.total, 13);
+    assert.deepEqual(points(r), { S1: 3, S2: 2, S5: 1, S7: 1, S9: 1, S10: 1, S11: 1, S17: 1, S18: 1 });
+    assert.equal(r.total, 12);
   });
 
   it("#121 hooks の DB: H3 sends it to a person", () => {
@@ -143,9 +143,10 @@ describe("the examples of #215", () => {
     assert.deepEqual(points(r), { S7: 1, S18: 1 });
   });
 
-  it("#203 Just Chat: no hard rule, but 10 points (5 or more) send it to a person", () => {
-    // #215 counted 11: its trial counted `std::fs::remove_dir` in a #[test] hunk of chat.rs as S12. The rules count
-    // a hunk with #[test] as tests, so it is 10 here. The route is the same.
+  it("#203 Just Chat: no hard rule, but 9 points (5 or more) send it to a person", () => {
+    // #215 counted 11: its trial counted `std::fs::remove_dir` in a #[test] hunk of chat.rs as S12, and there was S6
+    // (the TypeScript SDK, gone with #1702). The rules count a hunk with #[test] as tests, so it is 9 here. The route is
+    // the same.
     const r = route(
       input({
         pulls: [
@@ -177,8 +178,8 @@ describe("the examples of #215", () => {
     const chat = r.score.find((s) => s.id === "S12");
     assert.equal(chat, undefined);
     assert.deepEqual(ids(r.hard), []);
-    assert.deepEqual(points(r), { S1: 2, S2: 2, S5: 1, S6: 1, S7: 1, S9: 1, S17: 1, S18: 1 });
-    assert.equal(r.total, 10);
+    assert.deepEqual(points(r), { S1: 2, S2: 2, S5: 1, S7: 1, S9: 1, S17: 1, S18: 1 });
+    assert.equal(r.total, 9);
     assert.equal(r.route, "human");
   });
 
@@ -379,11 +380,16 @@ describe("route", () => {
     assert.equal(points(route(input({ pulls: [pull("Gasho.Web", 1, [g])] }))).S5, 1);
   });
 
-  it("tells plugin-sdk losing an exported name (H5) from only gaining (S6)", () => {
-    const lost: PullFile = { filename: "packages/plugin-sdk/src/exports.js", additions: 0, deletions: 1, patch: '@@ -1 +1 @@\n-  "useNow",' };
-    assert.deepEqual(ids(route(input({ pulls: [pull("Gasho.Web", 1, [lost])] })).hard), ["H5"]);
-    const gained: PullFile = { filename: "packages/plugin-sdk/src/exports.js", additions: 1, deletions: 0, patch: '@@ -1 +1 @@\n+  "useLater",' };
-    assert.equal(points(route(input({ pulls: [pull("Gasho.Web", 1, [gained])] }))).S6, 1);
+  // H5 and S6 looked at the names of the TypeScript SDK, which is gone (#1702). Their numbers are not used again.
+  it("has no H5 and no S6: a change of what was the SDK counts as any other file of Gasho.Web", () => {
+    const patch = '@@ -1,2 +1 @@\n-  "useNow",\n-  "useThen",\n+  "useLater",';
+    const at = (filename: string) => route(input({ pulls: [pull("Gasho.Web", 1, [{ filename, additions: 1, deletions: 2, patch }])] }));
+    const sdk = at("packages/plugin-sdk/src/exports.js");
+    assert.deepEqual([...ids(sdk.hard), ...ids(sdk.score)].filter((id) => id === "H5" || id === "S6"), []);
+    const other = at("packages/other/src/exports.js");
+    assert.deepEqual(ids(sdk.hard), ids(other.hard));
+    assert.deepEqual(points(sdk), points(other));
+    for (const rule of [...HARD, ...SCORE]) assert.ok(rule.id !== "H5" && rule.id !== "S6", rule.id);
   });
 
   it("goes to a person at the threshold and stays automatic below it", () => {
@@ -492,16 +498,7 @@ describe("schemaBreaks", () => {
   });
 });
 
-describe("vanishedExports and newDependencies", () => {
-  it("finds the names plugin-sdk no longer exports", () => {
-    assert.deepEqual(vanishedExports(["export function useNow() {"], ["export function useNow(at: Date) {"]), []);
-    assert.deepEqual(vanishedExports(["export interface PageProps {"], []), ["PageProps"]);
-    assert.deepEqual(vanishedExports(['  "useNow",'], ['  "useLater",']), ["useNow"]);
-    assert.deepEqual(vanishedExports(["export type { A, B as C } from './x';"], ["export type { A } from './x';"]), ["C"]);
-    // A member of an interface is not an exported name.
-    assert.deepEqual(vanishedExports(["  title: string;"], []), []);
-  });
-
+describe("newDependencies", () => {
   it("counts a new dependency, not a new version of one there already is", () => {
     assert.deepEqual(newDependencies("apps/web/package.json", ['    "react": "^19.0.0",'], ['    "react": "^19.1.0",']), []);
     assert.deepEqual(newDependencies("apps/web/package.json", [], ['    "@xterm/xterm": "^5.5.0",', '    "version": "1.2.0",']), ["@xterm/xterm"]);
