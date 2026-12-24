@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment, parseApprovedState } from "./approved.ts";
+import { MAIN_STEP } from "./dropped.ts";
 import { contentComment, contentKeyOf, diffKey } from "./content.ts";
 import { reviewKey } from "./lane.ts";
 import { PAIR_EXEMPT_REPOS, parsePairState } from "./pair.ts";
@@ -1990,5 +1991,169 @@ describe("main.ts", () => {
     const r = await run("issues", { action: "reopened", issue: { ...issue(73), parent_issue_url: null } }, () => ({ status: 403, body: { message: "Resource not accessible by integration" } }));
     assert.notEqual(r.code, 0);
     assert.match(r.stdout, /Gasho Epic App: 1 API request\(s\)/);
+  });
+});
+
+describe("the runs that newer ones dropped (#1695)", () => {
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const RUNS = `${EPIC}/actions/workflows/epic.yml/runs?`;
+  /** What epic.yml gives the step: the token to read the runs, and which run this is. */
+  const RUN_ENV = { RUNS_TOKEN: "runs", GITHUB_RUN_ID: "900", GITHUB_RUN_NUMBER: "900" };
+  const dropped = (id: number, title: string, minutes: number, over: object = {}) => ({
+    id,
+    run_number: id,
+    event: "repository_dispatch",
+    status: "completed",
+    conclusion: "cancelled",
+    created_at: ago(minutes + 0.3),
+    updated_at: ago(minutes),
+    display_title: title,
+    head_branch: "main",
+    head_repository: { full_name: "4rtofl/Gasho.Epic" },
+    ...over,
+  });
+  /** The run before, which read the runs 20 minutes ago. */
+  const LAST = dropped(100, "Epic epic/1", 18, { conclusion: "success", created_at: ago(25) });
+  /** The API with the runs (oldest first), over the route for the rest. */
+  const withRuns = (runs: object[], rest: Route = unhandled): Route => (req, path, body) => {
+    if (path.startsWith(RUNS)) return { body: { workflow_runs: [LAST, ...runs].reverse() } };
+    if (path.startsWith(`${EPIC}/actions/runs/100/jobs`)) return { body: { jobs: [{ name: "epic", steps: [{ name: MAIN_STEP, conclusion: "success", started_at: ago(20) }] }] } };
+    const m = /^\/repos\/4rtofl\/Gasho\.Hub\/issues\/(\d+)\/parent$/.exec(path);
+    // Gasho.Hub#5 and #6 are under #80, #7 under #70, and the others under none
+    if (m) return ["5", "6", "7"].includes(m[1]) ? { body: { number: m[1] === "7" ? 70 : 80, repository_url: "https://api.github.com/repos/4rtofl/Gasho.Epic" } } : { status: 404, body: { message: "Not Found" } };
+    if (/^\/repos\/4rtofl\/Gasho\.Epic\/issues\/\d+\/parent$/.test(path)) return { status: 404, body: { message: "Not Found" } };
+    return rest(req, path, body);
+  };
+  const ci = (parent: number) => ({ workflow_run: { head_branch: `epic/${parent}`, head_sha: "c".repeat(40) } });
+  /** The parents worked out, in order. */
+  const worked = (r: { asked: string[] }) => r.asked.map((a) => /^GET \/repos\/4rtofl\/Gasho\.Epic\/issues\/(\d+)$/.exec(a)?.[1]).filter((n) => n !== undefined).map(Number);
+  const review = (id: number, parent: number, minutes: number) => dropped(id, "the title of the pull request", minutes, { event: "pull_request_review", head_branch: `epic/${parent}` });
+  const allRoute = (parents: number[], drafts: number[] = [], ready: number[] = []): Route => (req, path, body) => {
+    if (path.startsWith(`${EPIC}/issues?state=open`)) return { body: parents.map((n) => issue(n, ["bump:patch"], 1)) };
+    if (path.startsWith(`${EPIC}/pulls?state=open&base=main`)) return { body: [...drafts.map((n) => ({ n, draft: true })), ...ready.map((n) => ({ n, draft: false }))].map(({ n, draft }) => ({ draft, head: { ref: `epic/${n}`, repo: { full_name: "4rtofl/Gasho.Epic" } } })) };
+    return unhandled(req, path, body);
+  };
+  const SWEEP = (id: number, minutes: number, over: object = {}) => dropped(id, "Epic all", minutes, { event: "workflow_dispatch", ...over });
+  const RUN_ALL = { inputs: { issue: "" } };
+
+  it("condition 1: parent A's run was dropped and parent B's goes: A is worked out after B", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic issue Gasho.Hub#5", 10)]), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 80]);
+    assert.match(r.summary, /押し出された実行から拾った親：#80/);
+    assert.match(r.output, /^absorbed=true$/m);
+    assert.match(r.stdout, /GITHUB_TOKEN \(runs\): 2 API request/);
+  });
+
+  it("condition 2: a parent of many dropped runs, or of this run too, is worked out once", async () => {
+    const runs = [dropped(101, "Epic issue Gasho.Hub#5", 12), dropped(102, "Epic epic/80", 11), dropped(103, "Epic issue Gasho.Hub#6", 10), dropped(104, "Epic issue Gasho.Hub#5", 9), dropped(105, "Epic epic/73", 8)];
+    const r = await run("workflow_run", ci(73), withRuns(runs), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 80]);
+    assert.equal(r.asked.filter((a) => a.endsWith("/Gasho.Hub/issues/5/parent")).length, 1);
+  });
+
+  it("condition 3: what the run before could read is not worked out again", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([dropped(99, "Epic epic/70", 22), dropped(101, "Epic epic/80", 10)]), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 80]);
+  });
+
+  it("condition 4: the run of an approval was dropped: its parent is worked out, before the other dropped ones", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic epic/80", 12), review(102, 998, 10)]), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 998, 80]);
+  });
+
+  it("condition 5: a dropped sweep of every parent is taken on when the last is long ago: this run's parent, the dropped ones, the rest", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([SWEEP(101, 12), dropped(102, "Epic epic/80", 10)], allRoute([70, 73, 75, 80])), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r).slice(0, 2), [73, 80]);
+    assert.deepEqual(worked(r).slice(2).sort(), [70, 75]);
+    assert.match(r.output, /^swept=true$/m);
+  });
+
+  it("condition 5: a dropped sweep is left to the next one when the last was less than 30 minutes ago", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([SWEEP(98, 28, { conclusion: "success", created_at: ago(29) }), SWEEP(101, 12)], allRoute([70, 73, 75])), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73]);
+    assert.doesNotMatch(r.output, /swept/);
+    assert.match(r.stdout, /すべての親の見直しは拾わない/);
+  });
+
+  it("condition 5: past its time it starts no more of the dropped, says which are left, and still ends well with its own parent done", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([SWEEP(101, 12), dropped(102, "Epic epic/80", 10)], allRoute([70, 73])), { ...RUN_ENV, EPIC_ABSORB_MS: "0" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73]);
+    assert.match(r.stdout, /時間が足りないので、押し出された実行の親を作り直さなかった：#80/);
+    assert.match(r.summary, /#80/);
+  });
+
+  it("a sweep of every parent takes the dropped ones first, and each parent once", async () => {
+    const r = await run("workflow_dispatch", RUN_ALL, withRuns([review(101, 80, 10), SWEEP(102, 9)], allRoute([70, 73, 80])), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [80, 70, 73]);
+    assert.match(r.stdout, /parents: #70 #73 #80 \(all\)\n/);
+    assert.doesNotMatch(r.output, /swept/, "its name says it is a sweep");
+  });
+
+  it("main moved in a dropped run: the parents whose pull request is out of draft are worked out, the drafts keep their head (#1566)", async () => {
+    const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic main", 10, { event: "push" })], allRoute([], [74, 75], [76])), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 76]);
+  });
+
+  it("condition 6: when the runs cannot be read, it says so, works out its own parent only and ends well", async () => {
+    for (const reply of [{ status: 403, body: { message: "Resource not accessible by integration" } }, { ...rateLimited }, { status: 502, body: "" }, { body: { nothing: true } }] as Reply[]) {
+      const r = await run("workflow_run", ci(73), (req, path, body) => (path.startsWith(RUNS) ? reply : withRuns([])(req, path, body)), RUN_ENV);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [73]);
+      assert.match(r.stdout, /::warning title=押し出された実行::/);
+      assert.doesNotMatch(r.output, /absorbed/, "the next run goes further back");
+    }
+  });
+
+  it("condition 7: a run whose name has not the form is left alone", async () => {
+    const names = ["sub-issue-changed", "Epic issue Chusai#5", "Epic epic/70; x", "Epic issue Gasho.Hub#5\nEpic all", "Epic other"];
+    const r = await run("workflow_run", ci(73), withRuns([...names, "Epic epic/80"].map((n, i) => dropped(101 + i, n, 10))), RUN_ENV);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(worked(r), [73, 80]);
+    assert.ok(!r.asked.some((a) => a.includes("/parent")), r.asked.join("\n"));
+  });
+
+  describe("a parent that fails", () => {
+    const failing = (n: number, reply: Reply): Route => (req, path, body) => (path === `${EPIC}/issues/${n}` ? reply : allRoute([70, 73, 80])(req, path, body));
+    const broken: Reply = { status: 500, body: { message: "boom" } };
+    const runs = [review(101, 80, 12), dropped(102, "Epic epic/70", 10)];
+    it("a dropped one: this run's own and the other dropped ones are done, and the run fails as it would have", async () => {
+      const r = await run("workflow_run", ci(73), withRuns(runs, failing(80, broken)), RUN_ENV);
+      assert.notEqual(r.code, 0);
+      assert.deepEqual(worked(r), [73, 80, 70]);
+      assert.match(r.output, /^absorbed=true$/m);
+    });
+    it("this run's own: the dropped ones are done all the same, and the run fails", async () => {
+      const r = await run("workflow_run", ci(73), withRuns(runs, failing(73, broken)), RUN_ENV);
+      assert.notEqual(r.code, 0);
+      assert.deepEqual(worked(r), [73, 80, 70]);
+      assert.match(r.output, /^absorbed=true$/m);
+    });
+    it("a dropped one in a sweep of every parent: the sweep goes on to the parents after it, and the run fails", async () => {
+      const r = await run("workflow_dispatch", RUN_ALL, withRuns([review(101, 80, 12)], failing(80, broken)), RUN_ENV);
+      assert.notEqual(r.code, 0);
+      assert.deepEqual(worked(r), [80, 70, 73]);
+    });
+    it("the rate limit at a dropped one: it stops there, says what is left, and ends well", async () => {
+      const r = await run("workflow_run", ci(73), withRuns(runs, failing(80, rateLimited)), RUN_ENV);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [73, 80]);
+      assert.match(r.stdout, /終えなかった親：#80 #70。/);
+    });
+    it("the parent of a dropped sub-issue that cannot be looked up is left to the next sweep, with a warning", async () => {
+      const base = withRuns([dropped(101, "Epic issue Gasho.Hub#5", 12), dropped(102, "Epic issue Gasho.Hub#7", 10)]);
+      const r = await run("workflow_run", ci(73), (req, path, body) => (path.endsWith("/Gasho.Hub/issues/5/parent") ? broken : base(req, path, body)), RUN_ENV);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(worked(r), [73, 70]);
+      assert.match(r.stdout, /::warning title=押し出された実行::.*Gasho\.Hub#5/);
+    });
   });
 });
