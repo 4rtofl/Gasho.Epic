@@ -49,7 +49,11 @@ export interface HardRule {
   allKinds?: boolean;
 }
 
-/** A. Any one of these, and a person reviews. H1, H4, H5, H10, H11, H12 and H13 are worked out in route.ts (H13 in main.ts). */
+/**
+ * A. Any one of these, and a person reviews. H1, H4, H10, H11, H12 and H13 are worked out in route.ts (H13 in main.ts).
+ * There is no H5: it was of the plugins' TypeScript SDK, gone with #1702. Its number is not used again, for the pull
+ * requests before say it.
+ */
 export const HARD: HardRule[] = [
   {
     id: "H2",
@@ -122,9 +126,6 @@ export const PROTOCOL: PathRule[] = [
 ];
 export const PROTOCOL_SCHEMA = { repo: "Gasho.Daemon", path: "protocol/schema/protocol.schema.json" };
 
-/** H5 and S6: the names plugin-sdk exports. */
-export const PLUGIN_SDK: PathRule[] = [{ repo: "Gasho.Web", path: /^packages\/plugin-sdk\/src\// }];
-
 export interface ScoreRule {
   id: string;
   label: string;
@@ -133,7 +134,7 @@ export interface ScoreRule {
   added?: RegExp[];
 }
 
-/** B. Points; each counts once. S1–S6, S10, S16 and S18 are worked out in route.ts with the numbers below. */
+/** B. Points; each counts once. S1–S5, S10, S16 and S18 are worked out in route.ts with the numbers below. There is no S6, as no H5. */
 export const SCORE: ScoreRule[] = [
   {
     id: "S7",
@@ -189,9 +190,8 @@ export const REPOS = { two: 1, threeOrMore: 2 };
 export const UNRELEASED_ONLY = -2;
 /** S4: more than this many product lines in released repositories, and tests less than this share of them. */
 export const FEW_TESTS = { over: 200, share: 0.15, points: 1 };
-/** S5, S6: the protocol or plugin-sdk only gained names. */
+/** S5: the protocol only gained names. */
 export const PROTOCOL_ADDED = 1;
-export const SDK_ADDED = 1;
 /** S10: a new dependency (raising the version of one there already is counts 0). */
 export const NEW_DEPENDENCY = 1;
 export const DEPENDENCY_FILES = /(^|\/)(package\.json|Cargo\.toml|go\.mod|build\.gradle(\.kts)?|libs\.versions\.toml)$/;

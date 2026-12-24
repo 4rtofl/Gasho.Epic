@@ -20,7 +20,6 @@ import {
   ISSUE_TYPE,
   NEW_DEPENDENCY,
   NOT_AN_APP,
-  PLUGIN_SDK,
   PROTOCOL,
   PROTOCOL_ADDED,
   PROTOCOL_SCHEMA,
@@ -28,7 +27,6 @@ import {
   RUST_TEST,
   RUST_TEST_MODULE,
   SCORE,
-  SDK_ADDED,
   SIZE,
   THRESHOLD,
   UNRELEASED_ONLY,
@@ -168,7 +166,7 @@ export function fileLines(file: PullFile): FileLines {
   return { kind, product: Math.max(0, changed - test), test, added, removed };
 }
 
-// ---- The protocol (H4, S5) and plugin-sdk (H5, S6) ----
+// ---- The protocol (H4, S5) ----
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 const isObject = (v: unknown): v is { [k: string]: Json } => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -256,25 +254,6 @@ export function vanishedNames(removed: string[], added: string[]): string[] {
   return [...new Set(removed.flatMap(namesIn))].filter((n) => !kept.has(n)).sort();
 }
 
-/** The names a line of plugin-sdk exports: a declaration, an entry of SDK_EXPORTS, a name in `export { … }`. */
-function exportedNames(line: string): string[] {
-  const decl = /^\s*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)/.exec(line);
-  if (decl) return [decl[1]];
-  const quoted = /^\s*"([A-Za-z_$][\w$]*)",?\s*$/.exec(line);
-  if (quoted) return [quoted[1]];
-  const listed = /^\s*(?:export\s+)?(?:type\s+)?\{?\s*([A-Za-z_$][\w$]*(?:\s+as\s+[A-Za-z_$][\w$]*)?(?:\s*,\s*(?:type\s+)?[A-Za-z_$][\w$]*(?:\s+as\s+[A-Za-z_$][\w$]*)?)*)\s*,?\s*\}?\s*(?:from\s+["'][^"']*["'])?;?\s*$/.exec(line);
-  if (listed && (line.includes("export") || /,\s*$/.test(line) || /^\s*[A-Za-z_$][\w$]*\s*$/.test(line))) {
-    return listed[1].split(",").map((s) => s.trim().replace(/^type\s+/, "").split(/\s+as\s+/).at(-1)!).filter(Boolean);
-  }
-  return [];
-}
-
-/** The names plugin-sdk exported before and no longer does (H5). */
-export function vanishedExports(removed: string[], added: string[]): string[] {
-  const now = new Set(added.flatMap(exportedNames));
-  return [...new Set(removed.flatMap(exportedNames))].filter((n) => !now.has(n)).sort();
-}
-
 // ---- New dependencies (S10) ----
 
 const MANIFEST_KEYS = new Set(
@@ -342,7 +321,6 @@ export function route(input: RouteInput): Routing {
   const touched = new Set<string>();
   const protocolFiles: { repo: string; path: string; lines: FileLines }[] = [];
   const schemaChanges: { before?: string; after?: string; where: string }[] = [];
-  let sdk: { added: string[]; removed: string[]; touched: boolean } = { added: [], removed: [], touched: false };
 
   for (const pull of input.pulls) {
     for (const file of pull.files) {
@@ -387,11 +365,6 @@ export function route(input: RouteInput): Routing {
         protocolFiles.push({ repo, path, lines });
         if (repo === PROTOCOL_SCHEMA.repo && path === PROTOCOL_SCHEMA.path) schemaChanges.push({ ...pull.schema, where: `${here}（#${pull.number}）` });
       }
-      if (matches(PLUGIN_SDK, repo, path)) {
-        sdk.touched = true;
-        sdk.added.push(...lines.added);
-        sdk.removed.push(...lines.removed);
-      }
     }
   }
 
@@ -418,12 +391,6 @@ export function route(input: RouteInput): Routing {
     }
     if (gone.length > 0) for (const g of gone) hard.add("H4", "protocol から名前が消えた・型が変わった", g);
     else score.add("S5", "protocol に足しただけ", where(protocolFiles[0].repo, protocolFiles[0].path), PROTOCOL_ADDED);
-  }
-  // H5 / S6
-  if (sdk.touched) {
-    const gone = vanishedExports(sdk.removed, sdk.added);
-    if (gone.length > 0) hard.add("H5", "plugin-sdk の公開名が消えた", gone.slice(0, 3).join("・"));
-    else if (sdk.added.length > 0) score.add("S6", "plugin-sdk に足しただけ", undefined, SDK_ADDED);
   }
 
   // S1–S4: the size, in released repositories (with a release tag) and in the others.

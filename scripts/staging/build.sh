@@ -4,16 +4,20 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Builds what an Epic pull request's stage runs (#614, #623): gasho-daemon (with its mock agents), gasho-hub and gasho-web
-# with the screen, and the plugins (#760), from the commits the pull request's submodules point to, and packs them into
-# one tarball for R2 (pr/<number>/<sha>/bundle.tar.gz). infra/staging/container/entrypoint.sh unpacks it.
+# Builds what an Epic pull request's stage runs (#614, #623): gasho-daemon (with its mock agents), gasho-hub (with
+# gasho-plugin-host) and gasho-web with the screen, and the plugins (#760), from the commits the pull request's submodules
+# point to, and packs them into one tarball for R2 (pr/<number>/<sha>/bundle.tar.gz).
+# infra/staging/container/entrypoint.sh unpacks it.
 #
 #   scripts/staging/build.sh <out folder> [<pr> <sha>]
 #
 # Each repository builds itself with its own scripts/native.ts, as its release does (Gasho.Daemon: musl, linked
 # statically; Gasho.Hub and Gasho.Web: Go with CGO off), so that a change to how one builds needs no change here.
-# Needs: the submodules Gasho.Daemon, Gasho.Hub, Gasho.Web and Gasho.Plugins checked out; cargo and rustup (Gasho.Daemon's
-# rust-toolchain.toml), musl-tools, Go (Gasho.Hub's and Gasho.Web's go/go.mod) and Node 24.
+# gasho-plugin-host, which runs the plugins' hub parts beside gasho-hub, is built from the pull request's Gasho.Daemon, by
+# Gasho.Hub's scripts/plugin-host.ts (#1703).
+# Needs: the submodules Gasho.Daemon, Gasho.Hub, Gasho.Web and Gasho.Plugins checked out; cargo and rustup (which puts in
+# the Rust that Gasho.Daemon's and Gasho.Plugins' rust-toolchain.toml say), musl-tools, Go (Gasho.Hub's and Gasho.Web's
+# go/go.mod) and Node 24.
 #
 # The plugins are what Gasho.Plugins' `node scripts/release.ts pack` writes (4rtofl/Gasho.Plugins#327), as its releases
 # hold them: the container's gh answers gasho-hub's `gh release download` with them. Without them (a commit before
@@ -24,23 +28,17 @@
 # sources before they are built, without committing it: run by hand, that change stays in them. The build fails when a
 # version cannot be decided or written, or when a built program says another one.
 #
-# No secret is used: the CI job that runs this runs the pull request's code. The one token is a read-only one for
-# Gasho.Plugins' dependencies (the SDK is a private package of GitHub Packages), and only plugins-deps.sh sees it: CI runs
-# that in a step of its own before this, and here NODE_AUTH_TOKEN (to build by hand) is taken out of the environment at
-# the start and given to plugins-deps.sh alone.
+# No secret and no token is used: the CI job that runs this runs the pull request's code.
 #
 # The tarball:
 #   daemon/gasho-daemon, daemon/gasho-terminal-host, daemon/claude-plugin/
-#   hub/gasho-hub
+#   hub/gasho-hub, hub/gasho-plugin-host
 #   web/gasho-web, web/web/ (the screen)
 #   plugins/catalog/catalog.json, plugins/<id>-v<version>/<id>-<version>.tgz (plugins/<release>/<file>), or
 #     plugins/.unavailable (why there is none)
 #   manifest.json  {pr, sha, commits: {Gasho.Daemon, Gasho.Hub, Gasho.Web, Gasho.Plugins},
 #                   versions: {Gasho.Daemon, Gasho.Hub, Gasho.Web}, plugins: true/false, builtAt}
 set -euo pipefail
-
-plugin_token=${NODE_AUTH_TOKEN:-}
-unset NODE_AUTH_TOKEN
 
 out=${1:?usage: build.sh <out folder> [<pr> <sha>]}
 pr=${2:-0}
@@ -50,7 +48,8 @@ platform=linux-x64
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+host=$(mktemp -d)
+trap 'rm -rf "$stage" "$host"' EXIT
 
 commit() { git -C "$root/$1" rev-parse HEAD 2>/dev/null || echo unknown; }
 
@@ -77,9 +76,10 @@ check Gasho.Daemon "$stage/daemon/gasho-daemon"
 echo "::endgroup::"
 
 echo "::group::Gasho.Hub"
-(cd "$root/Gasho.Hub" && node scripts/native.ts "$platform")
+(cd "$root/Gasho.Hub" && node scripts/plugin-host.ts build "$platform" "$root/Gasho.Daemon" "$host" \
+  && GASHO_PLUGIN_HOST="$host/gasho-plugin-host" node scripts/native.ts "$platform")
 mkdir -p "$stage/hub"
-cp "$root/Gasho.Hub/native/$platform/gasho-hub" "$stage/hub/"
+cp "$root/Gasho.Hub/native/$platform/gasho-hub" "$root/Gasho.Hub/native/$platform/gasho-plugin-host" "$stage/hub/"
 check Gasho.Hub "$stage/hub/gasho-hub"
 echo "::endgroup::"
 
@@ -95,20 +95,6 @@ echo "::group::Gasho.Plugins"
 # Each says why there are no plugins, or nothing. None of them stops the build.
 plugins_dir="$root/Gasho.Plugins"
 plugins_short=$(commit Gasho.Plugins | cut -c1-7)
-plugin_deps() {
-  [ -f "$plugins_dir/node_modules/.gasho-staging-deps" ] && return
-  # CI installs them in a step before this one (staging-build.yml), and gives this no token.
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then
-    echo "Gasho.Plugins の依存を入れられませんでした（GitHub Packages の SDK を読めないなど。手順「Gasho.Plugins の依存」のログを見てください）"
-    return
-  fi
-  if [ -z "$plugin_token" ]; then
-    echo "Gasho.Plugins の依存を入れられませんでした（SDK を読むトークン NODE_AUTH_TOKEN がありません）"
-    return
-  fi
-  NODE_AUTH_TOKEN=$plugin_token "$root/scripts/staging/plugins-deps.sh" >&2 \
-    || echo "Gasho.Plugins の依存を入れられませんでした（GitHub Packages の SDK を読めないなど。ログを見てください）"
-}
 plugins_problem() {
   if [ ! -f "$plugins_dir/package.json" ]; then
     echo "Gasho.Plugins の submodule がありません"
@@ -119,14 +105,11 @@ plugins_problem() {
     echo "Gasho.Plugins のコミット $plugins_short に pack がありません（4rtofl/Gasho.Plugins#327 より前）"
     return
   fi
-  local deps
-  deps=$(plugin_deps)
-  if [ -n "$deps" ]; then
-    echo "$deps"
+  if ! (cd "$plugins_dir" && npm ci --no-audit --no-fund >&2); then
+    echo "Gasho.Plugins のコミット $plugins_short の依存を入れられませんでした"
     return
   fi
-  # The dependencies' scripts run here, with no token.
-  if ! (cd "$plugins_dir" && npm rebuild >&2 && npm run build >&2); then
+  if ! (cd "$plugins_dir" && npm run build >&2); then
     echo "Gasho.Plugins のコミット $plugins_short のビルドに失敗しました"
     return
   fi

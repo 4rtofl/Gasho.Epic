@@ -20,7 +20,6 @@ SPDX-License-Identifier: MPL-2.0
 | H2 自動化の仕組みそのもの | Gasho.Epic の `scripts/`・`.github/`・`infra/`・`versions.json`、各リポジトリの `sub-pr-auto-merge.yml`・`epic-notify.yml` |
 | H3 DB のスキーマ・migration | Hub `go/internal/{migrations,hubdb}` |
 | H4 protocol から名前が消えた・型が変わった | Daemon の `protocol.schema.json` を sub PR の前後で比べる |
-| H5 plugin-sdk の公開名が消えた | Web `packages/plugin-sdk/src` の export・`SDK_EXPORTS` |
 | H6 自己更新・インストーラー・リリース | `selfupdate`・`install`・`release`・`latest` など、`infra/install/`、`scripts/release*`、Daemon `daemon/src/install.rs` |
 | H7 接続の認証・接続元の制限 | Hub `go/internal/{auth,origins,netallow}`、Web `go/internal/netallow` |
 | H8 遠隔からファイル・シェルに届く経路 | Daemon `daemon/src/{media,files,folders,shells,terminal}`・`terminal-host/src`、Hub `go/internal/{media,files}`、Web `go/internal/files`、Plugins `remote-control-shell/src/daemon` |
@@ -36,13 +35,14 @@ SPDX-License-Identifier: MPL-2.0
 | S2 触ったリリース済みのリポジトリの数 | 2 つ +1／3 つ以上 +2 |
 | S3 リリースの無いリポジトリだけを触った | −2 |
 | S4 試験が少ない（本体が 200 行を超え、試験が本体の 15% 未満） | +1 |
-| S5 protocol に足しただけ／S6 plugin-sdk に足しただけ | 各 +1 |
+| S5 protocol に足しただけ | +1 |
 | S7 セッションの中核（Daemon `daemon/src/{launch,managed,sessions,hibernate,asleep,screen,daemon}`、Hub `go/internal/{relay,ws,store}`） | +1 |
 | S8 保存される設定／S9 リリース済みの画面（Web `apps/web/src`、Plugins `*/src/web`） | 各 +1 |
 | S10 依存の新規追加／S11 プロセスの起動／S12 ファイルの削除・上書き／S13 `unsafe`・FFI／S14 HTML に入る経路／S15 受け口の追加 | 各 +1 |
 | S16 workflow の変更（H10 でないもの）／S17 権限・資格情報の語 | 各 +1 |
 | S18 親の Issue type が Feature | +1 |
 
+- H5 と S6 は欠番です。プラグインの TypeScript の SDK を見る規則で、SDK と一緒に消しました（[#1702](https://github.com/4rtofl/Gasho.Epic/issues/1702)）。前の PR のコメントが番号で指しているので、詰めず、使い直しません
 - 同じ指標は 1 回だけ数えます。行数と語は本体のファイル（試験・lock・生成物・文書を除く）の、足した行だけで見ます
 - Issue の本文・コメント・差分の中身は、人のレビューに回す材料にだけ使い、自動に下げる材料には使いません
 - 振り分けは head が変わったときだけやり直します。結果は本文の節「レビューの振り分け」とラベルに出ます

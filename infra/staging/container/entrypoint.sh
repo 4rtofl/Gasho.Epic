@@ -23,13 +23,8 @@
 # - The plugins (#760) are those of the pull request's Gasho.Plugins, in the build (plugins/). gasho-hub reads the
 #   catalog and the plugins' files with `gh release download`: the stage's gh (/usr/local/lib/gasho-staging/gh,
 #   GASHO_GH_BIN) answers it from /opt/gasho/plugins, and says any other gh command does not reach GitHub. gasho-daemon is
-#   given the same gh, so cloning from GitHub and a plugin's ctx.github say so too. A plugin's daemon part runs with the
-#   image's node.
-# - node is read once in the background at the start (#824): the whole of /usr/local/bin/node, then node -e 0. A
-#   plugin's daemon part has 10 seconds to start before gasho-daemon gives it up (Gasho.Daemon's plugin_host.rs, READY),
-#   and a container just woken reads its first node (about 120 MB) from a disk that has not read it yet, on 1/16 of a
-#   vCPU: so the first plugin put in after a wake did not make it in time. Nothing waits for it, and it failing stops
-#   nothing: a `staging: node …` line says how long it took, or that it failed.
+#   given the same gh, so cloning from GitHub and what a plugin asks of gh say so too. Their parts are components:
+#   gasho-daemon runs the daemon part, and gasho-plugin-host, beside gasho-hub, the hub part. The image has no Node.js.
 # - Every start is new: the disk does not outlive a sleep. The daemon puts its sample conversations again.
 #
 # Environment (the Durable Object passes them): GASHO_STAGING_PR, GASHO_STAGING_SHA, GASHO_STAGING_ORIGIN (the
@@ -45,16 +40,6 @@ mkdir -p "$HOME/work" "$XDG_RUNTIME_DIR" /opt/gasho
 chmod 700 "$XDG_RUNTIME_DIR"
 
 log() { echo "staging: $*"; }
-
-# ---- node, read once in the background ----
-warm_node() {
-  local start=${EPOCHREALTIME/./} ok=0 us
-  cat /usr/local/bin/node >/dev/null && /usr/local/bin/node -e 0 && ok=1
-  us=$(( ${EPOCHREALTIME/./} - start ))
-  local took="$(( us / 1000000 )).$(printf '%02d' $(( us / 10000 % 100 )))s"
-  if [ "$ok" = 1 ]; then log "node read in $took"; else log "could not read node ($took): a plugin's daemon part may be slow to start"; fi
-}
-warm_node &
 
 # ---- The build ----
 if [ -f /bundle/bundle.tar.gz ]; then
@@ -135,8 +120,7 @@ caddy run --config /tmp/Caddyfile --adapter caddyfile &
 caddy=$!
 log "ready: PR #$GASHO_STAGING_PR on :8080"
 
-# One of the four stopping stops the container: the Durable Object starts it again on the next request. Only those four:
-# the reading of node is a job too, and it ending must not stop the stage.
+# One of the four stopping stops the container: the Durable Object starts it again on the next request.
 trap 'kill $(jobs -p) 2>/dev/null; exit 0' TERM INT
 wait -n "$hub" "$web" "$daemon" "$caddy" || true
 log "a process stopped"

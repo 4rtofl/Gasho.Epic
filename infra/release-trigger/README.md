@@ -12,7 +12,7 @@ GitHub Actions のワークフローを、決まった時刻に動かす Cloudfl
 
 - Gasho.Daemon の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
 - Gasho.Hub の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
-- Gasho.Web の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。画面（gasho-web）と、プラグインの SDK（`@4rtofl/gasho-plugin-sdk`、4rtofl/Gasho.Epic#98）を公開する
+- Gasho.Web の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。画面（gasho-web）を公開する
 - Gasho.Plugins の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。版の上がったプラグインと catalog.json を公開する
 - Gasho.GPUI の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
 - Gasho.Senju の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。ほかの Release の5分あと（毎時 5・20・35・50 分）に、別の Cron で動かす（4rtofl/Gasho.Epic#822。下の「[Gasho.Senju と Gasho.Installer の Release](#gashosenju-と-gashoinstaller-の-release)」）
@@ -31,7 +31,7 @@ Gasho.Daemon の `release.yml` は、4rtofl/Gasho.Daemon#23（PR は 4rtofl/Gash
 
 ### Gasho の Release は無い
 
-Gasho（モノレポ）からは、もう何も公開しない。最後まで残っていたプラグインの SDK の公開も Gasho.Web に移り（4rtofl/Gasho.Epic#98）、Gasho の `release.yml` は消した。Gasho の E2E と、GashoPlugins の E2E も、この Worker からは起動しない。ポリレポに移ったあとの Gasho には App を入れないためである。
+Gasho（モノレポ）からは、もう何も公開しない（Gasho の `release.yml` は、4rtofl/Gasho.Epic#98 で消した）。Gasho の E2E と、GashoPlugins の E2E も、この Worker からは起動しない。ポリレポに移ったあとの Gasho には App を入れないためである。
 
 ### ワークフローを足す
 
