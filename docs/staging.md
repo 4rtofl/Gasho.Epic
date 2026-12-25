@@ -6,11 +6,11 @@ SPDX-License-Identifier: MPL-2.0
 
 # 検証ステージ
 
-UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウザーで触って確かめる場です。CF の Workers・Durable Objects・Containers・R2 で動きます。中身は [`infra/staging/`](../infra/staging/)（入口の Worker・受付の DO・枠のコンテナ）、[`scripts/staging/`](../scripts/staging/)（判定とビルド）、[`staging-build.yml`](../.github/workflows/staging-build.yml)・[`staging.yml`](../.github/workflows/staging.yml)・[`staging-deploy.yml`](../.github/workflows/staging-deploy.yml) です。作りと手元での試し方は [infra/staging/README.md](../infra/staging/README.md) にあります。
+Epic の PR の画面を、マージの前にブラウザーで触って確かめる場です。[#1742](https://github.com/4rtofl/Gasho.Epic/issues/1742) で消します。CF の Workers・Durable Objects・Containers・R2 で動きます。中身は [`infra/staging/`](../infra/staging/)（入口の Worker・受付の DO・枠のコンテナ）、[`scripts/staging/`](../scripts/staging/)（判定とビルド）、[`staging-build.yml`](../.github/workflows/staging-build.yml)・[`staging.yml`](../.github/workflows/staging.yml)・[`staging-deploy.yml`](../.github/workflows/staging-deploy.yml) です。作りと手元での試し方は [infra/staging/README.md](../infra/staging/README.md) にあります。
 
 ## 対象ときっかけ
 
-- 対象：親の Issue に `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR です。Draft が外れて最初のビルドが終わると、bot がラベル `staging` を付けます。人は `staging` を付けてほかの Epic の PR も対象にでき、`staging:skip` を付けて外せます
+- 対象：ラベル `staging` を付けた Epic の PR です。`staging:skip` を付けると外せます。親の Issue に前から `ui-ux` があり、Gasho.Web・Gasho.Hub・Gasho.Daemon・Gasho.Plugins のどれかに sub-issue がある Epic の PR には、Draft が外れて最初のビルドが終わると、bot が `staging` を付けます。新しい Issue には `ui-ux` が付かない（[#1741](https://github.com/4rtofl/Gasho.Epic/issues/1741)）ので、上げたいときは人が `staging` を付けます
 - Draft が外れたとき・head が変わったとき：Staging build が、鍵なしで、PR の submodule が指すコミット（マージ前の sub PR の head も）から daemon・hub・web とプラグインをビルドし、main の Staging が R2 に置いて受付に知らせ、head にステータス `staging`（Details がステージ）を付けます。bot が、ステージの URL と上がっているコミットを PR に 1 つのコメントで書き、上げ直すと書き換えます
 - `staging` の付いていない Draft の PR を開いた・push したとき：何も動かしません（[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）。Draft は上げず、上がっている PR には必ず `staging` が付いているので、破棄するものもありません。Draft を外す・PR を閉じる・人が `staging` や `staging:skip` を付け外しすると、Draft でも判定が動きます
 - 判定を飛ばした Staging build は、同じ PR の動いているビルドを取り消さず、そのあとの Staging も動きません
@@ -21,14 +21,14 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 
 ## Discord への知らせ
 
-`review:ui-ux` の PR について、Discord のチャンネルに Webhook で知らせます（[`scripts/staging/discord.ts`](../scripts/staging/discord.ts)）。送ったことは bot のコメントの隠し行に残し、送れなかったときは次の回に送り直します。メンションするのは下の人だけです。
+`review:human` の PR について、Discord のチャンネルに Webhook で知らせます（[`scripts/staging/discord.ts`](../scripts/staging/discord.ts)）。送ったことは bot のコメントの隠し行に残し、送れなかったときは次の回に送り直します。メンションするのは下の人だけです。
 
-- **はじめて上がったとき**（破棄のあとにまた上がったときも）：「レビューをお願いします」と、今レビューを頼まれている人と bot が選んだ人のうち、今の中身にまだ Approve していない人をメンションします
-- **Request changes のあとに直しが入ったとき**：Request changes が残っている Org の人に「もう一度レビューをお願いします」と、変わった sub PR を送ります。中身が変わり、ステージに上がっているものが今の中身を持つときだけで、1 つの Request changes に 1 回です
+- **はじめて上がったとき**（破棄のあとにまた上がったときも）：「レビューをお願いします」と、今レビューを頼まれている人のうち、今の中身にまだ Approve していない人をメンションします
+- **Request changes のあとに直しが入ったとき**：Request changes が残っている人に「もう一度レビューをお願いします」と、変わった sub PR を送ります。中身が変わり、ステージに上がっているものが今の中身を持つときだけで、1 つの Request changes に 1 回です
 - **24 時間レビューが無いとき**：今もレビューを頼まれていて、最後の知らせのあとにレビューを出していない人に、24 時間ごとに送ります。知らせのあとに頼まれた人には、次の回にすぐ送ります
 - **Approve のあと止まったとき**：Approve の要る Epic の PR（[`scripts/lib/epic-approval.ts`](../scripts/lib/epic-approval.ts) の `approvalNeeded`）が、今の中身の Approve から 1 時間たってもマージされないと、@4rna-y にだけ、止まっている訳（`epic-acceptance` の説明）を知らせ、24 時間ごとに知らせ直します。ステージに上がっているかは問いません。承認の時刻は、Epic の bot が本文に書く隠し行 `gasho-epic-approved`（[`scripts/epic/approved.ts`](../scripts/epic/approved.ts)）で見ます
 
-破棄された PR、`review:ui-ux` か `staging` の無い PR、`staging:skip` の PR、Approve がそろった PR には、はじめの 3 つを送りません。2 つめ以降は、Epic の 10 分ごとの見直しのあとに Staging の job `remind` が見ます。Webhook の URL と Discord のユーザー ID は、Actions のログに出しません。
+破棄された PR、`review:human` か `staging` の無い PR、`staging:skip` の PR、Approve がそろった PR には、はじめの 3 つを送りません。2 つめ以降は、Epic の 10 分ごとの見直しのあとに Staging の job `remind` が見ます。Webhook の URL と Discord のユーザー ID は、Actions のログに出しません。
 
 ## 開き方
 

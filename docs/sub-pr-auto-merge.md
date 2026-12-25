@@ -27,7 +27,7 @@ GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジト�
 
 承認の要る Epic の sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません。main に承認済みのものしか無いので、15 分ごとのリリースに承認前の中身が出ません。
 
-- 承認の要る Epic は、親の Issue が `bump:minor`・`bump:major`（`bump:*` が無いものも）か `ui-ux` のものです。`ui-ux` でも、sub-issue がすべて Gasho.GPUI・Gasho.Installer・Gasho.Senju のどれかにある親は、`bump:*` で決めます。判定は [`scripts/lib/epic-approval.ts`](../scripts/lib/epic-approval.ts) の 1 か所にあり、Epic の bot も同じものを使います
+- 承認の要る Epic は、親の Issue が `bump:minor`・`bump:major`（`bump:*` が無いものも）のものです（[#1741](https://github.com/4rtofl/Gasho.Epic/issues/1741)）。判定は [`scripts/lib/epic-approval.ts`](../scripts/lib/epic-approval.ts) の 1 か所にあり、Epic の bot も同じものを使います
 - `.ael/` の下のファイルを変える sub PR は、親の `bump:*` によらず、承認の要る Epic の sub PR と同じに待ちます（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)。[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)）。bot は、開いた PR の変えたファイルを読みます（Gasho.Epic の PR では、上のファイルを見るため）。変えたファイルが 1000 を超えて読み切れないときも、`.ael/` を変えるとみます。待つのはその sub PR だけで、同じ親のほかの sub PR は待ちません。判定（`changesAel`）も `scripts/lib/epic-approval.ts` にあり、Epic の bot も同じものを使います
 - bot は、PR が動くたびに、PR の head にステータス `epic-approved` を付けます
   - 承認の要る Epic の sub PR と、`.ael/` を変える sub PR：pending（「Epic の PR #N の承認を待つ」）。自動マージを有効にしません
