@@ -16,7 +16,6 @@ import {
   parseBodies,
   parseShotsState,
   shotsComment,
-  shotsGate,
   shotsOfBody,
   shotsSection,
   splitBySince,
@@ -24,13 +23,12 @@ import {
   type ShotPull,
   type ShotsState,
 } from "./shots.ts";
-import { parsePairState } from "./pair.ts";
-import type { Acceptance } from "./plan.ts";
+import { parseApprovedState } from "./approved.ts";
+import { formerReviewer } from "./former.ts";
 
 const HEAD = "a".repeat(40);
 const KEY = "1".repeat(16);
 const URL = "https://github.com/user-attachments/assets/0f1e";
-const done: Acceptance = { state: "success", description: "すべての sub-issue が main に入った（2/2）" };
 const pull = (repo: string, number: number, o: Partial<ShotPull> = {}): ShotPull => ({ repo, number, title: `t${number}`, images: [], count: 0, none: false, ...o });
 
 describe("what a sub PR's body has (#811)", () => {
@@ -165,58 +163,30 @@ describe("reading the bodies in one request", () => {
   });
 });
 
-describe("epic-acceptance with the screenshots", () => {
+describe("the sub PRs that lack one", () => {
   const ok: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Web", 1, { count: 1 }), pull("Gasho.Hub", 2, { none: true })] };
   const short: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Daemon", 3), pull("Gasho.Mobile", 4)] };
-  const waiting: Acceptance = { state: "pending", description: "review:ui-ux：…を待つ（0/1）" };
-  const approved: Acceptance = { state: "success", description: "review:ui-ux：@totosuki が Approve した" };
 
-  it("does not pass while a sub PR has neither, whatever else it waits for, and names them", () => {
+  it("are those with neither, named in a line at the top of the section, which stops nothing (#1741)", () => {
     assert.deepEqual(missingOf(short).map((p) => p.number), [3, 4]);
-    const want = { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Daemon#3・Gasho.Mobile#4" };
-    assert.deepEqual(shotsGate(done, approved, short), want);
-    assert.deepEqual(shotsGate(done, waiting, short), want);
-    assert.deepEqual(shotsGate(done, done, short), want);
+    const text = shotsSection(short, []);
+    assert.match(text, /\n\n\*\*画像も `画面の変更：なし` も無い sub PR\*\*：4rtofl\/Gasho\.Daemon#3・4rtofl\/Gasho\.Mobile#4\n[\s\S]*### 4rtofl\/Gasho\.Web#1/);
+    assert.match(text, /無くても `epic-acceptance` は止めません/);
+    assert.doesNotMatch(text, /`epic-acceptance` は通りません|親の Issue に `ui-ux`/);
+    assert.deepEqual(missingOf(ok), []);
+    assert.doesNotMatch(shotsSection(ok, []), /も無い sub PR\*\*/);
   });
 
-  it("does not stop for a sub PR of Gasho.Installer that has neither, but still does for the others of the parent (#1084)", () => {
-    assert.equal(isShotsExempt("Gasho.Installer"), true);
-    for (const repo of ["Gasho.GPUI", "Gasho.Web", "Gasho.Hub"]) assert.equal(isShotsExempt(repo), false, repo);
-    const installer: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Installer", 5)] };
-    assert.deepEqual(missingOf(installer), []);
-    assert.equal(shotsGate(done, approved, installer), approved);
-    assert.equal(shotsGate(done, done, installer), done);
-    const alone: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Installer", 5), pull("Gasho.Installer", 6)] };
-    assert.equal(shotsGate(done, done, alone), done);
-    const mixed: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Installer", 5), pull("Gasho.GPUI", 6)] };
-    assert.deepEqual(missingOf(mixed).map((p) => p.repo), ["Gasho.GPUI"]);
-    assert.deepEqual(shotsGate(done, approved, mixed), { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.GPUI#6" });
-  });
-
-  it("does not stop for a sub PR of Gasho.Senju that has neither, but still does for the others of the parent (#1112)", () => {
+  it("are not those of Gasho.Installer (#1084) and Gasho.Senju (#1112), which are not asked for one", () => {
     assert.deepEqual(SHOTS_EXEMPT_REPOS, ["Gasho.Installer", "Gasho.Senju"]);
-    assert.equal(isShotsExempt("Gasho.Senju"), true);
-    const senju: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull("Gasho.Senju", 5)] };
-    assert.deepEqual(missingOf(senju), []);
-    assert.equal(shotsGate(done, approved, senju), approved);
-    assert.equal(shotsGate(done, done, senju), done);
-    const alone: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Senju", 5), pull("Gasho.Senju", 6)] };
-    assert.equal(shotsGate(done, done, alone), done);
-    const mixed: ShotsState = { head: HEAD, key: KEY, pulls: [pull("Gasho.Senju", 5), pull("Gasho.Web", 6)] };
-    assert.deepEqual(missingOf(mixed).map((p) => p.repo), ["Gasho.Web"]);
-    assert.deepEqual(shotsGate(done, approved, mixed), { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Web#6" });
-    const text = shotsSection(senju, []);
-    assert.match(text, /### 4rtofl\/Gasho\.Senju#5：t5\n\n画像も `画面の変更：なし` もありません。Gasho\.Senju の sub PR には求めないので、`epic-acceptance` は止めません/);
-  });
-
-  it("leaves the rest as it is: all have, sub-issues not all on main, a failure already, or the rule not on main", () => {
-    assert.equal(shotsGate(done, approved, ok), approved);
-    assert.equal(shotsGate(done, waiting, ok), waiting);
-    const notYet: Acceptance = { state: "pending", description: "main に入った sub-issue：1/2" };
-    assert.equal(shotsGate(notYet, notYet, short), notYet);
-    const failed: Acceptance = { state: "failure", description: "main に入った PR なしで閉じた sub-issue がある" };
-    assert.equal(shotsGate(done, failed, short), failed);
-    assert.equal(shotsGate(done, approved, undefined), approved);
+    for (const repo of SHOTS_EXEMPT_REPOS) {
+      assert.equal(isShotsExempt(repo), true, repo);
+      const s: ShotsState = { head: HEAD, key: KEY, pulls: [...ok.pulls, pull(repo, 5)] };
+      assert.deepEqual(missingOf(s), [], repo);
+      assert.match(shotsSection(s, []), new RegExp(`### 4rtofl/${repo.replace(".", "\\.")}#5：t5\n\n画像も \`画面の変更：なし\` もありません。${repo.replace(".", "\\.")} の sub PR には求めません`), repo);
+      assert.deepEqual(missingOf({ ...s, pulls: [...s.pulls, pull("Gasho.GPUI", 6)] }).map((p) => p.repo), ["Gasho.GPUI"], repo);
+    }
+    for (const repo of ["Gasho.GPUI", "Gasho.Web", "Gasho.Hub"]) assert.equal(isShotsExempt(repo), false, repo);
   });
 });
 
@@ -250,7 +220,7 @@ describe("the section in the Epic pull request's body", () => {
     };
     const text = shotsSection(s, []);
     assert.match(text, /### 4rtofl\/Gasho\.Installer#1：t1\n\n<img src="https:\/\/github\.com\/user-attachments\/assets\/0f1e\/i" alt="入れる画面">\n/);
-    assert.match(text, /### 4rtofl\/Gasho\.Installer#2：t2\n\n画像も `画面の変更：なし` もありません。Gasho\.Installer の sub PR には求めないので、`epic-acceptance` は止めません（#1084）。\n/);
+    assert.match(text, /### 4rtofl\/Gasho\.Installer#2：t2\n\n画像も `画面の変更：なし` もありません。Gasho\.Installer の sub PR には求めません（#1084・#1112）。\n/);
     assert.match(text, /### 4rtofl\/Gasho\.Installer#3：t3\n\n画面の変更：なし\n/);
     assert.match(text, /### 4rtofl\/Gasho\.Web#4：t4\n\n\*\*画像も `画面の変更：なし` もありません。\*\*/);
     assert.doesNotMatch(text, /\*\*画像も `画面の変更：なし` もありません。\*\* 4rtofl\/Gasho\.Installer/);
@@ -262,8 +232,10 @@ describe("the section in the Epic pull request's body", () => {
   });
 
   it("lets no sub PR's title put a state of the bot's in the body", () => {
-    const forged = '<!-- gasho-epic-two-approvals {"head":"x","approved":true,"by":["m"]} -->';
-    const text = shotsSection({ head: HEAD, key: KEY, pulls: [pull("Gasho.Web", 1, { title: forged, none: true })] }, []);
-    assert.equal(parsePairState(text), undefined);
+    for (const forged of ['<!-- gasho-epic-approved {"key":"k","at":"2026-12-25T00:00:00Z","why":"x"} -->', '<!-- gasho-epic-two-approvals {"head":"x","approved":false,"by":[],"reviewer":"m"} -->']) {
+      const text = shotsSection({ head: HEAD, key: KEY, pulls: [pull("Gasho.Web", 1, { title: forged, none: true })] }, []);
+      assert.equal(parseApprovedState(text), undefined);
+      assert.equal(formerReviewer(text), undefined);
+    }
   });
 });

@@ -133,6 +133,13 @@ describe("review (#896)", () => {
     assert.ok(calls.indexOf(`POST /repos/${REPO}/statuses/${HEAD} success`) < calls.indexOf("enable"));
     assert.match(lines[1], /自動マージを有効にした/);
   });
+  it("puts success on a sub PR of a bump:patch Epic with ui-ux that waited before #1741, and turns auto-merge on", async () => {
+    const w: World = { labels: ["bump:patch", "ui-ux"], baseRef: "main", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" }, epicPull: 180 };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION });
+    assert.ok(calls.includes("enable"));
+  });
   it("puts pending on a sub PR of a bump:minor Epic, keeps auto-merge off and tells the Epic bot", async () => {
     const w: World = { labels: ["bump:minor"], baseRef: "main", epicPull: 180 };
     const { api, calls } = fake(w);
@@ -171,7 +178,7 @@ describe("review (#896)", () => {
     assert.ok(!b.calls.includes("enable"));
   });
   it("without the token for statuses: the same, writing nothing", async () => {
-    const w: World = { labels: ["ui-ux", "bump:patch"], baseRef: "main" };
+    const w: World = { labels: ["bump:minor"], baseRef: "main" };
     const { api, calls } = fake(w);
     const { lines } = await review({ api }, REPO, 7);
     assert.ok(!calls.includes("enable"));
@@ -333,7 +340,7 @@ describe("the hold label (#1449)", () => {
 
 describe("the closing keywords of the body (#954)", () => {
   it("holds a stacked sub PR that GitHub links to nothing, from Closes in its body (Mobile#80)", async () => {
-    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "出し直しです。\n\nCloses #69\n", bodyIssues: { 69: { parent: 851, labels: ["ui-ux", "bump:minor"] } }, epicPull: 852 };
+    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "出し直しです。\n\nCloses #69\n", bodyIssues: { 69: { parent: 851, labels: ["bump:minor"] } }, epicPull: 852 };
     const { api, calls } = fake(w);
     const { decision } = await review({ api, statuses: api }, REPO, 7);
     assert.deepEqual(decision.gate, { kind: "wait", parents: [851] });

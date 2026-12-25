@@ -70,7 +70,7 @@ describe("the names of the runs (#1695)", () => {
 });
 
 describe("what dropped.ts reads of a run (#1695)", () => {
-  const job = /^  epic:\n([\s\S]*?)(?=^  [a-z-]+:\n)/m.exec(yaml)![1];
+  const job = /^  epic:\n([\s\S]*)$/m.exec(yaml)![1];
   it("the job epic has the steps by the names it looks for", () => {
     for (const name of [MAIN_STEP, ABSORBED_STEP, SWEPT_STEP]) assert.ok(job.includes(`- name: ${name}\n`), name);
     assert.match(job, new RegExp(`- name: ${MAIN_STEP}\\n        id: epic\\n        run: node scripts/epic/main.ts\\n`));
@@ -91,5 +91,24 @@ describe("what dropped.ts reads of a run (#1695)", () => {
   it("no workflow tells this one by workflow_run.name, which the run-name changes: by event.workflow.name instead", () => {
     const files = readdirSync(new URL("../../.github/workflows/", import.meta.url));
     assert.deepEqual(files.filter((f) => /workflow_run\.name == 'Epic'/.test(file(`.github/workflows/${f}`))), []);
+  });
+});
+
+describe("no automatic review (#1741)", () => {
+  it("no job but epic works on the Epic pull requests, and it hands no review on", () => {
+    const jobs = yaml.slice(yaml.indexOf("\njobs:\n"));
+    assert.deepEqual([...jobs.matchAll(/^  ([a-z-]+):$/gm)].map((m) => m[1]), ["other-pull-request", "epic"]);
+    assert.doesNotMatch(jobs, /auto-review|EPIC_AUTO_REVIEW|EPIC_REVIEW|ANTHROPIC|MEMBERS_TOKEN|outputs:/);
+  });
+  it("review.ts, the lanes and the pairs are gone, with the SDK only they used", () => {
+    const files = readdirSync(new URL("./", import.meta.url));
+    for (const f of ["review.ts", "review-plan.ts", "lane.ts", "route.ts", "rules.ts", "pair.ts"]) assert.ok(!files.includes(f), f);
+    assert.doesNotMatch(file("package.json"), /@anthropic-ai/);
+  });
+  it("no longer runs on the labels a person moved to change the lane, but still on hold", () => {
+    const epic = yaml.slice(yaml.indexOf("\n  epic:\n"));
+    const on = /^    if: ([\s\S]*?)^    runs-on:/m.exec(epic)![1];
+    assert.match(on, /'hold'/);
+    assert.doesNotMatch(on, /review:|ui-ux/);
   });
 });

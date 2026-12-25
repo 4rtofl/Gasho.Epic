@@ -153,11 +153,11 @@ describe("the state in the body", () => {
     assert.deepEqual(parseCarry(old), { head: "h", key: "k", pulls: [], commits: [], unchecked: [], earlier: [] });
   });
 
-  it("goes under 「## submodule」 and before the review's section", () => {
+  it("goes under 「## submodule」 and before the screenshots and the merge", () => {
     const sub: SubIssue = { repo: "Gasho.Plugins", number: 5, title: "x", state: "CLOSED", stateReason: "COMPLETED", defaultBranch: "main", closer: { kind: "pull_request", number: 280, merged: true, baseRefName: "main", mergeCommit: sha("8") } };
     const change = { path: "Gasho.Plugins", repo: "Gasho.Plugins", from: sha("0"), to: sha("8"), pr: 280 };
-    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { lane: { section: "## レビューの振り分け", lane: "human", active: false }, carry: { section: "### 一緒に出るほかの変更", earlier: [] } });
-    assert.match(body, /## submodule[\s\S]*\| Gasho\.Plugins \|[\s\S]*### 一緒に出るほかの変更[\s\S]*## レビューの振り分け[\s\S]*## マージ/);
+    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { shots: { section: "## スクリーンショット" }, carry: { section: "### 一緒に出るほかの変更", earlier: [] } });
+    assert.match(body, /## submodule[\s\S]*\| Gasho\.Plugins \|[\s\S]*### 一緒に出るほかの変更[\s\S]*## スクリーンショット[\s\S]*## マージ/);
   });
 
   it("puts the revert guard's paragraph in the merge section, and nothing about carried work otherwise (#899)", () => {
