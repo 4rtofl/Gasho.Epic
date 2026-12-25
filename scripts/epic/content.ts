@@ -68,8 +68,9 @@ export function sameContent(head: string, key: string | readonly string[], keys:
 // Its Epic pull request points at the heads of the open sub PRs (premerge.ts), which change whenever Chusai takes main
 // into one: a key of the commits would lose every approval then (#743). The key of a sub PR is its diff instead: for each
 // file, its name and status, and the lines it adds and removes, sorted (no context lines, no line numbers). Before the
-// merge it is read from the pull request's files; after it, from the squash merge commit's diff against main. Taking
-// main in without a conflict, or merging, keeps it; resolving a conflict that changes the lines changes it.
+// merge it is read from the pull request's files; one that merges at the head it was read at keeps it, and another is read
+// from the squash merge commit's diff against main (knownOf, #1781). Taking main in without a conflict, or merging, keeps
+// it; resolving a conflict that changes the lines changes it.
 //
 // The diffs are read only once every sub PR is ready. Until then the head keeps the key it was seen with (lastDiffs), so
 // that the commit approved does not lose it (#1781). The other way round, the head points at the top of a stack only, and
@@ -82,19 +83,23 @@ export interface DiffFile {
   status: string;
   additions: number;
   deletions: number;
+  /** The blob after the change. */
+  sha?: string | null;
   patch?: string;
   previous_filename?: string;
 }
 
 /**
- * The key of a diff. A file without a patch (too large, or binary) counts by its name, status and the numbers of lines
- * added and removed.
+ * The key of a diff. A file without a patch (binary, or left out of a large diff) counts by its name, status and blob
+ * (#1781), or by the numbers of lines added and removed when GitHub gives no blob. The numbers do not tell a change: of a
+ * binary file they are 0, and of one left out of a large pull request too, though its merge commit has them. With the
+ * blob, main taking the same file elsewhere changes the key as well.
  */
 export function diffKey(files: DiffFile[]): string {
   const parts = files
     .map((f) => {
       const head = `${f.status} ${f.previous_filename ? `${f.previous_filename} -> ` : ""}${f.filename}`;
-      if (f.patch === undefined) return `${head} +${f.additions} -${f.deletions}`;
+      if (f.patch === undefined) return f.sha ? `${head} ${f.sha}` : `${head} +${f.additions} -${f.deletions}`;
       const lines = f.patch.split("\n").filter((l) => (l.startsWith("+") || l.startsWith("-")) && !l.startsWith("+++") && !l.startsWith("---"));
       return [head, ...lines.sort()].join("\n");
     })
@@ -111,6 +116,12 @@ export interface DiffPull {
   open: boolean;
   /** Empty while the bot has not read the diff at this commit (headsSeen). */
   key: string;
+}
+
+/** A sub PR of the content now, before its key is known. */
+export interface HeldPull extends Omit<DiffPull, "key"> {
+  /** The head a merged one went into main at, when GitHub told. */
+  head?: string;
 }
 
 /** The key of what a parent's sub PRs hold: each sub PR and the key of its diff, whatever commit it is at. */
@@ -172,12 +183,20 @@ function parseState(body: string | null | undefined, name: string): DiffState | 
 }
 
 /**
+ * What the bot knows of a sub PR from before, at the commit it is at now: its diff was read at that commit, or it went into
+ * main at the head it was read at (#1781). That is what was approved, and the merge commit may list it otherwise (diffKey).
+ */
+function knownOf(last: DiffState | undefined, p: HeldPull): DiffPull | undefined {
+  const q = last?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.key !== "" && (q.sha === p.sha || (q.open && !p.open && q.sha === p.head)));
+  return q && { repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: q.key };
+}
+
+/**
  * What the body keeps of a head put there before the sub PRs were ready (#1781): the commit of each sub PR then, with the
  * key of its diff when the bot had read it at that commit, or none. It reads nothing.
  */
-export function headsSeen(last: DiffState | undefined, head: string, pulls: readonly Omit<DiffPull, "key">[]): DiffState {
-  const key = (p: Omit<DiffPull, "key">) => last?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha)?.key ?? "";
-  return { head, pulls: pulls.map((p) => ({ repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: key(p) })) };
+export function headsSeen(last: DiffState | undefined, head: string, pulls: readonly HeldPull[]): DiffState {
+  return { head, pulls: pulls.map((p) => knownOf(last, p) ?? { repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: "" }) };
 }
 
 /** The key of what the sub PRs held, when the bot had read the diff of every one of them. */
@@ -196,8 +215,7 @@ export function changedSince(seen: DiffState, now: readonly DiffPull[]): boolean
   });
 }
 
-/** The sub PRs whose diff is to be read: those whose commit (head or merge commit) is not the one kept, or kept with no key. */
-export function diffsToRead<P extends { repo: string; number: number; sha: string }>(prev: DiffState | undefined, pulls: P[]): { read: P[]; kept: DiffPull[] } {
-  const had = (p: P) => prev?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha && q.key !== "");
-  return { read: pulls.filter((p) => !had(p)), kept: pulls.flatMap((p) => (had(p) ? [had(p)!] : [])) };
+/** The sub PRs whose diff is to be read, and what is known of the others (knownOf). */
+export function diffsToRead(last: DiffState | undefined, pulls: HeldPull[]): { read: HeldPull[]; kept: DiffPull[] } {
+  return { read: pulls.filter((p) => !knownOf(last, p)), kept: pulls.flatMap((p) => knownOf(last, p) ?? []) };
 }

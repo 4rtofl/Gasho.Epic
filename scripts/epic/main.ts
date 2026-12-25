@@ -119,6 +119,7 @@ import {
   type DiffFile,
   type DiffPull,
   type DiffState,
+  type HeldPull,
 } from "./content.ts";
 import {
   EPIC_APPROVED,
@@ -277,8 +278,8 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
           timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
             nodes { ... on ClosedEvent { closer {
               __typename
-              ... on PullRequest { number merged mergedAt baseRefName mergeCommit { oid } }
-              ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName mergeCommit { oid } } } }
+              ... on PullRequest { number merged mergedAt baseRefName headRefOid mergeCommit { oid } }
+              ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName headRefOid mergeCommit { oid } } } }
             } } }
           }
           closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
@@ -298,7 +299,7 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
   const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent });
   return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
-    const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
+    const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined, head: p.headRefOid ?? undefined });
     const openPull = (p: any): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName });
     const sameRepoOpen = (p: any) => p?.state === "OPEN" && p.repository?.name === n.repository.name;
     const linked: OpenPull[] | undefined = n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).filter(sameRepoOpen).map(openPull) : undefined;
@@ -468,7 +469,7 @@ function donePulls(subs: SubIssue[]): OwnPull[] {
   const out: OwnPull[] = [];
   for (const s of subs) {
     const v = classify(s);
-    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit, at: v.at });
+    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit, at: v.at, head: v.head });
   }
   return out;
 }
@@ -792,16 +793,17 @@ async function aelPullsOf(pulls: OpenPull[]): Promise<OpenPull[]> {
 
 /**
  * The key of each sub PR's diff (content.ts diffKey): its files before the merge, the merge commit's after. Kept in the
- * body (last, content.ts lastDiffs) and read again only for a sub PR whose commit changed (#90).
+ * body (last, content.ts lastDiffs) and read again only for a sub PR whose commit changed (#90), and not for one that went
+ * into main at the head it was read at (#1781).
  */
-async function diffsOf(pulls: { repo: string; number: number; sha: string; open: boolean }[], last: DiffState | undefined): Promise<DiffPull[]> {
+async function diffsOf(pulls: HeldPull[], last: DiffState | undefined): Promise<DiffPull[]> {
   const { read, kept } = diffsToRead(last, pulls);
   const got: DiffPull[] = [];
   for (const p of read) {
     const files: DiffFile[] = p.open
       ? await app.all<DiffFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)
       : ((await app.rest<{ files?: DiffFile[] }>("GET", `/repos/${OWNER}/${p.repo}/commits/${p.sha}`)).files ?? []);
-    got.push({ ...p, key: diffKey(files) });
+    got.push({ repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: diffKey(files) });
   }
   return pulls.map((p) => got.find((g) => g.repo === p.repo && g.number === p.number) ?? kept.find((k) => k.repo === p.repo && k.number === p.number)!);
 }
@@ -1111,7 +1113,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const own = ownPulls(subs, pre);
   const ripe = !!open && allReady.state === "success";
   // A parent that waits for an approval holds its sub PRs' diffs (content.ts diffKey, #897), read once they are ready
-  const held = own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open }));
+  const held = own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open, head: p.head }));
   const last = pre && lastDiffs(open?.body);
   const diffs = pre && ripe ? await diffsOf(held, last) : undefined;
   // Another content now than the head was seen with, at the same head: a sub PR under the top of its stack changed, and the
