@@ -14,7 +14,7 @@ Gasho と Gasho Canary は、Gasho.GPUI の同じコミットから組む 2 つ�
 2. Canary に入れる：bot が `beta` を付ける。sub-issue を立てる人が、各 sub-issue に「## Beta 機能」の節を入れる（[sub-issue を立てる](../CONTRIBUTING.md#sub-issue-を立てる)）
    - アプリ（Gasho.GPUI）：Gasho Canary のビルドにだけ入れる。Gasho のビルドには入れない
    - gasho-hub・gasho-daemon：口を足す形で入れる。アプリは、gasho-hub と gasho-daemon が対応しているかを見て使う。gasho-daemon が自分から動きを変える機能（worktree の削除を裏で進めるなど）は、アプリが頼んだときだけ動く。頼まないアプリ（Gasho）では、今までの動きのまま。決まりは 4rtofl/Gasho.Hub の [`docs/compatibility.md`](https://github.com/4rtofl/Gasho.Hub/blob/main/docs/compatibility.md) にある
-   - Gasho.Web には入れない。Gasho.Web は撤退（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）まで新しい機能を足さず、前からある Beta 機能を出したままにしている
+   - Gasho.Web には入れない。Gasho.Web は、撤退の案内を出す最後の版で終わり（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）、新しい機能を足さない。画面は Gasho.GPUI に作る。前からある Beta 機能は、最後の版でも出したままにする
 3. 判定の Issue：`beta` の Issue が Epic の PR のマージで閉じる（main に入り、Gasho Canary に出る）と、bot（[`beta.yml`](../.github/workflows/beta.yml)）が「Beta の判定：<元の題>」の Issue を立てる。本文は、元の Issue へのリンク、仮説、確かめ方、判定の問いのチェックリスト
 4. 判定：Gasho Canary で使って気づいたことをコメントし、相談して、`beta:ga`（正規版）・`beta:plugin`（プラグイン）・`beta:iterate`（改善）・`beta:drop`（廃止）のどれか 1 つを付ける
 5. 判定のあとの作業：判定の Issue に作業を書き足し、本文の最後の「変更の大きさ」「UI/UX の変更」を書き換える。bot がラベルを付ける（[Issue のラベル](issue-labels.md)）。作業の sub-issue は、取りかかる人が立てて判定の Issue につなぐ
