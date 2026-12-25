@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CONTENT_KEEP, contentComment, contentKeyOf, diffComment, diffKey, diffsToRead, parseContentKeys, parseDiffState, sameContent, withHead, type DiffFile } from "./content.ts";
+import { CONTENT_KEEP, contentComment, contentKeyOf, diffComment, diffKey, diffsToRead, lastDiffs, parseContentKeys, parseDiffState, sameContent, withHead, type DiffFile } from "./content.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -96,5 +96,14 @@ describe("contentKeyOf and the diff state", () => {
     assert.deepEqual(read.map((p) => p.number), [3]);
     assert.deepEqual(kept.map((p) => p.key), ["k"]);
     assert.deepEqual(diffsToRead(parseDiffState(body), [{ repo: "Gasho.Hub", number: 2, sha: "h2" }]).read.length, 1, "Chusai moved the head: read again");
+  });
+
+  it("keeps the diffs read last while the sub PRs are not ready, under a name that does not say they are (#1781)", () => {
+    const s = { head: A, pulls: [{ repo: "Gasho.Hub", number: 2, sha: "h1", open: true, key: "k" }] };
+    const waiting = `x\n${diffComment(s, false)}\ny`;
+    assert.deepEqual(lastDiffs(waiting), s);
+    assert.equal(parseDiffState(waiting), undefined, "scripts/notify/ asks for a review again only once they are ready");
+    assert.deepEqual(lastDiffs(diffComment(s)), s);
+    assert.equal(lastDiffs("none"), undefined);
   });
 });

@@ -1565,7 +1565,7 @@ describe("main.ts", () => {
   // ---- The approvals of a parent whose sub PRs are stacked, run after run (#1780, #1781) ----
 
   /** A sub PR of Gasho.Hub in the stack below: its files are what counts of it (content.ts diffKey). */
-  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; merged?: string; approved?: string };
+  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string };
   /**
    * Gasho.Epic with #73 (bump:minor) and its stack in Gasho.Hub (#6, #7 on it, #8 on top), whose state stays from one run
    * to the next: main, the commits and the head of epic/73, the pull request's body, the reviews, and the sub PRs'
@@ -1585,7 +1585,10 @@ describe("main.ts", () => {
       /** The body cannot be written: the run fails after it moved the head. */
       bodyFails: false,
       commits,
-      files: (number: number) => [{ filename: `go/${number}.go`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n+${w.pulls[number].line}` }],
+      files: (number: number) => {
+        const { line, under } = w.pulls[number];
+        return [line, ...(under ? [under] : [])].map((l) => ({ filename: `go/${l}.go`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n+${l}` }));
+      },
       /** A person approves the head as it is now. */
       approve: () => void w.reviews.push(review("4rna-y", "APPROVED", w.head)),
       /** Gasho.Epic's main moves. */
@@ -1593,13 +1596,16 @@ describe("main.ts", () => {
       /** A push to a sub PR: a new head, and its checks run; with a line, what it changes is another. */
       push(number: number, line?: string) {
         const p = w.pulls[number];
-        Object.assign(p, { head: sha(`${p.head} pushed`), ci: "PENDING", approved: undefined, line: line ?? p.line });
+        Object.assign(p, { head: sha(`${p.head} pushed`), ci: "PENDING", approved: undefined, under: undefined, line: line ?? p.line });
       },
       pass: () => void Object.values(w.pulls).forEach((p) => (p.ci = "SUCCESS")),
-      /** The bottom sub PR goes into main, and the one on it is on main now. */
+      /**
+       * The bottom sub PR goes into main, and the one on it is on main now: until it takes main in, its files on GitHub
+       * have the lines of the one under it too (the squash commit is not in it).
+       */
       merge(number: number) {
         w.pulls[number].merged = sha(`merge of #${number}`);
-        for (const p of Object.values(w.pulls)) if (p.base === `feat/${number}`) p.base = "main";
+        for (const p of Object.values(w.pulls)) if (p.base === `feat/${number}`) Object.assign(p, { base: "main", under: w.pulls[number].line });
       },
       rows: () => Object.fromEntries(parseContentKeys(w.body).map((k) => [k.commit, k.key])),
       /** The sub PRs not on main whose epic-approved is success. */
@@ -1806,6 +1812,19 @@ describe("main.ts", () => {
     const merged = await w.step();
     assert.equal(merged.rebuilt, false);
     assert.equal(w.head, at);
+    assert.deepEqual(w.free(), [7, 8]);
+  });
+
+  it("condition 5: nor does a sub PR whose base went into main, though its files have those lines too until it takes main in (#1781)", async () => {
+    const { w, at } = await approvedStack();
+    w.merge(6);
+    w.pulls[8].ci = "PENDING"; // not ready for a while: the diffs are not looked at
+    assert.match((await w.step()).status!.description, /必須のチェックを待つ：ci/);
+    w.pass();
+    const r = await w.step();
+    assert.equal(r.rebuilt, false);
+    assert.equal(w.head, at);
+    assert.match(r.status!.description, /^承認済み。/);
     assert.deepEqual(w.free(), [7, 8]);
   });
 

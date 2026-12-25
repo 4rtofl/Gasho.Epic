@@ -70,6 +70,11 @@ export function sameContent(head: string, key: string | readonly string[], keys:
 // file, its name and status, and the lines it adds and removes, sorted (no context lines, no line numbers). Before the
 // merge it is read from the pull request's files; after it, from the squash merge commit's diff against main. Taking
 // main in without a conflict, or merging, keeps it; resolving a conflict that changes the lines changes it.
+//
+// The diffs are read only once every sub PR is ready. Until then the head keeps the key it was seen with (lastDiffs), so
+// that the commit approved does not lose it (#1781). The other way round, the head points at the top of a stack only, and
+// stays when a sub PR under it changes: main.ts then builds the commit again, so that no commit holds two contents, and
+// the approval of the one before counts no more.
 
 /** A file of a diff, as GitHub lists it (pulls/<n>/files, or commits/<sha> `files`). */
 export interface DiffFile {
@@ -118,18 +123,40 @@ export function contentKeyOf(pulls: readonly { repo: string; number: number; key
 
 const DIFF_STATE = "gasho-epic-diffs";
 
+/** The same while the sub PRs are not ready, and the bot reads no diffs (#1781). */
+const LAST_DIFF_STATE = "gasho-epic-diffs-last";
+
 /** What the bot last read of the sub PRs, for the head: kept in the body (a hidden comment) so that it reads a diff once. */
 export interface DiffState {
   head: string;
   pulls: DiffPull[];
 }
 
-export function diffComment(s: DiffState): string {
-  return `<!-- ${DIFF_STATE} ${JSON.stringify(s).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")} -->`;
+/**
+ * The hidden comment. Of the head as it is now with the sub PRs ready, or (ready false) as the bot read them last, for a
+ * head that may have moved since: under another name, since scripts/notify/ takes the first as the sub PRs being ready.
+ */
+export function diffComment(s: DiffState, ready = true): string {
+  return `<!-- ${ready ? DIFF_STATE : LAST_DIFF_STATE} ${JSON.stringify(s).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")} -->`;
 }
 
+/** The diffs of the head as it is now, once the sub PRs are ready. */
 export function parseDiffState(body: string | null | undefined): DiffState | undefined {
-  const m = new RegExp(`<!-- ${DIFF_STATE} (\\{.*?\\}) -->`).exec(body ?? "");
+  return parseState(body, DIFF_STATE);
+}
+
+/**
+ * The diffs as the bot read them last, whether the sub PRs are ready or not (#1781). They tell the key the head was seen
+ * with, when they are of the head (the table does not: its key for the head may be of the merge commits, reviewKey). And a
+ * sub PR whose commit is the same is not read again: once the one under it is on main, GitHub lists the lines of both for
+ * it until it takes main in.
+ */
+export function lastDiffs(body: string | null | undefined): DiffState | undefined {
+  return parseState(body, DIFF_STATE) ?? parseState(body, LAST_DIFF_STATE);
+}
+
+function parseState(body: string | null | undefined, name: string): DiffState | undefined {
+  const m = new RegExp(`<!-- ${name} (\\{.*?\\}) -->`).exec(body ?? "");
   if (!m) return undefined;
   try {
     const s = JSON.parse(m[1]);
