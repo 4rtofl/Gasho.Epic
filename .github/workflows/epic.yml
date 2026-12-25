@@ -65,9 +65,8 @@
 #   収める。始めなかった親は、警告と Summary に出す。#1706）。
 #   すでにある Issue を手でつないだときは、これで拾う。API の上限や時間で止まった実行の残りも、これで拾う（待つ間に押し出された
 #   実行の親は、次に動いた実行が先に拾う。下の「押し出された実行」）。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
-#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
-#   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
-#   成功で終わったどの実行のあとにも動く（#966）
+#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。Discord への知らせ
+#   （discord.yml）は、この補いが成功で終わったあとにだけ動く（#966）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
 # - epic/<n> の PR にレビューが付いた・外された（pull_request_review）、`hold` を付け外しした（pull_request）。
 #   親 n を作り直す

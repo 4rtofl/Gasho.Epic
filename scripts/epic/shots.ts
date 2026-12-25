@@ -220,12 +220,7 @@ export function merged<P extends { repo: string; number: number }>(counted: P[],
 /** The counted sub PRs that stop `epic-acceptance`: neither an image nor NO_CHANGE, and not of SHOTS_EXEMPT_REPOS. */
 export const missingOf = (s: ShotsState) => s.pulls.filter((p) => !settled(p));
 
-const ref = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`;
 const link = (p: { repo: string; number: number }) => `${OWNER}/${p.repo}#${p.number}`;
-
-function clip(text: string, max = 140): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

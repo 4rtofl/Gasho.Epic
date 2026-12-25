@@ -67,7 +67,7 @@
 // from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
-// the description of `epic-acceptance` (approved.ts, #1049): the staging stage tells Discord of one stalled an hour.
+// the description of `epic-acceptance` (approved.ts, #1049): scripts/notify/ tells Discord of one stalled an hour.
 // A bump:patch parent whose open sub PR changes `.ael/` (AEL, #1200, #1202:
 // scripts/lib/epic-approval.ts changesAel) goes the same way: the sub PR bot holds that sub PR (`epic-approved`
 // pending), and the bot points at the open sub PRs' heads, waits for a code owner's approval of what it holds
