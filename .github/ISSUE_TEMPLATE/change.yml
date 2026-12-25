@@ -76,6 +76,7 @@ body:
         - Gasho.Senju（GUI の機械に常駐する gasho-senju）
         - Gasho.Installer（GUI のインストーラー）
         - Gasho.iOS（iOS のアプリ）
+        - Gasho.Android（Android のアプリ）
   - type: textarea
     id: constraints
     attributes:
