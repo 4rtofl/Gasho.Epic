@@ -1790,6 +1790,39 @@ describe("main.ts", () => {
     assert.deepEqual(w.free(), []);
   });
 
+  /** The stack once #8 was pushed: its checks run, the head is new, and 4rna-y approved it already. */
+  async function approvedEarly() {
+    const w = stack();
+    await w.step();
+    w.push(8, "another line");
+    assert.equal((await w.step()).rebuilt, true);
+    w.approve();
+    return w;
+  }
+
+  it("condition 4: nor an approval of a head given before the checks passed, once a sub PR under the top one changed (#1781)", async () => {
+    const w = await approvedEarly();
+    w.push(6, "yet another line");
+    w.pass();
+    const r = await w.step();
+    assert.equal(r.rebuilt, true);
+    assert.match(r.status!.description, /Approve を待つ/);
+    assert.equal(r.asked4rna, true);
+    assert.deepEqual(w.free(), []);
+    assert.equal((await w.step()).rebuilt, false, "once");
+    assert.deepEqual(w.free(), []);
+  });
+
+  it("condition 5: an approval of a head given before the checks passed counts when nothing was pushed since, on the same head (#1781)", async () => {
+    const w = await approvedEarly();
+    await w.step();
+    w.pass();
+    const r = await w.step();
+    assert.equal(r.rebuilt, false);
+    assert.match(r.status!.description, /^承認済み。/);
+    assert.deepEqual(w.free(), [6, 7, 8]);
+  });
+
   it("condition 4: plan says it would build the head again, and does not count the approval (#1781)", async () => {
     const { w } = await approvedStack();
     w.push(6, "another line");
