@@ -23,7 +23,7 @@
 //   written before Discord is told, and what Discord did not take is put back, so the next sweep tries once more.
 
 import { isStatus, type GitHub } from "../lib/github.ts";
-import { defuse, DISCORD_LIMIT, type DiscordMessage } from "../staging/discord.ts";
+import { defuse, DISCORD_LIMIT, type DiscordMessage } from "../notify/discord.ts";
 import { COMMENT_AUTHORS, type Comment } from "../staging/plan.ts";
 
 const OWNER = "4rtofl";

@@ -61,9 +61,9 @@ import {
   type FullReview,
   type RereviewPlan,
   type SubPull,
-} from "./discord.ts";
+} from "../notify/discord.ts";
 import { approvedHead, botComment, commentBody, commentSha, commentUrl, commentWrite, discordMarkOf, LABEL, parentOf, plan, SKIP_LABEL, stageUrl, STATUS, withDiscordMark, type Comment, type CommentState, type CrSnapshot, type Parent, type PullRequest } from "./plan.ts";
-import { postDiscord } from "./webhook.ts";
+import { postDiscord } from "../notify/webhook.ts";
 
 const gh = github(env("GH_TOKEN"));
 const repo = env("GITHUB_REPOSITORY");

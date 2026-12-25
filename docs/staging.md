@@ -21,7 +21,7 @@ Epic の PR の画面を、マージの前にブラウザーで触って確か�
 
 ## Discord への知らせ
 
-`review:human` の PR について、Discord のチャンネルに Webhook で知らせます（[`scripts/staging/discord.ts`](../scripts/staging/discord.ts)）。送ったことは bot のコメントの隠し行に残し、送れなかったときは次の回に送り直します。メンションするのは下の人だけです。
+`review:human` の PR について、Discord のチャンネルに Webhook で知らせます（[`scripts/notify/discord.ts`](../scripts/notify/discord.ts)）。送ったことは bot のコメントの隠し行に残し、送れなかったときは次の回に送り直します。メンションするのは下の人だけです。
 
 - **はじめて上がったとき**（破棄のあとにまた上がったときも）：「レビューをお願いします」と、今レビューを頼まれている人のうち、今の中身にまだ Approve していない人をメンションします
 - **Request changes のあとに直しが入ったとき**：Request changes が残っている人に「もう一度レビューをお願いします」と、変わった sub PR を送ります。中身が変わり、ステージに上がっているものが今の中身を持つときだけで、1 つの Request changes に 1 回です

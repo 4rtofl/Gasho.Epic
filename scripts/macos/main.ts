@@ -12,7 +12,7 @@
 // Ends with 1 when a part of it did not go through (the next run tries once more).
 
 import { env, github, reportUsage, tokenName } from "../lib/github.ts";
-import { postDiscord } from "../staging/webhook.ts";
+import { postDiscord } from "../notify/webhook.ts";
 import { sweep } from "./watch.ts";
 
 const cmd = process.argv[2];

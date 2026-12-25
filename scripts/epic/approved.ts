@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // When an Epic pull request that waits for an approval got it (#1049), for the staging stage to read: it tells Discord
-// of one that is still open an hour later (scripts/staging/discord.ts stalledPlan). No GitHub here: main.ts writes it.
+// of one that is still open an hour later (scripts/notify/discord.ts stalledPlan). No GitHub here: main.ts writes it.
 //
 // - The bot keeps a hidden line in the body (APPROVED_STATE) while the pull request of a parent that waits for an
 //   approval (scripts/lib/epic-approval.ts approvalNeeded, premerge.ts) is approved with what it holds now: the approval

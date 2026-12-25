@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment } from "../epic/approved.ts";
 import { contentComment, contentKeyOf, diffComment, type DiffPull } from "../epic/content.ts";
-import { stalledBody } from "./discord.ts";
+import { stalledBody } from "../notify/discord.ts";
 import { commentBody, discordMarkOf, type Comment } from "./plan.ts";
 
 const REPO = "/repos/4rtofl/Gasho.Epic";

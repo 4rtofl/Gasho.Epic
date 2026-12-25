@@ -28,7 +28,7 @@ import {
   type FullReview,
   type TimedReview,
 } from "./discord.ts";
-import { commentBody, commentSha, commentUrl, discordMarkOf, withDiscordMark, type Comment, type CommentState } from "./plan.ts";
+import { commentBody, commentSha, commentUrl, discordMarkOf, withDiscordMark, type Comment, type CommentState } from "../staging/plan.ts";
 
 const HEAD = "a".repeat(40);
 const REVIEW = "review:human";

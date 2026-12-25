@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { GitHubError, type GitHub } from "../lib/github.ts";
-import type { DiscordMessage } from "../staging/discord.ts";
+import type { DiscordMessage } from "../notify/discord.ts";
 import { failureMessage, failuresOf, ledgerBody, ledgerOf, LEDGER_ISSUE, sweep, type Job, type Run } from "./watch.ts";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");

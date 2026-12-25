@@ -29,7 +29,7 @@ import type { ApprovedState } from "../epic/approved.ts";
 import { contentKeyOf, type ContentKeys, type DiffState } from "../epic/content.ts";
 import { REVIEW_LABEL } from "../epic/plan.ts";
 import { FORMER_LABELS } from "../epic/former.ts";
-import { botComment, COMMENT_AUTHORS, DISCORD_MARK, discordMarkOf, type Comment, type CrSnapshot, type MarkValue } from "./plan.ts";
+import { botComment, COMMENT_AUTHORS, DISCORD_MARK, discordMarkOf, type Comment, type CrSnapshot, type MarkValue } from "../staging/plan.ts";
 
 export { DISCORD_MARK };
 
