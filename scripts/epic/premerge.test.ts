@@ -194,7 +194,7 @@ describe("readiness", () => {
 describe("mergedGate", () => {
   const merged = { state: "success" as const, description: "すべての sub-issue が main に入った（1/1）" };
   const notYet = { state: "pending" as const, description: "main に入った sub-issue：0/1" };
-  const ok = { state: "success" as const, description: "review:ui-ux：@yu1sh が Approve した" };
+  const ok = { state: "success" as const, description: "すべての sub-issue が main に入った（1/1）。@4rna-y が Approve した" };
 
   it("never passes while a sub-issue is not on main, or a submodule points at a sub PR's head", () => {
     assert.match(mergedGate(ok, notYet, true, [pull(10)]).description, /承認済み。sub PR を main に入れるのを待つ（残り：4rtofl\/Gasho\.Daemon#10）/);

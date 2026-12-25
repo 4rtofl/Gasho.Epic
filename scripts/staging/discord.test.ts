@@ -25,41 +25,39 @@ import {
   stalledPlan,
   stamp,
   trustedReviewer,
-  withPairReviewer,
   type FullReview,
   type TimedReview,
 } from "./discord.ts";
 import { commentBody, commentSha, commentUrl, discordMarkOf, withDiscordMark, type Comment, type CommentState } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
-const PAIR = "review:ui-ux";
+const REVIEW = "review:human";
 const bot = { login: "github-actions[bot]", type: "Bot" };
 const up: CommentState = { state: "up", sha: HEAD, url: "https://stage.example/7/" };
 const by = (body: string, user: Comment["user"] = bot, id = 1): Comment => ({ id, body, user });
 
 describe("discordPlan", () => {
   it("tells the first time up, and not again while the comment keeps the mark", () => {
-    assert.deepEqual(discordPlan([], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
-    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], [PAIR]), { due: false, told: true, rereviewed: [], toldAt: {}, cr: {} });
+    assert.deepEqual(discordPlan([], [REVIEW]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
+    assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], [REVIEW]), { due: false, told: true, rereviewed: [], toldAt: {}, cr: {} });
   });
   it("tells again after the stage went down (the mark goes with it)", () => {
-    assert.deepEqual(discordPlan([by(commentBody({ state: "down", reason: "PR が閉じた" }))], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
+    assert.deepEqual(discordPlan([by(commentBody({ state: "down", reason: "PR が閉じた" }))], [REVIEW]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
   });
   it("tells once over a comment from before #706, with no mark", () => {
-    assert.deepEqual(discordPlan([by(commentBody(up))], [PAIR]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
+    assert.deepEqual(discordPlan([by(commentBody(up))], [REVIEW]), { due: true, told: false, rereviewed: [], toldAt: {}, cr: {} });
   });
-  it("reads review:ui-ux, and the old name review:two-approvals too (#711)", () => {
-    assert.equal(discordPlan([], ["staging", "review:ui-ux"]).due, true);
-    assert.equal(discordPlan([], ["staging", "review:two-approvals"]).due, true);
-    assert.equal(discordPlan([], ["staging", "ui-ux", "review:human"]).due, false);
+  it("reads review:human, and the names a pull request the Epic bot has not moved yet may have (#1741)", () => {
+    for (const label of ["review:human", "review:ui-ux", "review:two-approvals"]) assert.equal(discordPlan([], ["staging", label]).due, true, label);
+    assert.equal(discordPlan([], ["staging", "ui-ux", "bump:minor"]).due, false);
   });
-  it("never tells of a pull request without review:ui-ux, but keeps a mark it has", () => {
+  it("never tells of a pull request that waits for no approval, but keeps a mark it has", () => {
     assert.deepEqual(discordPlan([], ["staging"]), { due: false, told: false, rereviewed: [], toldAt: {}, cr: {} });
     assert.deepEqual(discordPlan([by(commentBody({ ...up, discord: true }))], ["staging"]), { due: false, told: true, rereviewed: [], toldAt: {}, cr: {} });
   });
   it("counts only the bot's own comment", () => {
     const copy = by(commentBody({ ...up, discord: true }), { login: "4rna-y", type: "User" });
-    assert.equal(discordPlan([copy], [PAIR]).due, true);
+    assert.equal(discordPlan([copy], [REVIEW]).due, true);
   });
 });
 
@@ -74,7 +72,7 @@ describe("the mark in the comment", () => {
     assert.match(body, /\n<!-- gasho-staging discord \{"rereviewed":\[10,30\]\} -->$/);
     assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10, 30], toldAt: {}, cr: {} });
     assert.deepEqual(discordMarkOf(by(commentBody({ ...up, discord: true }))), { told: true, rereviewed: [], toldAt: {}, cr: {} });
-    assert.deepEqual(discordPlan([by(body)], [PAIR]), { due: false, told: true, rereviewed: [10, 30], toldAt: {}, cr: {} });
+    assert.deepEqual(discordPlan([by(body)], [REVIEW]), { due: false, told: true, rereviewed: [10, 30], toldAt: {}, cr: {} });
     assert.doesNotMatch(commentBody({ ...up, rereviewed: [10] }), /discord/);
   });
   it("carries when each reviewer was last told (#875), with the requests for changes or alone", () => {
@@ -84,7 +82,7 @@ describe("the mark in the comment", () => {
     assert.deepEqual(discordMarkOf(by(body)), { told: true, rereviewed: [10], toldAt, cr: {} });
     const alone = commentBody({ ...up, discord: true, toldAt: { yu1sh: "2026-12-16T03:00:00Z" } });
     assert.match(alone, /\n<!-- gasho-staging discord \{"told":\{"yu1sh":"2026-12-16T03:00:00Z"\}\} -->$/);
-    assert.deepEqual(discordPlan([by(alone)], [PAIR]), { due: false, told: true, rereviewed: [], toldAt: { yu1sh: "2026-12-16T03:00:00Z" }, cr: {} });
+    assert.deepEqual(discordPlan([by(alone)], [REVIEW]), { due: false, told: true, rereviewed: [], toldAt: { yu1sh: "2026-12-16T03:00:00Z" }, cr: {} });
     assert.doesNotMatch(commentBody({ ...up, toldAt }), /discord/);
   });
   it("leaves out a time that does not read, or a name that is no GitHub login", () => {
@@ -307,25 +305,6 @@ describe("reviewersToTell", () => {
   it("is empty when no one is asked, and asks each once", () => {
     assert.deepEqual(reviewersToTell([], [], HEAD), []);
     assert.deepEqual(reviewersToTell(["a", "A"], [], HEAD), ["a"]);
-  });
-});
-
-describe("withPairReviewer (#1049)", () => {
-  const r = (user: string, state: string, commit = HEAD) => ({ user, state, commit });
-  const state = (o: { head?: string; by?: string[]; reviewer?: string } = {}) => ({ head: o.head ?? HEAD, approved: false, by: o.by ?? [], reviewer: "reviewer" in o ? o.reviewer : "totosuki" });
-  it("adds the one the Epic bot chose though they are not asked now (GitHub took the request back on their approval)", () => {
-    assert.deepEqual(withPairReviewer([], state(), [r("totosuki", "APPROVED", "old")], HEAD), ["totosuki"]);
-    assert.deepEqual(withPairReviewer(["carol"], state(), [], HEAD), ["carol", "totosuki"]);
-  });
-  it("adds no one asked already, with no choice, or who approved what it holds now", () => {
-    assert.deepEqual(withPairReviewer(["TOTOSUKI"], state(), [], HEAD), ["TOTOSUKI"]);
-    assert.deepEqual(withPairReviewer([], state({ reviewer: undefined }), [], HEAD), []);
-    assert.deepEqual(withPairReviewer([], undefined, [], HEAD), []);
-    assert.deepEqual(withPairReviewer([], state({ by: ["Totosuki"] }), [r("totosuki", "APPROVED", "old")], HEAD), [], "an earlier commit with the same content");
-    assert.deepEqual(withPairReviewer([], state({ head: "old", by: ["totosuki"] }), [], HEAD), ["totosuki"], "a state of another head says nothing");
-  });
-  it("adds no one whose request for changes stands: asked again once fixed (#740)", () => {
-    assert.deepEqual(withPairReviewer([], state(), [r("totosuki", "CHANGES_REQUESTED", "old"), r("totosuki", "COMMENTED")], HEAD), []);
   });
 });
 

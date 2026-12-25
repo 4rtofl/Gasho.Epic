@@ -34,7 +34,7 @@ describe("when the job runs (#1449)", () => {
   it("runs on hold put on or taken off, and on no other label", () => {
     for (const action of ["labeled", "unlabeled"]) {
       assert.equal(runs(event(action, { label: { name: "hold" } })), true, action);
-      assert.equal(runs(event(action, { label: { name: "review:ui-ux" } })), false, action);
+      assert.equal(runs(event(action, { label: { name: "review:human" } })), false, action);
       assert.equal(runs(event(action, { label: { name: "on-hold" } })), false, action);
     }
   });

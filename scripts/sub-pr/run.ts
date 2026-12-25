@@ -134,7 +134,6 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
 const PARENT = `parent {
                 number repository { nameWithOwner }
                 labels(first: 100) { nodes { name } }
-                subIssues(first: 100) { totalCount nodes { repository { name } } }
               }`;
 
 const closingIssue = (i: any): ClosingIssue => ({
@@ -142,11 +141,7 @@ const closingIssue = (i: any): ClosingIssue => ({
   number: i.number,
   parentRepo: i.parent?.repository?.nameWithOwner ?? null,
   parentNumber: i.parent?.number,
-  parent: i.parent && {
-    labels: i.parent.labels.nodes.map((l: any) => l.name),
-    subRepos: i.parent.subIssues.nodes.map((s: any) => s.repository.name),
-    total: i.parent.subIssues.totalCount,
-  },
+  parent: i.parent && { labels: i.parent.labels.nodes.map((l: any) => l.name) },
 });
 
 /**
