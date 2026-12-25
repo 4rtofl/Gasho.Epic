@@ -14,8 +14,7 @@ SPDX-License-Identifier: MPL-2.0
 | sub PR の自動マージとステータス `epic-approved` | [`sub-pr-auto-merge.yml`](../.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](../.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](../.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Beta の判定の Issue | [`beta.yml`](../.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
-| 検証ステージ（ラベルとステータス `staging`・URL のコメント・Discord への知らせ） | [`staging.yml`](../.github/workflows/staging.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` と「[検証ステージ](staging.md#利用者が用意するもの)」の鍵 |
-| 検証ステージに上げるかの判定（読むだけ） | [`staging-build.yml`](../.github/workflows/staging-build.yml) の `plan` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+| Epic の PR のレビューの知らせ（Discord と、送ったことを残すコメント） | [`discord.yml`](../.github/workflows/discord.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` と「[Discord への知らせ](discord.md#用意するもの)」の secret |
 | main の macOS の確かめの見張り（落ちたら Discord に知らせる） | [`macos-main.yml`](../.github/workflows/macos-main.yml) | なし（`GITHUB_TOKEN`） | `STAGING_DISCORD_WEBHOOK_URL` |
 | ステータス `epic-acceptance` | [`epic.yml`](../.github/workflows/epic.yml) の `epic` と `other-pull-request` | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | `stable.json` の確かめ（必須のチェック `scripts` の中。読むだけ。重い手順を省く PR では動かない） | [`ci.yml`](../.github/workflows/ci.yml) の `scripts` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
@@ -24,7 +23,7 @@ SPDX-License-Identifier: MPL-2.0
 - GitHub の API は、なるべく App のトークンで呼びます。`GITHUB_TOKEN` の上限は、このリポジトリのすべてのワークフローで分け合うためです
 - ステータスを書く所は Commit statuses の権限がある Gasho Triage に、読むだけの所は Gasho Epic にします。トークンは、要る権限とリポジトリだけに絞ります
 - App のトークンを作れないとき（権限が足りない、secret が無い、fork からの PR）は、落ちずに warning（題は「トークン」）を出し、`GITHUB_TOKEN` で続けます
-- `GITHUB_TOKEN` のままなのは、Staging build の artifact を取る所と、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）と、main の macOS の確かめの見張りだけです。見張りは、ほかのリポジトリの公開の run を読みますが、どちらの App にも Actions の権限が無いためです。呼ぶのは 1 時間に 30 回ほどです
+- `GITHUB_TOKEN` のままなのは、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）と、main の macOS の確かめの見張りだけです。見張りは、ほかのリポジトリの公開の run を読みますが、どちらの App にも Actions の権限が無いためです。呼ぶのは 1 時間に 30 回ほどです
 
 ## Gasho Epic の App を用意する
 

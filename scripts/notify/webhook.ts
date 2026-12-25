@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The post to Discord's webhook, for the stage's messages (main.ts) and the watch on main's macOS checks
+// The post to Discord's webhook, for the words on the reviews (main.ts) and the watch on main's macOS checks
 // (scripts/macos/, #1550).
 
 import type { DiscordMessage } from "./discord.ts";

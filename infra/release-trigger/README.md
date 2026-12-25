@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # gasho-release-trigger
 
-ソースは Gasho.Epic の `infra/release-trigger` に置く。旧モノレポ（4rtofl/Gasho.Legacy）の `infra/release-trigger` から、中身を変えずに移した（4rtofl/Gasho.Epic#813）。4rtofl/Gasho.Legacy のものは直さない。直すときは Gasho.Epic に PR を出す。CI（`.github/workflows/ci.yml`）が、`infra/staging` と同じく、ここの試験を流す。デプロイは自動ではなく、PR が main に入ったあとに手で行う（下の「3. デプロイする」）。
+ソースは Gasho.Epic の `infra/release-trigger` に置く。旧モノレポ（4rtofl/Gasho.Legacy）の `infra/release-trigger` から、中身を変えずに移した（4rtofl/Gasho.Epic#813）。4rtofl/Gasho.Legacy のものは直さない。直すときは Gasho.Epic に PR を出す。CI（`.github/workflows/ci.yml`）が、ここの試験を流す。デプロイは自動ではなく、PR が main に入ったあとに手で行う（下の「3. デプロイする」）。
 
 GitHub Actions のワークフローを、決まった時刻に動かす Cloudflare Worker。今は次の 8 つを動かす。
 
@@ -136,6 +136,6 @@ App の秘密鍵に期限は無い。漏れたかもしれないとき、また�
 npm test
 ```
 
-Gasho.Epic の CI（`.github/workflows/ci.yml` の必須のチェック `scripts`）も、ここで `npm ci` と `npm test` を流す。依存は Gasho.Epic のルートの `package.json` と分けてある（`infra/staging` と同じ）。ルートの `npm ci` で cf や wrangler まで入らないようにするためである。
+Gasho.Epic の CI（`.github/workflows/ci.yml` の必須のチェック `scripts`）も、ここで `npm ci` と `npm test` を流す。依存は Gasho.Epic のルートの `package.json` と分けてある。ルートの `npm ci` で cf や wrangler まで入らないようにするためである。
 
 Worker の操作は `cf` で行うが、`cf build`（`cf deploy` が使う）が中で wrangler を呼ぶので、`devDependencies` に wrangler も残してある。

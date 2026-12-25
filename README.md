@@ -64,4 +64,4 @@ Gasho Canary は Epic の PR のマージで gitlink が進むと出ますが、
 | [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、スクリーンショット、完了の条件と試験、手で更新するとき |
 | [Epic の PR のレビュー](docs/epic-review.md) | CODEOWNERS の Approve、一緒に出るほかの変更 |
 | [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、Stable の切り出しと急ぎの直し、`stable.json` |
-| [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |
+| [Discord への知らせ](docs/discord.md) | レビューの依頼・催促・止まった PR の知らせ、要る secret |
