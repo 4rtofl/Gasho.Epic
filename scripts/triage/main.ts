@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The labeling bot (4rtofl/Gasho.Epic#618; the triage bot of #12 before it), run by .github/workflows/triage.yml. It
-// calls no AI: the person who opens an issue declares the size of the change and whether the UI/UX changes in the
+// calls no AI: the person who opens an issue declares the size of the change in the
 // issue form, and the bot reads it (plan.ts).
 //
 //   node scripts/triage/main.ts label    an issue was opened, its body edited, or a verdict label of a judge issue
-//                                        moved: put on bump:*, the issue type, `beta` and `ui-ux` as the body declares.
+//                                        moved: put on bump:*, the issue type and `beta` as the body declares.
 //                                        It opens no sub-issues: the person who takes the work on opens them (#461)
 //   node scripts/triage/main.ts sync     a person put a bump:* label on an issue: put the same on its open sub-issues
 //   node scripts/triage/main.ts plan N   print what label would do for issue N as if it were just opened; writes nothing
@@ -21,7 +21,6 @@ import {
   BUMP_ORDER,
   EPIC,
   OWNER,
-  UI,
   bumpLabelChange,
   buildPlan,
   renderUnreadableComment,
@@ -107,7 +106,7 @@ async function label(number: number, trigger: Trigger, dryRun: boolean) {
   if (dryRun) return;
 
   if (plan.labels) {
-    for (const l of [...BUMP_ORDER.map((b) => BUMPS[b]), BETA, UI]) if (plan.labels.includes(l.label)) await ensureLabel(EPIC, l);
+    for (const l of [...BUMP_ORDER.map((b) => BUMPS[b]), BETA]) if (plan.labels.includes(l.label)) await ensureLabel(EPIC, l);
   }
   if (plan.labels || plan.issueType) {
     const patch: Record<string, unknown> = {};

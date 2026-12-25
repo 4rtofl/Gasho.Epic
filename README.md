@@ -42,7 +42,7 @@ bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic 
 
 ### 承認の要る Epic の sub PR（`epic-approved`）
 
-親の Issue が `bump:minor`・`bump:major` か `ui-ux` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の下を変える sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
+親の Issue が `bump:minor`・`bump:major` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の下を変える sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
 ### Gasho（Stable）の切り出しと直し
 
@@ -59,11 +59,11 @@ Gasho Canary は Epic の PR のマージで gitlink が進むと出ますが、
 | 文書 | 中身 |
 |---|---|
 | [bot と GitHub App](docs/bots.md) | bot ごとのワークフロー・App・secret、App の用意 |
-| [Issue のラベル](docs/issue-labels.md) | テンプレートの答えから付く `bump:*`・`beta`・`ui-ux` と Issue type |
+| [Issue のラベル](docs/issue-labels.md) | テンプレートの答えから付く `bump:*`・`beta` と Issue type |
 | [Beta 機能の流れ](docs/beta.md) | Feature を Gasho Canary のビルドにだけ入れてから判定するまで |
 | [sub PR の自動マージ](docs/sub-pr-auto-merge.md) | sub PR を人が見ずにマージする決まり、`epic-approved`、入れ方 |
 | [版](docs/versions.md) | x.y.z と、アプリで揃える系列 |
-| [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、UI/UX の Approve、スクリーンショット、完了の条件と試験、手で更新するとき |
-| [Epic の PR のレビュー](docs/epic-review.md) | 振り分けの規則、一緒に出るほかの変更、自動レビュー |
+| [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、スクリーンショット、完了の条件と試験、手で更新するとき |
+| [Epic の PR のレビュー](docs/epic-review.md) | CODEOWNERS の Approve、一緒に出るほかの変更 |
 | [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、Stable の切り出しと急ぎの直し、`stable.json` |
-| [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |
+| [Discord への知らせ](docs/discord.md) | レビューの依頼・催促・止まった PR の知らせ、要る secret |

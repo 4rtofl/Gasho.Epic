@@ -2,26 +2,23 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The screenshots of a `ui-ux` parent's sub PRs (#809, #811). A sub PR that changes a screen puts a screenshot in its
-// body (`![...](...)` or `<img ...>`); one that changes none writes the line NO_CHANGE (`画面の変更：なし`). For a parent
-// with `ui-ux` (pair.ts; one whose sub-issues are all in PAIR_EXEMPT_REPOS too), the bot reads the bodies of the sub PRs
-// that closed its sub-issues and are on main (not planned ones do not count), shows their images in the section
-// SHOTS_HEADING of the Epic pull request's body, and does not pass `epic-acceptance` while any of them has neither. The
-// other conditions (the approvals, the review lanes) stand as they are. Parents without `ui-ux` go on as before.
+// The screenshots of the sub PRs (#809, #811). A sub PR that changes a screen puts a screenshot in its body
+// (`![...](...)` or `<img ...>`); one that changes none writes the line NO_CHANGE (`画面の変更：なし`). For every parent, the
+// bot reads the bodies of the sub PRs that closed its sub-issues and are on main (not planned ones do not count) and shows
+// their images in the section SHOTS_HEADING of the Epic pull request's body, with the sub PRs that have neither named
+// first. It only shows: `epic-acceptance` does not wait for them (#1741).
 //
-// The sub PRs of SHOTS_EXEMPT_REPOS (Gasho.Installer, #1084; Gasho.Senju, #1112) are not asked for either: one with neither does not stop
-// `epic-acceptance`, and is not read again every run for it; its images, if any, are shown as the others' are. This is
-// not PAIR_EXEMPT_REPOS (Gasho.GPUI is there for now, and its sub PRs are asked for as before).
+// The sub PRs of SHOTS_EXEMPT_REPOS (Gasho.Installer, #1084; Gasho.Senju, #1112) are not asked for either: one with
+// neither is not named, and is not read again every run for it; its images, if any, are shown as the others' are.
 //
-// Sub PRs merged before the rule came into main do not count (so the open `ui-ux` pull requests are not stopped by it):
-// the rule came in with the first commit on main that has SHOTS_FILE, and main.ts reads its date (sinceOf).
+// Sub PRs merged before the rule came into main do not count: the rule came in with the first commit on main that has
+// SHOTS_FILE, and main.ts reads its date (sinceOf).
 //
 // What the bot read is kept in the body (a hidden comment, SHOTS_STATE), and read again only for what may have changed
 // (#90: reading takes API requests): every counted sub PR when the head or the counted sub PRs change, and otherwise
 // only those that had neither, every run, since a body can be edited after the merge (toRead). No GitHub here: main.ts
 // does the reading and writing.
 
-import type { Acceptance } from "./plan.ts";
 import { OWNER } from "./plan.ts";
 
 /** The line a sub PR that changes no screen writes in its body. */
@@ -138,7 +135,7 @@ export function splitBySince<P extends DonePull>(pulls: P[], since: string): { c
 
 // ---- What the bot keeps in the body ----
 
-/** What the bot last read: for the head and the counted sub PRs (key, lane.ts reviewKey), each sub PR's body. */
+/** What the bot last read: for the head and the counted sub PRs (key, content.ts reviewKey), each sub PR's body. */
 export interface ShotsState {
   head: string;
   key: string;
@@ -223,23 +220,7 @@ export function merged<P extends { repo: string; number: number }>(counted: P[],
 /** The counted sub PRs that stop `epic-acceptance`: neither an image nor NO_CHANGE, and not of SHOTS_EXEMPT_REPOS. */
 export const missingOf = (s: ShotsState) => s.pulls.filter((p) => !settled(p));
 
-const ref = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`;
 const link = (p: { repo: string; number: number }) => `${OWNER}/${p.repo}#${p.number}`;
-
-function clip(text: string, max = 140): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-/**
- * `epic-acceptance` with the screenshots: once every sub-issue is on main (sub is success), it does not pass while a
- * counted sub PR has neither an image nor NO_CHANGE. What failed already stays as it is.
- */
-export function shotsGate(sub: Acceptance, a: Acceptance, s: ShotsState | undefined): Acceptance {
-  if (!s || sub.state !== "success" || a.state === "failure") return a;
-  const missing = missingOf(s);
-  if (missing.length === 0) return a;
-  return { state: "failure", description: clip(`スクリーンショットも「${NO_CHANGE}」も無い sub PR がある：${missing.map(ref).join("・")}`) };
-}
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -251,8 +232,10 @@ export function shotsSection(s: ShotsState, before: { repo: string; number: numb
   const lines = [
     SHOTS_HEADING,
     "",
-    `親の Issue に \`ui-ux\` があるので、main に入った sub PR の本文から、スクリーンショットをここに並べます（#809）。画面を変えた sub PR は本文に画像（\`![説明](URL)\` か \`<img>\`）を貼り、画面を変えない sub PR は \`${NO_CHANGE}\` の行を書きます。どちらも無い sub PR があるあいだ、\`epic-acceptance\` は通りません。sub PR の本文はマージのあとでも直せます。直すと、bot が次にこの PR を作り直したとき（10 分ごとの見直しでも）読み直します。`,
+    `sub PR の本文から、スクリーンショットをここに並べます（#809）。画面を変えた sub PR は本文に画像（\`![説明](URL)\` か \`<img>\`）を貼り、画面を変えない sub PR は \`${NO_CHANGE}\` の行を書きます。どちらも無くても \`epic-acceptance\` は止めません（#1741）。sub PR の本文はマージのあとでも直せます。直すと、bot が次にこの PR を作り直したとき（10 分ごとの見直しでも）読み直します。`,
   ];
+  const missing = missingOf(s);
+  if (missing.length > 0) lines.push("", `**画像も \`${NO_CHANGE}\` も無い sub PR**：${missing.map(link).join("・")}`);
   if (s.pulls.length === 0) lines.push("", "main に入った sub PR は、まだありません。");
   for (const p of s.pulls) {
     const title = p.title ? `：${escapeHtml(p.title)}` : "";
@@ -264,7 +247,7 @@ export function shotsSection(s: ShotsState, before: { repo: string; number: numb
       if (p.none) lines.push("", `本文に \`${NO_CHANGE}\` の行もあります。`);
     } else if (p.count > 0) lines.push(`本文に画像が ${p.count} 枚あります（https でないので、ここには出しません）。`);
     else if (p.none) lines.push(NO_CHANGE);
-    else if (isShotsExempt(p.repo)) lines.push(`画像も \`${NO_CHANGE}\` もありません。${p.repo} の sub PR には求めないので、\`epic-acceptance\` は止めません（#1084）。`);
+    else if (isShotsExempt(p.repo)) lines.push(`画像も \`${NO_CHANGE}\` もありません。${p.repo} の sub PR には求めません（#1084・#1112）。`);
     else lines.push(`**画像も \`${NO_CHANGE}\` もありません。** ${link(p)} の本文に、スクリーンショット（\`![説明](URL)\` か \`<img>\`）か、画面を変えないなら \`${NO_CHANGE}\` の行を書いてください。`);
   }
   if (before.length > 0) lines.push("", `この決まりが main に入る前に main に入ったので、数えない sub PR：${before.map(link).join("・")}`);

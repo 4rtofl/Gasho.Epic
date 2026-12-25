@@ -5,17 +5,16 @@
 # Issue のラベルの bot（#618。#12 のトリアージの bot を置き換えた）。中身は scripts/triage/。AI は呼ばない。
 #
 # - label：Issue が立った・本文が直された・Beta の判定の Issue で判定のラベル（beta:*）を付け外しした、のどれかで、本文の
-#   「変更の大きさ」（Feature・patch・nitpick）と「UI/UX の変更」（あり・なし）を読み、決まった対応でラベルを付ける。
+#   「変更の大きさ」（Feature・patch・nitpick）を読み、決まった対応でラベルを付ける。
 #   Feature → `bump:minor`・Feature・`beta`、patch → `bump:patch`・Bug（不具合のテンプレート）か Task、nitpick →
-#   `bump:patch`・Task。UI/UX の変更が「あり」なら `ui-ux` を付け、「なし」に直されたら外す。本文を直したときは、答えが
-#   変わった欄だけを見直す。人が付けた・外した `bump:*`・`beta`・`ui-ux`（ラベルの事象の actor が人）は上書きしない。
+#   `bump:patch`・Task。本文を直したときは、答えが変わったときだけ見直す。人が付けた・外した `bump:*`・`beta`（ラベルの
+#   事象の actor が人）は上書きしない。
 #   Beta の判定の Issue では、`beta` は判定が `beta:iterate` のときだけ付ける。答えが読めないときは、ラベルを付けずに
 #   コメントで知らせる。sub-issue は立てない（#461）。取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぐ
 # - sync：人が Issue に bump:* のラベルを付けたら、それを正として、開いている sub-issue のラベルをそれに合わせる
 #
-# bot が起こした事象（bot が立てた Issue、bot のラベルの付け外し）では動かない。bot が立てる Issue には、立てる処理がラベルを
-# 付ける（自動レビューの追いかけは scripts/epic/review-plan.ts、Beta の判定の Issue は人が本文の欄を書き換えたとき）。
-# label 自身が付けるラベルは bump:*・beta・ui-ux だけで、label を動かす判定のラベルではないので、繰り返し動くことは無い。
+# bot が起こした事象（bot が立てた Issue、bot のラベルの付け外し）では動かない。bot が立てる Beta の判定の Issue には、人が
+# 本文の欄を書き換えたときに付ける。label 自身が付けるラベルは bump:*・beta だけで、label を動かす判定のラベルではないので、繰り返し動くことは無い。
 #
 # トークンは Gasho Triage の App（#11）のもの。App には sub PR の自動マージ（#180）のために push や PR の権限もあるが、
 # ここでは Issue の書き込みだけに絞る。

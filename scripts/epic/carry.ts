@@ -12,7 +12,7 @@
 // How they are found, with few API requests (#90, #91): the bot compares main's gitlink (from) with where it moves it
 // (to) anyway, and that answer lists the commits in between. One GraphQL request turns them into pull requests, the
 // sub-issues those closed and their parents in Gasho.Epic; that is worked out only when the head changes, and kept in
-// the body between runs, as the route is (lane.ts).
+// the body between runs.
 //
 // The other way round, a pull request whose sub PR another Epic carried says which Epic pull request put it in main's
 // gitlink first: the commits on main that changed that submodule, and a compare to find the first that took it.
@@ -55,7 +55,7 @@ export interface CarriedPull {
 /** What the bot keeps in the body between runs (worked out again when the head or the sub PRs change). */
 export interface Carry {
   head: string;
-  /** The parent's own sub PRs (reviewKey of lane.ts): a change of them works it out again. */
+  /** The parent's own sub PRs (reviewKey of content.ts): a change of them works it out again. */
   key: string;
   pulls: CarriedPull[];
   /** Commits that came in with no pull request (pushed to main). */
@@ -67,9 +67,6 @@ export interface Carry {
 }
 
 export const emptyCarry = (head: string, key: string): Carry => ({ head, key, pulls: [], commits: [], unchecked: [], earlier: [] });
-
-/** The carried pull requests that the route and the automatic review read, as donePulls in main.ts gives the own ones. */
-export const carriedForReview = (c: Carry | undefined) => (c?.pulls ?? []).map((p) => ({ repo: p.repo, number: p.number, commit: p.commit }));
 
 // ---- The state in the body ----
 

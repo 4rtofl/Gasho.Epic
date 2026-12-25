@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The parts of the labeling bot (4rtofl/Gasho.Epic#618) that decide things without touching GitHub: what the issue
-// form declares (the size of the change and whether the UI/UX changes), which labels and issue type that leads to, and
+// form declares (the size of the change), which labels and issue type that leads to, and
 // which of them a person already chose. No AI: the person who opens the issue declares, and this reads it. The bot opens
 // no sub-issues: the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
 
@@ -14,9 +14,8 @@ export const EPIC = "Gasho.Epic";
 /** The hidden marker of the bot's own comments. */
 export const MARKER = "<!-- gasho-triage -->";
 
-/** The questions of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
+/** The question of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
 export const SIZE_FIELD = "変更の大きさ";
-export const UI_FIELD = "UI/UX の変更";
 /** A question only bug.yml asks: how the bot tells a bug from a change. */
 export const BUG_FIELD = "起きたこと";
 
@@ -29,10 +28,6 @@ export const BUMPS: Record<Bump, { label: string; color: string; description: st
   patch: { label: "bump:patch", color: "C5DEF5", description: "軽微な修正。版の z を上げる。sub PR は自動でマージする", what: "軽微な修正" },
 };
 
-/** The label of a change to the UI/UX (#610): #611 and #614 read it for the Epic pull request. */
-export const UI_LABEL = "ui-ux";
-export const UI = { label: UI_LABEL, color: "5319E7", description: "UI/UX が変わる。Epic の PR を検証ステージで触って確かめる（#616）" };
-
 export type Size = "Feature" | "patch" | "nitpick";
 export const SIZES: Size[] = ["Feature", "patch", "nitpick"];
 export type IssueType = "Feature" | "Bug" | "Task";
@@ -40,12 +35,11 @@ export type IssueType = "Feature" | "Bug" | "Task";
 /** What the issue declares. A field missing from the body is `undefined`; one with a value the bot cannot read is "unreadable". */
 export interface Declaration {
   size: Size | "unreadable" | undefined;
-  ui: boolean | "unreadable" | undefined;
 }
 
 /**
- * Reads one answer: the first word, as the form's options start with it (`Feature（…）`, `あり（…）`) and as a person
- * writes it by hand in a judge issue's body. Case is ignored for the sizes. `matches` gives the value of each word.
+ * Reads one answer: the first word, as the form's options start with it (`Feature（…）`) and as a person
+ * writes it by hand in a judge issue's body. Case is ignored. `matches` gives the value of each word.
  */
 function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "unreadable" | undefined {
   if (text === undefined) return undefined;
@@ -54,17 +48,13 @@ function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "u
   return "unreadable";
 }
 
-/** The answers to the two questions in an issue's body (from the form, or written by hand under the same headings). */
+/** The answer in an issue's body (from the form, or written by hand under the same heading). Other headings are read past. */
 export function readDeclaration(body: string | null | undefined): Declaration {
   return {
     size: readAnswer<Size>(formField(body, SIZE_FIELD), [
       [/^feature(?![a-z])/i, "Feature"],
       [/^patch(?![a-z])/i, "patch"],
       [/^nitpick(?![a-z])/i, "nitpick"],
-    ]),
-    ui: readAnswer<boolean>(formField(body, UI_FIELD), [
-      [/^あり/, true],
-      [/^なし/, false],
     ]),
   };
 }
@@ -150,21 +140,19 @@ export interface Plan {
 }
 
 /**
- * What the bot does with an issue. It answers only the questions whose answer changed (all of them on a new issue), so
- * that a title edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's
- * bump:* (humanBump), `beta` and `ui-ux` (personMoved). The issue type follows the size whenever the size changes.
+ * What the bot does with an issue. It answers only when the declared size changed (or on a new issue), so that a title
+ * edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's bump:* (humanBump)
+ * and `beta` (personMoved). The issue type follows the size whenever the size changes.
  */
 export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
   const now = readDeclaration(issue.body);
   const before = trigger.kind === "edited" ? readDeclaration(trigger.before) : undefined;
   const sizeChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.size !== before!.size);
-  const uiChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.ui !== before!.ui);
   const plan: Plan = { unreadable: [], notes: [] };
   let labels = [...issue.labels];
   let changed = false;
 
   if (sizeChanged && now.size === "unreadable") plan.unreadable.push(SIZE_FIELD);
-  if (uiChanged && now.ui === "unreadable") plan.unreadable.push(UI_FIELD);
 
   // The size: bump:*, the issue type and `beta`. A verdict label on a judge issue moves only `beta`.
   const size = now.size === "unreadable" ? undefined : now.size;
@@ -193,16 +181,6 @@ export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
     }
   }
 
-  // The UI/UX: `ui-ux` on for あり, off for なし
-  if (uiChanged && typeof now.ui === "boolean") {
-    if (personMoved(UI_LABEL, labels, issue.events)) plan.notes.push(`${UI_LABEL}：人が付け外ししたまま`);
-    else if (labels.includes(UI_LABEL) !== now.ui) {
-      labels = now.ui ? [...labels, UI_LABEL] : labels.filter((l) => l !== UI_LABEL);
-      changed = true;
-      plan.notes.push(`${UI_LABEL}：${now.ui ? "付ける" : "外す"}`);
-    }
-  }
-
   if (changed) plan.labels = labels;
   return plan;
 }
@@ -211,7 +189,6 @@ export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
 export function renderUnreadableComment(fields: string[]): string {
   const how: Record<string, string> = {
     [SIZE_FIELD]: "`Feature`・`patch`・`nitpick` のどれか",
-    [UI_FIELD]: "`あり`・`なし` のどちらか",
   };
   return [
     MARKER,
