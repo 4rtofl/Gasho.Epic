@@ -1565,7 +1565,7 @@ describe("main.ts", () => {
   // ---- The approvals of a parent whose sub PRs are stacked, run after run (#1780, #1781) ----
 
   /** A sub PR of Gasho.Hub in the stack below: its files are what counts of it (content.ts diffKey). */
-  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string };
+  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string } };
   /**
    * Gasho.Epic with #73 (bump:minor) and its stack in Gasho.Hub (#6, #7 on it, #8 on top), whose state stays from one run
    * to the next: main, the commits and the head of epic/73, the pull request's body, the reviews, and the sub PRs'
@@ -1586,8 +1586,10 @@ describe("main.ts", () => {
       bodyFails: false,
       commits,
       files: (number: number) => {
-        const { line, under } = w.pulls[number];
-        return [line, ...(under ? [under] : [])].map((l) => ({ filename: `go/${l}.go`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n+${l}` }));
+        const { line, under, big, merged } = w.pulls[number];
+        const lines: { filename: string; status: string; additions: number; deletions: number; patch?: string; sha?: string }[] = [line, ...(under ? [under] : [])].map((l) => ({ filename: `go/${l}.go`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n+${l}` }));
+        // A file GitHub leaves out of a large diff: no patch, and its lines counted only in the merge commit (Plugins#475)
+        return big ? [...lines, { filename: `go/${number}.json`, status: "added", additions: merged ? 330 : 0, deletions: 0, ...big }] : lines;
       },
       /** A person approves the head as it is now. */
       approve: () => void w.reviews.push(review("4rna-y", "APPROVED", w.head)),
@@ -1615,7 +1617,7 @@ describe("main.ts", () => {
         const open = all.filter((p) => !p.merged);
         const subs = all.map((p) => {
           if (!p.merged) return hubOpen([openPull(p.number, p.head, { base: p.base })], p.issue);
-          const closer = { __typename: "PullRequest", number: p.number, merged: true, mergedAt: "2026-12-08T00:00:00Z", baseRefName: "main", mergeCommit: { oid: p.merged } };
+          const closer = { __typename: "PullRequest", number: p.number, merged: true, mergedAt: "2026-12-08T00:00:00Z", baseRefName: "main", headRefOid: p.head, mergeCommit: { oid: p.merged } };
           return { ...hubSub("CLOSED"), number: p.issue, timelineItems: { nodes: [{ closer }] } };
         });
         const approved = (p: StackPull) => (p.approved ? { state: p.approved.toUpperCase(), description: p.approved === "success" ? "Epic の PR #9 が承認された" : "Epic の PR #9 の承認を待つ" } : undefined);
@@ -1682,8 +1684,9 @@ describe("main.ts", () => {
     return w;
   }
   /** The stack once its first run is done and 4rna-y approved what it holds; the run after it let the sub PRs go. */
-  async function approvedStack() {
+  async function approvedStack(bigs: Record<number, { sha?: string }> = {}) {
     const w = stack();
+    for (const [n, big] of Object.entries(bigs)) w.pulls[Number(n)].big = big;
     await w.step();
     w.approve();
     const r = await w.step();
@@ -1870,6 +1873,58 @@ describe("main.ts", () => {
     assert.equal((await w.step()).status!.state, "success");
     w.body = contentComment([{ commit: OLD, key: "0".repeat(16) }]);
     assert.equal((await w.step()).status!.state, "pending");
+  });
+
+  it("condition 7: a sub PR that went into main at the head the approval saw keeps its key, whatever the merge commit lists (#1781)", async () => {
+    // Seen at once, or once the checks of another ran meanwhile, with main moved or not
+    for (const [wait, move] of [[false, false], [true, false], [true, true]]) {
+      const { w, key } = await approvedStack({ 6: {} });
+      w.merge(6);
+      const asked: string[] = [];
+      if (wait) {
+        w.pulls[8].ci = "PENDING";
+        if (move) w.moveMain();
+        asked.push(...(await w.step()).asked);
+        w.pass();
+      }
+      const r = await w.step();
+      assert.match(r.status!.description, /^承認済み。/);
+      assert.equal(r.rebuilt, false);
+      assert.deepEqual(w.free(), [7, 8]);
+      w.moveMain();
+      const later = await w.step();
+      assert.match(later.status!.description, /^承認済み。/, "and from then on");
+      assert.equal(w.rows()[w.head], key);
+      assert.ok(![...asked, ...r.asked, ...later.asked].some((a) => a.endsWith(`/Gasho.Hub/commits/${w.pulls[6].merged}`)), "the merge commit is not read");
+    }
+  });
+
+  it("condition 7: one that went into main at another head is read from the merge commit (#1781)", async () => {
+    for (const [line, state] of [[undefined, /^承認済み。/], ["another line", /Approve を待つ/]] as const) {
+      const { w } = await approvedStack();
+      w.push(6, line);
+      w.pass();
+      w.merge(6);
+      const r = await w.step();
+      assert.match(r.status!.description, state);
+      assert.ok(r.asked.some((a) => a.endsWith(`/Gasho.Hub/commits/${w.pulls[6].merged}`)));
+    }
+  });
+
+  it("condition 8: does not count the approval once a file with no patch holds something else (#1781)", async () => {
+    for (const n of [6, 8]) {
+      const { w } = await approvedStack({ [n]: { sha: "b1" } });
+      w.push(n);
+      w.pass();
+      assert.match((await w.step()).status!.description, /^承認済み。/, "main taken in: the file is the same");
+      w.push(n);
+      w.pulls[n].big = { sha: "b2" };
+      w.pass();
+      const r = await w.step();
+      assert.equal(r.rebuilt, true);
+      assert.match(r.status!.description, /Approve を待つ/);
+      assert.deepEqual(w.free(), []);
+    }
   });
 
   it("keeps the approval of the head whose key a run before #1781 wrote over with the merge commits' (#1781)", async () => {
