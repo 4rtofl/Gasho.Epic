@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// When .github/workflows/discord.yml tells Discord, and that the verification stage is gone (#1742).
+// When .github/workflows/epic.yml tells Discord (#1788), and that the verification stage is gone (#1742).
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -12,31 +12,62 @@ const root = new URL("../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 const list = (dir: string, ext: RegExp) => readdirSync(new URL(dir, root)).filter((f) => ext.test(f)).map((f) => `${dir}${f}`);
 
-describe("discord.yml", () => {
-  const yaml = () => read(".github/workflows/discord.yml");
-  /** The job's `if`, worked out for a run of a workflow that ended. */
-  const runs = (event: string, conclusion: string) => {
-    const text = /^    if: >-\n((?:      .*\n)+)/m.exec(yaml())?.[1] ?? assert.fail("the `if: >-` of the job");
-    const github = { event: { workflow_run: { event, conclusion } } };
-    return Boolean(new Function("github", `return (${text})`)(github));
+describe("epic.yml tells Discord (#1788)", () => {
+  const yaml = () => read(".github/workflows/epic.yml");
+  const job = () => /^  epic:\n([\s\S]*)$/m.exec(yaml())?.[1] ?? assert.fail("the job epic");
+  /** The steps of the job, each with the comment before the next one. */
+  const steps = () => job().split(/^      - /m).slice(1);
+  const at = (re: RegExp) => steps().findIndex((s) => re.test(s));
+  const tells = () => steps().filter((s) => /node scripts\/notify\/main\.ts/.test(s));
+  /** The steps only for the words to Discord: the token, the warning without it, and the two commands. */
+  const own = () => steps().slice(at(/^id: discord\n/));
+  /** A step's `if`, worked out for what main.ts left in its outputs. */
+  const runs = (step: string, outputs: Record<string, string>, over: { cancelled?: boolean; token?: string } = {}) => {
+    const text = /^(?: {8})?if: \$\{\{ (.*) \}\}$/m.exec(step)?.[1] ?? assert.fail(`an \`if\`: ${step}`);
+    const context = { epic: { outputs }, discord: { outcome: over.token ?? "success" } };
+    return Boolean(new Function("steps", "cancelled", `return (${text})`)(context, () => over.cancelled ?? false));
   };
+  const minutes = (text: string, indent: number) => Number(new RegExp(`^ {${indent}}timeout-minutes: (\\d+)`, "m").exec(text)?.[1] ?? assert.fail(`timeout-minutes: ${text}`));
 
-  it("runs after the Epic bot's look at every parent, when it went through, and after nothing else", () => {
-    assert.match(yaml(), /^on:\n  workflow_run:\n    workflows: \[Epic\][^\n]*\n    types: \[completed\]\n/m);
-    assert.match(read(".github/workflows/epic.yml"), /^name: Epic$/m);
-    assert.equal(runs("workflow_dispatch", "success"), true);
-    for (const c of ["failure", "cancelled", "skipped", "timed_out"]) assert.equal(runs("workflow_dispatch", c), false, c);
-    for (const e of ["issues", "pull_request_review", "workflow_run", "push"]) assert.equal(runs(e, "success"), false, e);
+  it("condition 1: at the end of the job that swept every parent, whether or not a parent failed, without waiting for a run of its own", () => {
+    assert.deepEqual(tells().map((s) => /main\.ts (\w+)$/m.exec(s)?.[1]), ["review", "stalled"]);
+    for (const s of tells()) {
+      assert.equal(runs(s, { notify: "true" }), true, s);
+      assert.equal(runs(s, { notify: "true" }, { token: "failure" }), true, "with GITHUB_TOKEN");
+      assert.equal(runs(s, { notify: "true" }, { cancelled: true }), false, s);
+    }
+    assert.equal(existsSync(new URL(".github/workflows/discord.yml", root)), false);
+    for (const f of list(".github/workflows/", /\.yml$/)) assert.doesNotMatch(read(f), /^    workflows: \[Epic\]/m, f);
   });
-  it("runs one at a time, and lets one that tells go on to the end", () => {
-    assert.match(yaml(), /^      group: discord\n      cancel-in-progress: false$/m);
+  it("condition 2: from one job only, which runs one at a time and lets the one that tells go on to the end", () => {
+    const all = list(".github/workflows/", /\.yml$/).flatMap((f) => [...read(f).matchAll(/node scripts\/notify\/main\.ts/g)].map(() => f));
+    assert.deepEqual(all, [".github/workflows/epic.yml", ".github/workflows/epic.yml"]);
+    assert.match(job(), /^    concurrency:\n      group: epic\n      cancel-in-progress: false\n/m);
   });
-  it("tells of the reviews and of what stalled, on main's scripts, with the secrets by the names they have", () => {
-    assert.match(yaml(), /^          ref: main$/m);
-    for (const cmd of ["review", "stalled"]) assert.match(yaml(), new RegExp(`run: node scripts/notify/main\\.ts ${cmd}$`, "m"));
-    assert.equal([...yaml().matchAll(/\$\{\{ secrets\.STAGING_DISCORD_WEBHOOK_URL \}\}/g)].length, 2);
-    assert.equal([...yaml().matchAll(/\$\{\{ secrets\.STAGING_DISCORD_MENTIONS \}\}/g)].length, 2);
-    assert.doesNotMatch(yaml(), /statuses: write|STAGING_R2|STAGING_NOTIFY|STAGING_URL/);
+  it("condition 3: after no other run of the Epic bot, not even for the token", () => {
+    assert.equal(own().length, 4);
+    for (const s of own()) for (const outputs of [{}, { absorbed: "true" }] as Record<string, string>[]) assert.equal(runs(s, outputs, { token: "failure" }), false, s);
+  });
+  it("condition 4: last in the job, with nothing that fails it, and within the time of its own", () => {
+    assert.ok(at(/^id: discord\n/) > at(/^name: 押し出された見直しを拾った\n/));
+    const long = own().filter((s) => !/run: echo /.test(s));
+    assert.equal(long.length, 3);
+    for (const s of long) assert.match(s, /^        continue-on-error: true$/m);
+    // main.ts keeps the 10 minutes it goes by (ABSORB_MS): a job past its time ends as cancelled
+    assert.ok(minutes(job(), 4) >= 10 + long.reduce((n, s) => n + minutes(s, 8), 0));
+  });
+  it("on main's scripts, as the App whose comments it reads back, with the secrets by the names they have in those steps only", () => {
+    assert.match(job(), /^          ref: main$/m);
+    assert.match(own()[0], /client-id: Iv23liebq2CEJz3AseW8/);
+    assert.doesNotMatch(own()[0], /owner:/);
+    assert.deepEqual([...own()[0].matchAll(/permission-([a-z-]+: \w+)/g)].map((m) => m[1]), ["contents: read", "pull-requests: write"]);
+    for (const s of tells()) {
+      assert.match(s, /GH_TOKEN: \$\{\{ steps\.discord\.outputs\.token \|\| github\.token \}\}/);
+      assert.match(s, /DISCORD_WEBHOOK_URL: \$\{\{ secrets\.STAGING_DISCORD_WEBHOOK_URL \}\}/);
+      assert.match(s, /DISCORD_MENTIONS: \$\{\{ secrets\.STAGING_DISCORD_MENTIONS \}\}/);
+    }
+    assert.equal([...yaml().matchAll(/secrets\.STAGING_/g)].length, 4);
+    assert.match(job(), /^      pull-requests: write/m);
   });
   it("main's macOS checks still tell with the same webhook (#1550)", () => {
     const macos = read(".github/workflows/macos-main.yml");
