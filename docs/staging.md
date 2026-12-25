@@ -66,4 +66,13 @@ UI/UX の変わる Epic の PR を、マージの前に Org の人がブラウ�
 
 ## インスタンスの大きさ
 
-モックの構成を Docker で測り（4 セッションで memory.peak が約 120 MiB）、lite（1/16 vCPU・256 MiB・2 GB）にしました。方式は `default` です。`durable_object` では `max_instances` が書けないためです。
+[`basic`](https://developers.cloudflare.com/containers/platform-details/limits/)（1/4 vCPU・メモリー 1 GiB・ディスク 4 GB）です。wasm のプラグインは、初めて動かすときに component を機械語にするので、そのあいだ CPU とメモリーが要ります。手元の Docker で同じ大きさに絞り、いちばん大きいカンバンの component で測って決めました（#1725）。
+
+| 大きさ | カンバンの用意 |
+|---|---|
+| 1/16 vCPU・256 MiB（前の大きさと同じ） | 10 分たっても終わらない |
+| 1/4 vCPU・1 GiB（`basic` と同じ） | 161 秒で動く |
+
+機械語にした結果はコンテナのディスクに残り、同じ component の 2 回目からは使い回します。ただし、コンテナのディスクは起きるたびに新しくなるので、休んだステージが起きたあとは、もう一度この用意が要ります。
+
+方式は `default` です。`durable_object` では `max_instances` が書けないためです。

@@ -47,7 +47,7 @@ gasho-hub は、gasho-web と gasho-daemon の版を見て Beta 機能を有効�
   - gasho-daemon にも渡すのは、gasho-daemon が gh を、セットアップの確かめ（`gh --version`・`gh auth status`）、「GitHub から clone」、プラグインが頼む gh、自動処理の GitHub の読み取りに使うため。渡さないと「gh が見つかりません」になるが、渡すと、どれも「検証ステージでは GitHub につながりません」と分かる文で失敗し、セットアップは「GitHub CLI：ログインしていません」の注意になる
 - 動かすもの：プラグインの部分は component で、daemon の部分は gasho-daemon が、hub の部分は gasho-plugin-host が動かす。gasho-plugin-host は、`scripts/staging/build.sh` が PR の Gasho.Daemon から作り（Gasho.Hub の `scripts/plugin-host.ts`。リリースと同じ）、tarball の gasho-hub の隣に置く。gasho-hub が、hub の部分のあるプラグインが入っているあいだだけ起動する
 - 外には出ないまま（`src/slot.ts` の `enableInternet = false`）。コンテナに鍵は置かない
-- メモリー：コンテナは `lite`（256 MiB）。プラグインを入れても、部分ごとのプロセスは増えない（daemon の部分は gasho-daemon の中で、hub の部分は 1 つの gasho-plugin-host の中で動く）
+- メモリーと CPU：コンテナは `basic`（1/4 vCPU・1 GiB）。daemon の部分は、初めて動かすときに gasho-daemon が component を機械語にするので、CPU とメモリーが要る。いちばん大きいカンバンは、手元の Docker で `basic` と同じ大きさに絞ると 161 秒で動き、1/16 vCPU・256 MiB では 10 分たっても用意が終わらない（#1725）。結果は `$XDG_CACHE_HOME` の下に残るが、コンテナのディスクは起きるたびに新しくなるので、起きたあとはもう一度用意が要る。プラグインを入れても、部分ごとのプロセスは増えない（daemon の部分は gasho-daemon の中で、hub の部分は 1 つの gasho-plugin-host の中で動く）
 
 ## 管理ダッシュボード（`/admin`）
 
