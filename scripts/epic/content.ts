@@ -109,6 +109,7 @@ export interface DiffPull {
   /** The head of an open sub PR, or the merge commit of a merged one: the key is read again when it changes. */
   sha: string;
   open: boolean;
+  /** Empty while the bot has not read the diff at this commit (headsSeen). */
   key: string;
 }
 
@@ -133,8 +134,8 @@ export interface DiffState {
 }
 
 /**
- * The hidden comment. Of the head as it is now with the sub PRs ready, or (ready false) as the bot read them last, for a
- * head that may have moved since: under another name, since scripts/notify/ takes the first as the sub PRs being ready.
+ * The hidden comment. Of the head with the sub PRs ready, or (ready false) as the bot saw them last while they are not
+ * (headsSeen): under another name, since scripts/notify/ takes the first as the sub PRs being ready.
  */
 export function diffComment(s: DiffState, ready = true): string {
   return `<!-- ${ready ? DIFF_STATE : LAST_DIFF_STATE} ${JSON.stringify(s).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")} -->`;
@@ -146,7 +147,7 @@ export function parseDiffState(body: string | null | undefined): DiffState | und
 }
 
 /**
- * The diffs as the bot read them last, whether the sub PRs are ready or not (#1781). They tell the key the head was seen
+ * The diffs as the bot read them last, whether the sub PRs are ready or not (#1781). They tell what the head was seen
  * with, when they are of the head (the table does not: its key for the head may be of the merge commits, reviewKey). And a
  * sub PR whose commit is the same is not read again: once the one under it is on main, GitHub lists the lines of both for
  * it until it takes main in.
@@ -170,8 +171,33 @@ function parseState(body: string | null | undefined, name: string): DiffState | 
   }
 }
 
-/** The sub PRs whose diff is to be read: those whose commit (head or merge commit) is not the one kept. */
+/**
+ * What the body keeps of a head put there before the sub PRs were ready (#1781): the commit of each sub PR then, with the
+ * key of its diff when the bot had read it at that commit, or none. It reads nothing.
+ */
+export function headsSeen(last: DiffState | undefined, head: string, pulls: readonly Omit<DiffPull, "key">[]): DiffState {
+  const key = (p: Omit<DiffPull, "key">) => last?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha)?.key ?? "";
+  return { head, pulls: pulls.map((p) => ({ repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: key(p) })) };
+}
+
+/** The key of what the sub PRs held, when the bot had read the diff of every one of them. */
+export const knownKey = (s: DiffState | undefined): string | undefined => (s && s.pulls.every((p) => p.key !== "") ? contentKeyOf(s.pulls) : undefined);
+
+/**
+ * Whether the sub PRs may hold something else than when the head was seen (#1781): one came or went, or its diff has
+ * another key. One whose diff was not read then counts as changed when its commit is another: main taken in alone too,
+ * which cannot be told apart then.
+ */
+export function changedSince(seen: DiffState, now: readonly DiffPull[]): boolean {
+  if (seen.pulls.length !== now.length) return true;
+  return now.some((p) => {
+    const then = seen.pulls.find((q) => q.repo === p.repo && q.number === p.number);
+    return !then || (then.key !== "" ? then.key !== p.key : then.sha !== p.sha);
+  });
+}
+
+/** The sub PRs whose diff is to be read: those whose commit (head or merge commit) is not the one kept, or kept with no key. */
 export function diffsToRead<P extends { repo: string; number: number; sha: string }>(prev: DiffState | undefined, pulls: P[]): { read: P[]; kept: DiffPull[] } {
-  const had = (p: P) => prev?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha);
+  const had = (p: P) => prev?.pulls.find((q) => q.repo === p.repo && q.number === p.number && q.sha === p.sha && q.key !== "");
   return { read: pulls.filter((p) => !had(p)), kept: pulls.flatMap((p) => (had(p) ? [had(p)!] : [])) };
 }

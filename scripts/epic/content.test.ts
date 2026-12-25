@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CONTENT_KEEP, contentComment, contentKeyOf, diffComment, diffKey, diffsToRead, lastDiffs, parseContentKeys, parseDiffState, sameContent, withHead, type DiffFile } from "./content.ts";
+import { CONTENT_KEEP, changedSince, contentComment, contentKeyOf, diffComment, diffKey, diffsToRead, headsSeen, knownKey, lastDiffs, parseContentKeys, parseDiffState, sameContent, withHead, type DiffFile } from "./content.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -105,5 +105,24 @@ describe("contentKeyOf and the diff state", () => {
     assert.equal(parseDiffState(waiting), undefined, "scripts/notify/ asks for a review again only once they are ready");
     assert.deepEqual(lastDiffs(diffComment(s)), s);
     assert.equal(lastDiffs("none"), undefined);
+  });
+
+  it("keeps the commits of the sub PRs for a head put there before they are ready, and tells by them what it has not read (#1781)", () => {
+    const pull = (number: number, sha: string) => ({ repo: "Gasho.Hub", number, sha, open: true });
+    const last = { head: A, pulls: [{ ...pull(1, "h1"), key: "k1" }, { ...pull(2, "h2"), key: "k2" }] };
+    const now = [pull(1, "h1"), pull(2, "h2b")];
+    const seen = headsSeen(last, B, now);
+    assert.deepEqual(seen, { head: B, pulls: [{ ...pull(1, "h1"), key: "k1" }, { ...pull(2, "h2b"), key: "" }] });
+    assert.equal(knownKey(seen), undefined);
+    assert.equal(knownKey(headsSeen(last, B, [pull(1, "h1"), pull(2, "h2")])), contentKeyOf(last.pulls), "nothing was pushed: known");
+    assert.deepEqual(lastDiffs(diffComment(seen, false)), seen);
+    assert.deepEqual(diffsToRead(seen, now).read.map((p) => p.number), [2], "one without a key is read");
+    const is = (sha1: string, key1: string, sha2: string, key2: string) => [{ ...pull(1, sha1), key: key1 }, { ...pull(2, sha2), key: key2 }];
+    assert.equal(changedSince(seen, is("h1", "k1", "h2b", "x")), false);
+    assert.equal(changedSince(seen, is("h1b", "k1", "h2b", "x")), false, "read then: by its key");
+    assert.equal(changedSince(seen, is("h1b", "other", "h2b", "x")), true);
+    assert.equal(changedSince(seen, is("h1", "k1", "h2c", "x")), true, "not read then: by its commit");
+    assert.equal(changedSince(seen, is("h1", "k1", "h2b", "x").slice(0, 1)), true, "one went");
+    assert.equal(changedSince(seen, [...is("h1", "k1", "h2b", "x"), { ...pull(3, "h3"), key: "y" }]), true, "one came");
   });
 });

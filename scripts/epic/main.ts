@@ -103,11 +103,14 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
+  changedSince,
   contentComment,
   contentKeyOf,
   diffComment,
   diffKey,
   diffsToRead,
+  headsSeen,
+  knownKey,
   lastDiffs,
   parseContentKeys,
   reviewKey,
@@ -1108,15 +1111,15 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const own = ownPulls(subs, pre);
   const ripe = !!open && allReady.state === "success";
   // A parent that waits for an approval holds its sub PRs' diffs (content.ts diffKey, #897), read once they are ready
+  const held = own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open }));
   const last = pre && lastDiffs(open?.body);
-  const diffs = pre && ripe ? await diffsOf(own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open })), last) : undefined;
-  // The key of the diffs the head was seen with. Another one now, at the same head: a sub PR under the top of its stack
-  // changed, and the head, which points at the top, did not move. An approval of it would count for what it does not hold
-  // (sameContent), so the commit is built again; the table keeps the key of the one before (#1781). After a run that ended
-  // before it wrote the body, the body has nothing of the head, and it stays. With every sub PR on main, the submodules
-  // point at the merge commits, and the head has moved.
-  const seenKey = last && last.head === open?.head.sha ? contentKeyOf(last.pulls) : undefined;
-  const changedUnderHead = !!diffs && seenKey !== undefined && seenKey !== contentKeyOf(diffs) && own.some((p) => p.open);
+  const diffs = pre && ripe ? await diffsOf(held, last) : undefined;
+  // Another content now than the head was seen with, at the same head: a sub PR under the top of its stack changed, and the
+  // head, which points at the top, did not move. An approval of it would count for what it does not hold (sameContent), so
+  // the commit is built again; the table keeps the key of the one before (#1781). After a run that ended before it wrote
+  // the body, the body has nothing of the head, and it stays. With every sub PR on main, the submodules point at the merge
+  // commits, and the head has moved.
+  const changedUnderHead = !!diffs && !!last && last.head === open?.head.sha && changedSince(last, diffs) && own.some((p) => p.open);
 
   const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   const branch = branchOf(parentNumber);
@@ -1171,10 +1174,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // A parent that waits for an approval holds its sub PRs' diffs instead (content.ts diffKey, #897): Chusai taking main
   // into a sub PR, and the sub PR going into main, keep them. The key of the merge commits (legacy) still counts while no
   // sub PR is open, so that the approvals of the pull requests from before #897 stand. While the diffs are not read (the
-  // sub PRs are not ready), the head keeps the key of the diffs it was seen with, for its approval to count later (#1781).
+  // sub PRs are not ready), the head keeps the key of the diffs it was seen with, for its approval to count later (#1781),
+  // and a new head the sub PRs' commits, to tell whether one changed under it. A head the body says nothing of, from
+  // before #1781, stays so: what it held when it was approved is not known.
   const legacy = reviewKey(donePulls(subs));
-  const keptKey = headSha === open?.head.sha ? seenKey : undefined;
-  const contentKey = diffs ? contentKeyOf(diffs) : (keptKey ?? legacy);
+  const seen = !pre || !headSha || last?.head === headSha || (!last && headSha === open?.head.sha) ? last : headsSeen(last, headSha, held);
+  const contentKey = diffs ? contentKeyOf(diffs) : (knownKey(seen) ?? legacy);
   const accepted = diffs && !own.some((p) => p.open) ? [contentKey, legacy] : [contentKey];
   const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
   const current = sameContent(headSha ?? "", accepted, contentKeys);
@@ -1233,7 +1238,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     series,
     bump,
     {
-      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : last ? diffComment(last, false) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
+      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
       carry: carryText,
       shots: shots && { section: shotsSection(shots.state, shots.before) },
       premerge: pre && {
