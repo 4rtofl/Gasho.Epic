@@ -156,14 +156,14 @@ describe("the state in the body", () => {
   it("goes under 「## submodule」 and before the review's section", () => {
     const sub: SubIssue = { repo: "Gasho.Plugins", number: 5, title: "x", state: "CLOSED", stateReason: "COMPLETED", defaultBranch: "main", closer: { kind: "pull_request", number: 280, merged: true, baseRefName: "main", mergeCommit: sha("8") } };
     const change = { path: "Gasho.Plugins", repo: "Gasho.Plugins", from: sha("0"), to: sha("8"), pr: 280 };
-    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { section: "## レビューの振り分け", lane: "human", active: false }, undefined, undefined, undefined, { section: "### 一緒に出るほかの変更", earlier: [] });
+    const body = prBody({ number: 232, title: "t" }, [sub], [change], [], undefined, "minor", { lane: { section: "## レビューの振り分け", lane: "human", active: false }, carry: { section: "### 一緒に出るほかの変更", earlier: [] } });
     assert.match(body, /## submodule[\s\S]*\| Gasho\.Plugins \|[\s\S]*### 一緒に出るほかの変更[\s\S]*## レビューの振り分け[\s\S]*## マージ/);
   });
 
   it("puts the revert guard's paragraph in the merge section, and nothing about carried work otherwise (#899)", () => {
-    const body = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { section: "", wait: "WAIT FOR THE REVERTS", earlier: [] });
+    const body = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", { carry: { section: "", wait: "WAIT FOR THE REVERTS", earlier: [] } });
     assert.match(body, /## マージ[\s\S]*`bump:patch` なので、Draft が外れたあと[\s\S]*WAIT FOR THE REVERTS/);
-    const none = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { section: "", earlier: [] });
+    const none = prBody({ number: 232, title: "t" }, [], [], [], undefined, "patch", { carry: { section: "", earlier: [] } });
     assert.doesNotMatch(none, /それらが承認されるまで|carry:ok|revert/);
   });
 });
@@ -174,7 +174,7 @@ describe("in main first (the carried side)", () => {
   ];
 
   it("says which Epic pull request put a sub PR in main's gitlink first", () => {
-    const body = prBody({ number: 223, title: "t" }, subs, [], [], undefined, "minor", undefined, undefined, undefined, undefined, { section: "", earlier: [{ repo: "Gasho.Plugins", pr: 272, by: 233 }] });
+    const body = prBody({ number: 223, title: "t" }, subs, [], [], undefined, "minor", { carry: { section: "", earlier: [{ repo: "Gasho.Plugins", pr: 272, by: 233 }] } });
     assert.match(body, /- \[x\] 4rtofl\/Gasho\.Plugins#270：plugins（4rtofl\/Gasho\.Plugins#272 で main に入った。#233 で先に main の gitlink に入った）/);
   });
 

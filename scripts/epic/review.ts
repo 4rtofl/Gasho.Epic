@@ -16,7 +16,7 @@
 // which sigw's OIDC exchange would refuse. When the key is missing, or Claude fails, the review
 // says so and the pull request goes to a person (`epic-acceptance` never passes by mistake).
 //
-//   node scripts/epic/review.ts <pr> <key>     review the Epic pull request <pr> about the sub PRs <key> (lane.ts reviewKey)
+//   node scripts/epic/review.ts <pr> <key>     review the Epic pull request <pr> about the sub PRs <key> (content.ts reviewKey)
 //   node scripts/epic/review.ts prompt <pr>    print what Claude would read; writes nothing, calls no Claude
 //
 // Environment: GH_TOKEN (the Gasho Epic App's token: pull requests and issues write), EPIC_AUTO_REVIEW, EPIC_REVIEW_MODEL,
@@ -26,8 +26,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { appendFileSync } from "node:fs";
 import { env, github, isStatus, type GitHub } from "../lib/github.ts";
 import { carriedForReview, parseCarry } from "./carry.ts";
-import { laneKeyOf, parseDiffState } from "./content.ts";
-import { autoReviewActive, laneOf, parseState, reviewKey, verdictOf, type PullReview } from "./lane.ts";
+import { laneKeyOf, parseDiffState, reviewKey } from "./content.ts";
+import { autoReviewActive, laneOf, parseState, verdictOf, type PullReview } from "./lane.ts";
 import { EPIC, OWNER, classify, parentOfBranch, parseCodeowners, type SubIssue } from "./plan.ts";
 import { RESULT_SCHEMA, SYSTEM_PROMPT, buildUserMessage, followupIssue, reviewBody, skippedBody, validateResult, type ReviewInput, type ReviewMeta } from "./review-plan.ts";
 

@@ -55,7 +55,7 @@ export interface CarriedPull {
 /** What the bot keeps in the body between runs (worked out again when the head or the sub PRs change). */
 export interface Carry {
   head: string;
-  /** The parent's own sub PRs (reviewKey of lane.ts): a change of them works it out again. */
+  /** The parent's own sub PRs (reviewKey of content.ts): a change of them works it out again. */
   key: string;
   pulls: CarriedPull[];
   /** Commits that came in with no pull request (pushed to main). */

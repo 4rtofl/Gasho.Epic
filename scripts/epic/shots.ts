@@ -138,7 +138,7 @@ export function splitBySince<P extends DonePull>(pulls: P[], since: string): { c
 
 // ---- What the bot keeps in the body ----
 
-/** What the bot last read: for the head and the counted sub PRs (key, lane.ts reviewKey), each sub PR's body. */
+/** What the bot last read: for the head and the counted sub PRs (key, content.ts reviewKey), each sub PR's body. */
 export interface ShotsState {
   head: string;
   key: string;

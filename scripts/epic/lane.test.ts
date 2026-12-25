@@ -14,13 +14,13 @@ import {
   laneSection,
   needsAutoReview,
   parseState,
-  reviewKey,
   stateComment,
   verdictComment,
   verdictOf,
   type LaneState,
   type PullReview,
 } from "./lane.ts";
+import { reviewKey } from "./content.ts";
 import type { Acceptance } from "./plan.ts";
 import type { Routing } from "./route.ts";
 

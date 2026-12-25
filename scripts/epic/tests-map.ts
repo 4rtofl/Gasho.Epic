@@ -239,7 +239,7 @@ const settled = (p: TestsPull) => problemsOf(p).length === 0;
 
 // ---- What the bot keeps in the body ----
 
-/** What the bot last read: for the head and the sub PRs (key, lane.ts reviewKey), each sub PR's section. */
+/** What the bot last read: for the head and the sub PRs (key, content.ts reviewKey), each sub PR's section. */
 export interface TestsState {
   head: string;
   key: string;

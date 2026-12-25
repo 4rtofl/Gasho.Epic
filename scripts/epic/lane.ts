@@ -12,7 +12,6 @@
 // EPIC_AUTO_REVIEW is not `on`), `review:auto` still waits for a CODEOWNERS approval, and the automatic review only writes
 // its answer on the pull request, to be compared with the person's.
 
-import { createHash } from "node:crypto";
 import type { Acceptance, Approval } from "./plan.ts";
 import type { Hit, Routing } from "./route.ts";
 
@@ -63,15 +62,6 @@ export function parseState(body: string | null | undefined): LaneState | undefin
   } catch {
     return undefined;
   }
-}
-
-/** The sub PRs (with the commits they merged as) that a route and an automatic review are about. */
-export function reviewKey(pulls: { repo: string; number: number; commit: string }[]): string {
-  const text = pulls
-    .map((p) => `${p.repo}#${p.number}@${p.commit}`)
-    .sort()
-    .join("\n");
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
 // ---- The automatic review's answer ----

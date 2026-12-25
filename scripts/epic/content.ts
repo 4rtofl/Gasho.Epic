@@ -6,14 +6,22 @@
 // main whenever main moves (main.ts; a draft that moves the same things stays, #1566), so the head changes even when the
 // parent's work in it is the same: an approval of
 // the earlier commit would no longer count. The key of the content is the sub PRs that are on main and the commits they
-// merged as (lane.ts reviewKey): building it again on a newer main, raising the series in versions.json too, keeps it;
+// merged as (reviewKey): building it again on a newer main, raising the series in versions.json too, keeps it;
 // a new sub PR on main changes it. The bot keeps the key of each head it puts there in the pull request's body (a hidden
 // comment, CONTENT_STATE), and an approval of a commit whose key is the key now counts as one of the head (`review:ui-ux`
 // in pair.ts and `review:human` in plan.ts). A commit the table does not hold (from before #745, or pushed by a person)
 // counts only when it is the head. No GitHub here: main.ts does the reading and writing.
 
 import { createHash } from "node:crypto";
-import { reviewKey } from "./lane.ts";
+
+/** The sub PRs (with the commits they merged as) as a key: the same sub PRs at the same commits give the same key. */
+export function reviewKey(pulls: { repo: string; number: number; commit: string }[]): string {
+  const text = pulls
+    .map((p) => `${p.repo}#${p.number}@${p.commit}`)
+    .sort()
+    .join("\n");
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
 
 /** The commits the bot put on the branch, newest last, each with the key of its content. */
 export type ContentKeys = readonly { commit: string; key: string }[];
