@@ -107,7 +107,6 @@ describe("the job scripts of ci.yml", () => {
       "npm run typecheck",
       "npm test",
       "npm ci",
-      "npm run typecheck",
       "npm test",
       "npm ci",
       "npm test",

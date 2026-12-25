@@ -1,12 +1,11 @@
 {
-  "install": ["npm ci", "npm ci --prefix infra/staging", "npm ci --prefix infra/release-trigger"],
+  "install": ["npm ci", "npm ci --prefix infra/release-trigger", "npm ci --prefix infra/github-events"],
   "verify": [
     "pipx run reuse==6.3.0 lint",
     "npm run typecheck",
     "npm test",
-    "npm --prefix infra/staging run typecheck",
-    "npm --prefix infra/staging test",
-    "npm --prefix infra/release-trigger test"
+    "npm --prefix infra/release-trigger test",
+    "npm --prefix infra/github-events test"
   ],
-  "lockfile": "for d in . infra/staging infra/release-trigger; do npm install --prefix \"$d\" --package-lock-only --ignore-scripts --no-audit --no-fund || exit 1; done"
+  "lockfile": "for d in . infra/release-trigger infra/github-events; do npm install --prefix \"$d\" --package-lock-only --ignore-scripts --no-audit --no-fund || exit 1; done"
 }

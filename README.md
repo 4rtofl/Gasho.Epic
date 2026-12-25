@@ -24,6 +24,8 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
+Gasho.Web は撤退します（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。撤退の案内を出す版が最後の版で、新しい機能を足しません。画面の作業は Gasho.GPUI で行います（[Gasho.Web には機能を足さない](CONTRIBUTING.md#gashoweb-には機能を足さない)）。
+
 ## 取ってくる
 
 ```sh
@@ -64,4 +66,4 @@ Gasho Canary は Epic の PR のマージで gitlink が進むと出ますが、
 | [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、スクリーンショット、完了の条件と試験、サイト記載内容の変更、手で更新するとき |
 | [Epic の PR のレビュー](docs/epic-review.md) | CODEOWNERS の Approve、一緒に出るほかの変更 |
 | [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、Stable の切り出しと急ぎの直し、`stable.json` |
-| [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |
+| [Discord への知らせ](docs/discord.md) | レビューの依頼・催促・止まった PR の知らせ、要る secret |

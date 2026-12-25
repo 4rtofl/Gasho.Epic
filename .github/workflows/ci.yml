@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# scripts/ の型と試験と、stable.json（#265）と、検証ステージの入口の Worker（infra/staging/。#623）の型と試験と、定期実行の Worker（infra/release-trigger/。#813）の試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
+# scripts/ の型と試験と、stable.json（#265）と、Cloudflare の Worker（infra/release-trigger/。#813、infra/github-events/。#1801）の試験を確かめる。epic.yml が、この name（CI）で終わりを待つ（PR に epic-acceptance を付ける）。
 #
 # PR が変えるものが submodule の指す先（gitlink）と versions.json だけのとき（Epic の bot の PR）は、重い手順を省いて成功で終える
 # （#1694）。残りのファイルは main の CI が確かめたものと同じため。scripts は必須のチェックで、job ごと飛ばすと成功と数えられるので、
@@ -56,8 +56,8 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
-            infra/staging/package-lock.json
             infra/release-trigger/package-lock.json
+            infra/github-events/package-lock.json
       # 全てのファイルに著作権とライセンスの表示があること（REUSE、#766）。コメントを書けないファイルは REUSE.toml に書く。
       # 必須のチェック scripts の中で確かめる（ルールセットは変えない）
       - if: steps.light.outputs.light != 'true'
@@ -68,16 +68,6 @@ jobs:
         run: npm run typecheck
       - if: steps.light.outputs.light != 'true'
         run: npm test
-      # 検証ステージの入口の Worker・受付の DO（#623）。必須のチェック scripts の中で確かめる（ルールセットは変えない）
-      - if: steps.light.outputs.light != 'true'
-        run: npm ci
-        working-directory: infra/staging
-      - if: steps.light.outputs.light != 'true'
-        run: npm run typecheck
-        working-directory: infra/staging
-      - if: steps.light.outputs.light != 'true'
-        run: npm test
-        working-directory: infra/staging
       # 定期実行の Worker（10 分ごとに Epic を、15 分ごとに各リポジトリの release.yml を起動する。#813）。型の確かめは無い。
       # 必須のチェック scripts の中で確かめる（ルールセットは変えない）
       - if: steps.light.outputs.light != 'true'
@@ -86,6 +76,13 @@ jobs:
       - if: steps.light.outputs.light != 'true'
         run: npm test
         working-directory: infra/release-trigger
+      # Issue の出来事を受けて Epic に知らせる Worker（#1801）
+      - if: steps.light.outputs.light != 'true'
+        run: npm ci
+        working-directory: infra/github-events
+      - if: steps.light.outputs.light != 'true'
+        run: npm test
+        working-directory: infra/github-events
       # stable.json の版のリリースがあり、daemon・hub・web は epic のコミットの時点で出ていた版で、gpui（あれば）は公開済みの
       # Stable のリリースであること（#1452）。必須のチェック scripts で落ちるように、
       # 別の job にせず、stable.json を変えない PR でも確かめる（重い手順を省く PR のほかは。#1694）。各リポジトリのタグと履歴は git で読み、API はリリースの一覧

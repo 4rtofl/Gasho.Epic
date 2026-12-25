@@ -181,6 +181,8 @@ export interface ClosingPull {
   baseRefName: string;
   mergeCommit?: string;
   mergedAt?: string;
+  /** Its head: once merged, the one that went in. */
+  head?: string;
 }
 
 /**
@@ -217,7 +219,7 @@ export interface SubIssue {
 }
 
 export type Verdict =
-  | { kind: "done"; commit: string; at: string; pr: number }
+  | { kind: "done"; commit: string; at: string; pr: number; head?: string }
   | { kind: "open" }
   | { kind: "excluded" }
   | { kind: "closed_without_merge" };
@@ -237,7 +239,7 @@ export function classify(s: SubIssue): Verdict {
   if (s.stateReason === "NOT_PLANNED") return { kind: "excluded" };
   const c = s.closer;
   const p = c?.kind === "commit" ? c.pulls?.find((p) => mergedInto(p, s.defaultBranch, c.oid)) : c;
-  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number };
+  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number, ...(p.head ? { head: p.head } : {}) };
   return { kind: "closed_without_merge" };
 }
 
@@ -658,8 +660,9 @@ export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) st
 /**
  * Which parents a run works out (#91). A run whose event says what changed works out only the parents it touches, so
  * that a burst of events does not use up the App's rate limit: one parent issue opened, closed or relabeled is that
- * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from a repository's epic-notify.yml,
- * which carries only the repository and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
+ * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from the Worker
+ * infra/github-events, and from a repository's epic-notify.yml until #1800 removes it, which carries only the repository
+ * and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
  * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (a draft that moves the
  * same things keeps its head, keptBase). Only the
  * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also

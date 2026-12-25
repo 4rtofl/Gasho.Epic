@@ -1,0 +1,16 @@
+{
+  "name": "gasho-github-events",
+  "description": "GitHub App の webhook で Issue の出来事を受けて、Gasho.Epic に repository_dispatch で知らせる Worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "deploy": "cf deploy",
+    "tail": "cf observability tail --worker gasho-github-events",
+    "test": "node --test --disable-warning=ExperimentalWarning \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "cf": "^1.4.0",
+    "wrangler": "^4.177.0"
+  }
+}

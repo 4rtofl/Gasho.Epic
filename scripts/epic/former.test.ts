@@ -23,11 +23,10 @@ describe("what the former rules left on a pull request (#1741)", () => {
 });
 
 // Condition 8 of #1741: what people read says nothing of the former rules as if they stood. A line that says since when
-// they do not (`#1741`) may name them. The stage (scripts/staging, staging*.yml, docs/staging.md) still goes by `ui-ux`
-// until #1742 takes it away.
+// they do not (`#1741`) may name them.
 describe("the documents and the comments (#1741)", () => {
   const root = new URL("../../", import.meta.url);
-  const list = (dir: string, ext: RegExp) => readdirSync(new URL(dir, root)).filter((f) => ext.test(f) && !f.startsWith("staging")).map((f) => `${dir}${f}`);
+  const list = (dir: string, ext: RegExp) => readdirSync(new URL(dir, root)).filter((f) => ext.test(f)).map((f) => `${dir}${f}`);
   const FORMER = /ui-ux|UI\/UX の変更|review:auto|review:two-approvals|自動レビュー|レビューの振り分け|two-approvals|EPIC_AUTO_REVIEW/;
   const lines = (path: string) => readFileSync(new URL(path, root), "utf8").split("\n").flatMap((text, i) => (FORMER.test(text) && !text.includes("#1741") ? [`${path}:${i + 1}: ${text.trim()}`] : []));
 
@@ -36,7 +35,7 @@ describe("the documents and the comments (#1741)", () => {
     assert.deepEqual(files.flatMap(lines), []);
   });
   it("nor does the code, but former.ts", () => {
-    const dirs = ["scripts/epic/", "scripts/lib/", "scripts/sub-pr/", "scripts/triage/", "scripts/beta/"];
+    const dirs = ["scripts/epic/", "scripts/lib/", "scripts/sub-pr/", "scripts/triage/", "scripts/beta/", "scripts/notify/"];
     const files = dirs.flatMap((d) => list(d, /\.ts$/)).filter((f) => !f.endsWith(".test.ts") && f !== "scripts/epic/former.ts");
     assert.deepEqual(files.flatMap(lines), []);
   });

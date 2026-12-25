@@ -114,7 +114,7 @@ describe("guarded", () => {
     for (const p of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", "scripts/sub-pr/main.ts", "scripts/lib/github.ts", "package.json", "package-lock.json", ".github/workflows/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge-epic.yaml"]) {
       assert.equal(guarded(p), true, p);
     }
-    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "scripts/libs/x.ts", "infra/staging/package.json", "infra/release-trigger/package-lock.json", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
+    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "scripts/libs/x.ts", "infra/release-trigger/package-lock.json", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
       assert.equal(guarded(p), false, p);
     }
   });

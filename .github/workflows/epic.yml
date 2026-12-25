@@ -57,21 +57,21 @@
 #   消えるので、Chusai に扱わせない。PR を開いた直後に付け、外されていれば、動くたびに付け直す
 #
 # 動くときと、作り直す親（#91）。API の上限に当たらないよう、きっかけのわかる実行は、関わる親だけを作り直す：
-# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
-#   epic-notify.yml が repository_dispatch で知らせる。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
+# - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。Cloudflare の Worker
+#   （infra/github-events）が、GitHub App の webhook で受けて、repository_dispatch で知らせる（#1800）。各リポジトリの epic-notify.yml も、
+#   #1800 のほかの sub-issue が消すまで残り、同じ知らせを送る。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
 # - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* か site を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を、新しい main の上に作り直す（進めるものが変わらない Draft は head を残す。#1566）
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
-#   始める親は実行の番号でずらし、main.ts が動き出して 7 分半を過ぎたら新しい親を始めずに成功で終わる（timeout-minutes の 10 分に
+#   始める親は実行の番号でずらし、main.ts が動き出して 7 分半を過ぎたら新しい親を始めずに成功で終わる（知らせの前までを 10 分に
 #   収める。始めなかった親は、警告と Summary に出す。#1706）。
 #   すでにある Issue を手でつないだときは、これで拾う。API の上限や時間で止まった実行の残りも、これで拾う（待つ間に押し出された
 #   実行の親は、次に動いた実行が先に拾う。下の「押し出された実行」）。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
-#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
-#   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
-#   成功で終わったどの実行のあとにも動く（#966）
+#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。Discord への知らせは、
+#   この補いか、押し出された補いを引き取った実行の終わりにだけ動く（下の「Discord への知らせ」）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
 # - epic/<n> の PR にレビューが付いた・外された（pull_request_review）、`hold` を付け外しした（pull_request）。
 #   親 n を作り直す
@@ -84,12 +84,32 @@
 # - 押し出された「すべての親の見直し」は、前の見直しが終わってから 30 分たっているときだけ、残りとして拾う。見直しは 4〜7 分
 #   かかり、いつも拾うと、どの実行も長くなって Approve の実行を待たせるため
 # - 押し出された「main が進んだ」は、Draft でない PR の親だけを作り直す（Draft は、上の決まりで head を残すため）
-# - 拾った分は、main.ts が動き出して 7 分半を過ぎたら新しく始めない（timeout-minutes の 10 分に収める）。残りはログ（警告）と
+# - 拾った分は、main.ts が動き出して 7 分半を過ぎたら新しく始めない（知らせの前までを 10 分に収める）。残りはログ（警告）と
 #   Summary に出し、10 分ごとの補いに任せる
 # - 手で取り消した実行と、timeout-minutes で止まった実行（GitHub は cancelled にする）も、同じに拾う。見分けるには実行ごとに
 #   API を呼ぶことになり、作り直しは何度しても同じになるため
 # - 押し出された実行を読めないときは、警告を出し、自分の親だけを作り直す。次の実行が、その分までさかのぼって拾う
 # - 拾った親の作り直しに失敗しても、自分の親と残りの親は作り直し、実行は最後に失敗で終わる
+#
+# Discord への知らせ（#1742・#1788。中身は scripts/notify/、決まりは docs/discord.md）。承認を待つ Epic の PR を、job epic の
+# 終わりで知らせる：
+# - レビュー（main.ts review）：Draft でない `review:human` の PR で、レビューを頼まれた人（CODEOWNERS の人）に、PR の URL を
+#   送る（#706・#1742）。知らせてから 24 時間レビューの無い人（#875）と、Request changes のあとに直しが入った人（#740・#1049）にも
+#   もう一度送る。1 つの PR の 1 回に当たったものは、1 通にまとめる
+# - 止まった PR（main.ts stalled）：今の中身に Approve が付いてから 1 時間たってもマージされていない PR を、@4rna-y に知らせる（#1049）
+# - 動くのは、すべての親の見直し（10 分ごとの補い）と、押し出された見直しを引き取った実行だけ（main.ts の出力 notify）。引き取るのは
+#   前の見直しから 30 分たったとき。親を作り直す時間が残らなくても知らせる。ほかの実行では、待っている PR のコメントとレビューを
+#   読まない（#966）
+# - 別の workflow にしない。補いのあとの workflow_run で動かすと、混んで補いが取り消され続けるあいだ、一度も動かなかった（#1788）。
+#   この job は 1 つずつ動くので、2 つの知らせは重ならず、ランナーも増えない
+# - 送ったことは、PR の bot のコメントの隠しの目印に残し、同じことは 2 回送らない。送れなかったときは目印を戻し、次の回にまた送る
+# - 失敗しても時間切れでも、job の結果は変わらない（continue-on-error と、step ごとの timeout-minutes）。epic-acceptance は、その前に
+#   main.ts が書き終えている。job の timeout-minutes は、main.ts までの 10 分に、知らせの 5 分を足したもの
+# - 鍵（リポジトリの secret）は、知らせる step にだけ渡す。どちらも、名前は #1742 より前のまま：
+#   STAGING_DISCORD_WEBHOOK_URL：Discord のチャンネルの Webhook の URL。無いあいだは知らせない。macos-main.yml も使う
+#   STAGING_DISCORD_MENTIONS：GitHub のユーザー名と Discord のユーザー ID の対応（4rna-y=123…,totosuki=456…）。無い人は名前で書く
+# - Webhook の URL と Discord のユーザー ID は、ログに出さない（対応の中の 5 桁以上の数字はすべて ::add-mask:: で伏せ、読めない組は
+#   位置だけ、失敗は HTTP のステータスだけを出す）
 #
 # どの実行も、使った API の回数と残りの回数を、ログと job の Summary に出す。API の上限（403・429 の rate limit）に
 # 当たったら、その時点で作り直しを止め、終えなかった親をログ（警告）と Summary に出して、成功で終える。
@@ -209,11 +229,12 @@ jobs:
       group: epic
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # main.ts までの 10 分と、Discord への知らせの 5 分
     permissions:
       contents: read
       actions: read # 押し出された実行の一覧を読む（RUNS_TOKEN。#1695）。どちらの App にも Actions の権限が無い
       statuses: write # epic-acceptance を付ける（STATUS_TOKEN の App のトークンを作れなかったときの GITHUB_TOKEN のため）
+      pull-requests: write # Discord に送ったことの目印のコメント（知らせの App のトークンを作れなかったときの GITHUB_TOKEN のため）
     steps:
       - uses: actions/checkout@v7
         with:
@@ -281,3 +302,38 @@ jobs:
       - name: 押し出された見直しを拾った
         if: ${{ !cancelled() && steps.epic.outputs.swept == 'true' }}
         run: echo "押し出された、すべての親の見直しを拾った"
+      # Discord への知らせ（#1788。冒頭の「Discord への知らせ」）。上の 2 つの印を付けたあと、job の最後に置く。GitHub を読み書き
+      # するトークンは、Gasho Triage の App のもの（#965）。前に送ったことの目印は、この App と GITHUB_TOKEN のコメントだけを読む
+      # （scripts/notify/mark.ts）ので、Gasho Epic の App では書かない。作れなければ GITHUB_TOKEN で続ける
+      - id: discord
+        if: ${{ !cancelled() && steps.epic.outputs.notify == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-pull-requests: write
+      - if: ${{ !cancelled() && steps.epic.outputs.notify == 'true' && steps.discord.outcome != 'success' }}
+        run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、Discord への知らせを GITHUB_TOKEN で続ける（#965。App の権限（Contents・Pull requests）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
+      - name: レビューの依頼を Discord で知らせる
+        if: ${{ !cancelled() && steps.epic.outputs.notify == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/notify/main.ts review
+        env:
+          GH_TOKEN: ${{ steps.discord.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.discord.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
+      - name: 承認のあと止まった PR を Discord で知らせる
+        if: ${{ !cancelled() && steps.epic.outputs.notify == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/notify/main.ts stalled
+        env:
+          GH_TOKEN: ${{ steps.discord.outputs.token || github.token }}
+          GH_TOKEN_NAME: ${{ steps.discord.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTIONS: ${{ secrets.STAGING_DISCORD_MENTIONS }}
