@@ -77,7 +77,7 @@ Stable の z は、選んだ Canary の z に 1 を足して 100 倍した番号
 }
 ```
 
-取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
+取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、PR（submodule の更新と `versions.json` だけを変えるもののほか。[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
 
 - `epic` が Gasho.Epic の main の祖先であること
 - `daemon-v<版>`・`hub-v<版>`・`web-v<版>` のリリースがあり、下書きでも pre-release でもないこと

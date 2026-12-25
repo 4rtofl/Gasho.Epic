@@ -1,7 +1,7 @@
 // Runs GitHub Actions workflows by workflow_dispatch on Cloudflare's Cron Triggers: for now, the Release workflows of
 // Gasho.Daemon, Gasho.Hub, Gasho.Web, Gasho.Plugins and Gasho.GPUI every 15 minutes, Gasho.Senju's and Gasho.Installer's
 // every 15 minutes in a cron of their own (4rtofl/Gasho.Epic#822), and Gasho.Epic's submodule bot every 10 minutes
-// (wrangler.jsonc). GitHub Actions' own schedule did not fire, so Cloudflare keeps the rhythm instead. Whether anything
+// (cloudflare.config.ts). GitHub Actions' own schedule did not fire, so Cloudflare keeps the rhythm instead. Whether anything
 // gets published is still decided by the workflow itself; this Worker only starts the workflows.
 //
 // It calls GitHub as the GitHub App gasho-release-cron-app: each cron invocation signs a JWT with the App's private
@@ -18,7 +18,7 @@ export interface Dispatch {
 }
 
 export interface Env {
-	/** What each Cron Trigger dispatches, by its expression (triggers.crons in wrangler.jsonc). */
+	/** What each Cron Trigger dispatches, by its expression (the schedules of triggers in cloudflare.config.ts). */
 	DISPATCHES: Record<string, Dispatch[]>;
 	/** The GitHub App's Client ID, the JWT's issuer. */
 	GITHUB_APP_CLIENT_ID: string;
@@ -46,7 +46,7 @@ export async function importPrivateKey(pem: string): Promise<CryptoKey> {
 	if (/-----BEGIN RSA PRIVATE KEY-----/.test(pem)) {
 		throw new Error(
 			"GITHUB_APP_PRIVATE_KEY is a PKCS#1 key (BEGIN RSA PRIVATE KEY), as GitHub hands it out; WebCrypto needs PKCS#8. " +
-				"Convert it and put it in again: openssl pkcs8 -topk8 -nocrypt -in <key>.pem | npx wrangler secret put GITHUB_APP_PRIVATE_KEY",
+				"Convert it and put it in again: openssl pkcs8 -topk8 -nocrypt -in <key>.pem | npx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gasho-release-trigger --type secret_text",
 		);
 	}
 	const body = pem
@@ -133,7 +133,7 @@ export async function runCron(
 	now: () => number = Date.now,
 ): Promise<void> {
 	const targets = env.DISPATCHES[cron];
-	if (!targets?.length) throw new Error(`nothing to dispatch for the cron "${cron}" (DISPATCHES in wrangler.jsonc)`);
+	if (!targets?.length) throw new Error(`nothing to dispatch for the cron "${cron}" (DISPATCHES in cloudflare.config.ts)`);
 	const repositories = repositoryNames(cron, targets);
 	const key = await importPrivateKey(env.GITHUB_APP_PRIVATE_KEY);
 	const jwt = await appJwt(env.GITHUB_APP_CLIENT_ID, key, now());

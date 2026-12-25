@@ -5,8 +5,8 @@
 // The Epic pull request of a parent that waits for an approval, before its sub PRs are on main (4rtofl/Gasho.Epic#894,
 // #897). The sub PRs of such a parent (scripts/lib/epic-approval.ts approvalNeeded) stay out of the repositories' main
 // until the Epic pull request is approved: the required check `epic-approved` holds them back (#896 puts it on them as
-// pending). Meanwhile the Epic pull request points each submodule at the head of the open sub PRs, so that the staging
-// stage builds them and the review reads them:
+// pending). Meanwhile the Epic pull request points each submodule at the head of the open sub PRs, so that the
+// review reads them:
 //
 // - The sub PRs of one parent in one repository are stacked: the base of the first is the default branch, the base of
 //   each later one the branch of the one before (stacksOf). The submodule points at the head of the top one. Two or more
@@ -30,7 +30,7 @@
 
 import { closesIn } from "../lib/closing.ts";
 import { EPIC_APPROVED } from "../sub-pr/run.ts";
-import { OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
+import { HOLD_LABEL, OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
 
 export { EPIC_APPROVED };
 
@@ -55,6 +55,8 @@ export interface HeadState {
   approved?: { state: string; description: string };
   /** Chusai asked a person about this head (its comment `<!-- chusai state=needs-human head=<head> ... -->`). */
   chusai: boolean;
+  /** The sub PR has the `hold` label (#1449): it stays out of main, approved or not, until a person takes the label off. */
+  hold?: boolean;
 }
 
 /** The open sub PRs of a parent in one repository, bottom first, or why they do not hold together. */
@@ -263,13 +265,14 @@ export function readiness(subs: SubIssue[], r: Readiness[]): Acceptance {
 /**
  * `epic-acceptance` of a parent that waits for an approval, from what the gates made of readiness (a): while a sub-issue
  * is not on main (merged), or a submodule points at a sub PR's head (premerge), it does not pass. Approved (all but the
- * merge passes), it says the sub PRs are going into main and which are left.
+ * merge passes), it says the sub PRs are going into main and which are left, and which of them `hold` keeps out (heads).
  */
-export function mergedGate(a: Acceptance, merged: Acceptance, premerge: boolean, left: OpenPull[]): Acceptance {
+export function mergedGate(a: Acceptance, merged: Acceptance, premerge: boolean, left: OpenPull[], heads?: Map<string, HeadState>): Acceptance {
   if (a.state === "failure") return a;
   if (merged.state === "success" && !premerge) return a;
   if (a.state === "success") {
-    return { state: "pending", description: clip(`承認済み。sub PR を main に入れるのを待つ（残り：${left.map(pullRef).join("・") || "submodule の更新"}）`) };
+    const name = (p: OpenPull) => `${pullRef(p)}${heads?.get(key(p))?.hold ? `（\`${HOLD_LABEL}\` のラベルがある）` : ""}`;
+    return { state: "pending", description: clip(`承認済み。sub PR を main に入れるのを待つ（残り：${left.map(name).join("・") || "submodule の更新"}）`) };
   }
   return a;
 }
@@ -297,6 +300,7 @@ export function headsQuery(pulls: OpenPull[]): string {
       .map(
         (p) => `p${p.number}: pullRequest(number: ${p.number}) {
         headRefOid
+        labels(first: 100) { nodes { name } }
         commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
           __typename
           ... on CheckRun { name status conclusion }
@@ -334,7 +338,8 @@ export function parseHeads(data: any, pulls: OpenPull[]): Map<string, HeadState>
       }
     }
     const comments = ((node.comments?.nodes ?? []) as any[]).map((c) => ({ login: c?.author?.login ?? "", body: c?.body ?? "" }));
-    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head) });
+    const hold = ((node.labels?.nodes ?? []) as any[]).some((l) => l?.name === HOLD_LABEL);
+    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}) });
   }
   return out;
 }

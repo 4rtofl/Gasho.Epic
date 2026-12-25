@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Checks stable.json (#265), run by the scripts job of .github/workflows/ci.yml on every pull request and push, so a
-// wrong stable.json fails a required check. Its daemon, hub and web stay for the install Workers only, until #1020; gpui
+// Checks stable.json (#265), run by the scripts job of .github/workflows/ci.yml on every push, and on every pull
+// request but those that only move submodules and the series (scripts/ci/light.ts, #1694), so a wrong stable.json fails a
+// required check. It reads nothing else of the working tree, neither versions.json nor the gitlinks. Its daemon, hub and web stay for the install Workers only, until #1020; gpui
 // is the version of Gasho (Stable), the app (#1452. check.ts).
 //
 //   node scripts/stable/main.ts [file]   check file (stable.json by default); exits 1 with what is wrong

@@ -23,37 +23,21 @@
 # - Draft を外したら、Gasho Epic の App のトークンで、自動マージ（squash）を有効にする（切れていれば毎回。#81）。チェックが
 #   もう通っていれば、すぐにマージする。App のトークンでマージするので、マージで動くほかのワークフローも動く
 #   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる
-#   - `bump:minor`・`bump:major`：bot が CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今の中身に CODEOWNERS
+#   - `bump:minor`・`bump:major`・`bump:*` の無いもの：bot が `review:human` を付け、CODEOWNERS にレビューを依頼する。`epic-acceptance` は、今の中身に CODEOWNERS
 #     の Approve が付くまで通らない。Approve が付くとマージされる
 #   - 中身は、main に入った sub PR と、それぞれのマージのコミットの組（#745。scripts/epic/content.ts）。bot は、置いた head
 #     ごとに中身のキーを PR の本文（隠しコメント）に残す。main が進んで PR を作り直しても、Approve したコミットのキーが今の
-#     キーと同じなら、その Approve を数える（`review:human`・`review:ui-ux`）。キーが変わったら Approve し直す。Changes
+#     キーと同じなら、その Approve を数える。キーが変わったら Approve し直す。Changes
 #     requested は、その人が Approve し直すまで残る
-# - `bump:minor`・`bump:major` の PR は、sub-issue がすべて main に入ると、決まった規則（scripts/epic/rules.ts）で、sub PR の
-#   差分から `review:auto`（自動レビュー）か `review:human`（人のレビュー）に振り分ける（#215・#216）。規則で決め、Claude には
-#   決めさせない。head が変わったときだけ決め直す（API の呼び出しを抑えるため）。振り分けは PR の本文の「レビューの振り分け」に
-#   出す。人がラベルを付け替えたら、それに従う。bot は自分で人から自動へは変えない
-#   - `review:human`：今までどおり、CODEOWNERS の Approve を待つ
-#   - `review:auto`：下の job `auto-review` が、Claude で軽くレビューし、答えを PR にレビューのコメントで書く。リポジトリの変数
-#     EPIC_AUTO_REVIEW が `on` なら、approve で epic-acceptance を通し、人に回すと答えたら `review:human` にする。`on` でない
-#     （無いときも）あいだは、試しに並べて走らせるだけで、`review:auto` でも CODEOWNERS の Approve を待ち、答えはコメントにだけ出る
-# - 親の Issue に `ui-ux`（UI/UX の変更がある。#610 のテンプレートで付く）があれば、`bump:*` によらず、振り分けをせず、
-#   `review:ui-ux` を付ける（#611・#619。#711 までの名前は `review:two-approvals` で、bot が名前を変える。中身は
-#   scripts/epic/pair.ts）。bot は、親の Issue に Assign された人（Assign が無ければ起票者）を除いた Org の人から 1 人を
-#   ランダムに選んでレビューを依頼し、選んだ人を PR の本文に残す（#887）。`epic-acceptance` は、今の中身に、除いた人
-#   以外の Org の人のうち 1 人の Approve が付くまで通らない（#711。人数は pair.ts の NEEDED）。誰も除かないとき（起票者
-#   が bot で Assign が無い、全員が Assign されている）は、Org の人の誰の Approve も数える。Org の人は、このリポジトリの
-#   collaborators から outside collaborators と bot を除いた人（App に Org の Members の権限が無いため）。Approve が
-#   そろった PR は、step の出力 `approved` と PR の本文に出す（#614 が読む）。
-#   sub-issue がすべて外したリポジトリ（一時的に Gasho.GPUI。#677。ずっと Gasho.Installer・Gasho.Senju。#1065・#1112）にある親は、`ui-ux` が
-#   あっても `bump:*` の流れに進める（外すリポジトリは scripts/lib/epic-approval.ts の PAIR_EXEMPTIONS）
-# - `ui-ux` の親（外したリポジトリだけの親も）では、sub-issue を閉じて main に入った sub PR の本文を読み、PR の本文の
-#   「スクリーンショット」に sub PR ごとの画像を並べる（#809・#811。中身は scripts/epic/shots.ts）。画像（`![...](...)` か
-#   `<img ...>`）も `画面の変更：なし` の行も無い sub PR があると、Approve などがそろっても `epic-acceptance` を通さない。
-#   Gasho.Installer・Gasho.Senju の sub PR には求めない（#1084・#1112。shots.ts の SHOTS_EXEMPT_REPOS）。画像があれば同じに並べる。
-#   not planned の sub-issue と、決まり（shots.ts）が main に入る前に main に入った sub PR は数えない。読んだ中身は本文に
-#   残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）読み直す。そろったら head が変わったときだけ読む
-# - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの、`ui-ux` のもの。判定は scripts/lib/epic-approval.ts）
+# - 承認が要るかは、親の `bump:*` だけで決まる（#1741。scripts/lib/epic-approval.ts）。それより前の決まりが開いている PR に
+#   残したラベルと依頼は、bot が次に見たときに片付ける（scripts/epic/former.ts）
+# - main に入った sub PR の本文を読み、PR の本文の「スクリーンショット」に sub PR ごとの画像を並べる（#809・#811。中身は
+#   scripts/epic/shots.ts）。画像（`![...](...)` か `<img ...>`）も `画面の変更：なし` の行も無い sub PR は、そこに名前を出す
+#   だけで、`epic-acceptance` は止めない（#1741）。Gasho.Installer・Gasho.Senju の sub PR には求めない（#1084・#1112。
+#   shots.ts の SHOTS_EXEMPT_REPOS）。画像があれば同じに並べる。not planned の sub-issue と、決まり（shots.ts）が main に入る前に
+#   main に入った sub PR は数えない。読んだ中身は本文に残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）
+#   読み直す。そろったら head が変わったときだけ読む
+# - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの。判定は scripts/lib/epic-approval.ts）
 #   の sub PR は、承認まで各リポジトリの main に入らない（必須のチェック `epic-approved`。sub PR の bot が pending を付ける。
 #   #894・#896）。そのあいだ、PR の submodule はマージ前の sub PR の head を指す（#897。中身は scripts/epic/premerge.ts）。
 #   同じリポジトリの sub PR は積み（後の sub PR の base を前の sub PR のブランチにする）、いちばん上の head を指す。
@@ -72,19 +56,35 @@
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。各リポジトリの
 #   epic-notify.yml が repository_dispatch で知らせる。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
-# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* か ui-ux を付け外しした。その Issue と、それがつながる親を作り直す
+# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を、新しい main の上に作り直す（進めるものが変わらない Draft は head を残す。#1566）
 # - 10 分ごと（補い）。すべての親を作り直す。GitHub には、sub-issue を親につないだとき・外したときに動くきっかけが無い。
-#   すでにある Issue を手でつないだときは、これで拾う。待つ間に取り消された実行や、API の上限で止まった実行の残りも、
-#   これで拾う。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
-#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。検証ステージの 24 時間後の知らせ
-#   （staging.yml の job `remind`）は、この補いのあとにだけ動く。Approve がそろった PR の破棄（job `approved`）は、
-#   成功で終わったどの実行のあとにも動く（#966）
+#   始める親は実行の番号でずらし、main.ts が動き出して 7 分半を過ぎたら新しい親を始めずに成功で終わる（timeout-minutes の 10 分に
+#   収める。始めなかった親は、警告と Summary に出す。#1706）。
+#   すでにある Issue を手でつないだときは、これで拾う。API の上限や時間で止まった実行の残りも、これで拾う（待つ間に押し出された
+#   実行の親は、次に動いた実行が先に拾う。下の「押し出された実行」）。Cloudflare の Worker（infra/release-trigger）が、workflow_dispatch で起動する。GitHub
+#   Actions の schedule は動かない（Gasho でも、ここでも一度も動かなかった）ので使わない。Discord への知らせ
+#   （discord.yml）は、この補いが成功で終わったあとにだけ動く（#966）
 # - 手で動かした（10 分を待たずにやり直すとき）。issue を空にすると、すべての親を作り直す
-# - epic/<n> の PR にレビューが付いた・外された（pull_request_review。自動レビューの答えも）、`hold` を付け外しした・人が
-#   `review:auto`・`review:human` を付け外しした（pull_request）。親 n を作り直す
+# - epic/<n> の PR にレビューが付いた・外された（pull_request_review）、`hold` を付け外しした（pull_request）。
+#   親 n を作り直す
+#
+# 押し出された実行（#1695。中身は scripts/epic/dropped.ts）。job epic は 1 つずつ動き、待てる実行は 1 つだけで、あとから来た実行が
+# 待っている実行を押し出して取り消す。そこで、動き出した実行は、前に動いた実行が見たあとに取り消された実行を調べ、その親も作り直す：
+# - どの親のための実行かは、実行の名前（下の run-name）で読む。PR のきっかけの実行は、名前でなく、GitHub が付けるブランチで読む
+# - 順番は、自分のきっかけの親、押し出された親（レビューと PR のラベルのものが先）、残り。同じ親は 1 回だけ。自分がすべての親の
+#   見直しか main が進んだ実行なら、押し出された親を先にする
+# - 押し出された「すべての親の見直し」は、前の見直しが終わってから 30 分たっているときだけ、残りとして拾う。見直しは 4〜7 分
+#   かかり、いつも拾うと、どの実行も長くなって Approve の実行を待たせるため
+# - 押し出された「main が進んだ」は、Draft でない PR の親だけを作り直す（Draft は、上の決まりで head を残すため）
+# - 拾った分は、main.ts が動き出して 7 分半を過ぎたら新しく始めない（timeout-minutes の 10 分に収める）。残りはログ（警告）と
+#   Summary に出し、10 分ごとの補いに任せる
+# - 手で取り消した実行と、timeout-minutes で止まった実行（GitHub は cancelled にする）も、同じに拾う。見分けるには実行ごとに
+#   API を呼ぶことになり、作り直しは何度しても同じになるため
+# - 押し出された実行を読めないときは、警告を出し、自分の親だけを作り直す。次の実行が、その分までさかのぼって拾う
+# - 拾った親の作り直しに失敗しても、自分の親と残りの親は作り直し、実行は最後に失敗で終わる
 #
 # どの実行も、使った API の回数と残りの回数を、ログと job の Summary に出す。API の上限（403・429 の rate limit）に
 # 当たったら、その時点で作り直しを止め、終えなかった親をログ（警告）と Summary に出して、成功で終える。
@@ -103,8 +103,31 @@
 # Commit statuses が無い）。それまでの Actions のトークン（GITHUB_TOKEN）の上限は、このリポジトリの全部のワークフローで
 # 分け合い、それを使い切ると、bot が全部の親の作り直しを止めていたため（#963）。作れないとき（App の権限が足りない・
 # secret が無い）は、落ちずに warning を出し、GITHUB_TOKEN で書く（job の permissions の statuses: write は、その戻り先）。
-# ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる
+# ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる。
+# 押し出された実行を読むトークン（RUNS_TOKEN。#1695）だけは、いつも GITHUB_TOKEN（actions: read）。どちらの App にも Actions の
+# 権限が無いため。呼ぶのは 1 回の実行でふだん 2 回、多くて 7 回
 name: Epic
+
+# 実行の名前は、どの親（または Issue）のための実行かを、あとの実行が読むためのもの（#1695。scripts/epic/dropped.ts の
+# parseRunName。形を変えるときは、そちらも変える）。だれでも書ける文字列（題・本文・fork のブランチの名前）は入れない。epic/ の
+# ブランチは、このリポジトリに push できる人だけが作れる。読む側も、決まった形の番号と、知っているリポジトリだけを受け付ける。
+# - Epic issue <リポジトリ>#<番号>：Issue と、その親  - Epic epic/<n>・Epic parent <n>：親 n
+# - Epic main：main が進んだ  - Epic all：すべての親の見直し  - Epic other：どの親のためでもない
+# ほかのワークフローの github.event.workflow_run.name も、この名前になる。この workflow かどうかは github.event.workflow.name で見る
+run-name: >-
+  Epic ${{
+  (github.event_name == 'push' && 'main') ||
+  (github.event_name == 'workflow_dispatch' && ((github.event.inputs.issue && format('parent {0}', github.event.inputs.issue)) || 'all')) ||
+  (github.event_name == 'issues' && format('issue Gasho.Epic#{0}', github.event.issue.number)) ||
+  (github.event_name == 'repository_dispatch' && format('issue {0}#{1}', github.event.client_payload.repo, github.event.client_payload.number)) ||
+  (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+  github.event.workflow_run.head_repository.full_name == github.repository &&
+  startsWith(github.event.workflow_run.head_branch, 'epic/') && github.event.workflow_run.head_branch) ||
+  ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') &&
+  github.event.pull_request.head.repo.full_name == github.repository &&
+  startsWith(github.event.pull_request.head.ref, 'epic/') && github.event.pull_request.head.ref) ||
+  'other'
+  }}
 
 on:
   repository_dispatch:
@@ -116,7 +139,7 @@ on:
     types: [completed]
   push:
     branches: [main]
-  # epic/<n> の PR の Approve（#180）と自動レビューの答え（#216）、`hold`・`review:*` の付け外し
+  # epic/<n> の PR の Approve（#180）と、`hold` の付け外し
   pull_request_review:
     types: [submitted, dismissed]
   pull_request:
@@ -161,12 +184,12 @@ jobs:
             -f description="Epic の submodule の更新の PR ではない" -f target_url="$RUN" --jq '"\(.context): \(.state)"'
 
   epic:
-    # Issue のラベルは bump:* と ui-ux のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
-    # PR のラベルは hold のときと、人が review:auto・review:human を付け外ししたとき（bot が付けたときは動かない）
+    # Issue のラベルは bump:* のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
+    # PR のラベルは hold のときだけ
     if: >-
       (github.event_name != 'issues' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-        startsWith(github.event.label.name, 'bump:') || github.event.label.name == 'ui-ux') &&
+        startsWith(github.event.label.name, 'bump:')) &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -174,10 +197,9 @@ jobs:
       ((github.event_name != 'pull_request_review' && github.event_name != 'pull_request') ||
         (github.event.pull_request.head.repo.full_name == github.repository &&
           startsWith(github.event.pull_request.head.ref, 'epic/') &&
-          (github.event_name != 'pull_request' || github.event.label.name == 'hold' ||
-            ((github.event.label.name == 'review:auto' || github.event.label.name == 'review:human') &&
-              github.event.sender.type != 'Bot'))))
-    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。取り消された実行の親は、10 分ごとの補いが拾う
+          (github.event_name != 'pull_request' || github.event.label.name == 'hold')))
+    # 1 つずつ動かす。待っている実行は、いちばん新しいものだけが残る。押し出されて取り消された実行の親は、次に動いた実行が
+    # 拾う（#1695。冒頭の「押し出された実行」）
     concurrency:
       group: epic
       cancel-in-progress: false
@@ -185,13 +207,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # 押し出された実行の一覧を読む（RUNS_TOKEN。#1695）。どちらの App にも Actions の権限が無い
       statuses: write # epic-acceptance を付ける（STATUS_TOKEN の App のトークンを作れなかったときの GITHUB_TOKEN のため）
-    outputs:
-      # 自動レビューに回す PR（[{pr, parent, key, head}] の JSON）。下の job auto-review が読む
-      reviews: ${{ steps.epic.outputs.reviews }}
-      # ui-ux の PR のうち、今のコミットに Approve がそろったもの（[{pr, parent, head, by}] の JSON。#619）。
-      # 検証ステージの破棄（#614）が読む
-      approved: ${{ steps.epic.outputs.approved }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -214,18 +231,6 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
-      # Org のメンバーを読むだけのトークン（#644）。ui-ux の Epic の PR の「Org の人」を、公開していないメンバーも含めて
-      # 決める。App に Organization permissions の Members（Read-only）が無いと作れないので、上のトークンと分け、
-      # 失敗しても止めない。無いときは、bot がメンバーの一覧を読まずに collaborators の読み方に戻り、notice で知らせる
-      # （GH_TOKEN では読まない。権限が無いと公開メンバーだけが 200 で返り、取りこぼしに気づけないため）
-      - id: members
-        continue-on-error: true
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
-          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
-          owner: 4rtofl
-          permission-members: read
       # 承認の要る Epic の sub PR の epic-approved を書き、自動マージを有効にするトークン（#894・#897）。Gasho Triage の App の
       # もの（sub PR の bot と同じ App。自動マージを有効にした主体を、sub PR の bot が自分のものと見分けるため）。各リポジトリの
       # sub PR のステータスを書き、自動マージを有効にしてマージし、Gasho.Epic の親の Issue と Epic の PR を読む。App に
@@ -253,74 +258,21 @@ jobs:
           permission-statuses: write
       - if: steps.statuses.outcome != 'success'
         run: echo "::warning title=トークン::Gasho Triage の App のトークンを作れなかったので、epic-acceptance を GITHUB_TOKEN で書く（#965。App の権限（Commit statuses）と secret の TRIAGE_APP_PRIVATE_KEY を確かめる）"
-      - id: epic
+      # この step と、下の 2 つの step の名前は、次の実行が scripts/epic/dropped.ts で読む（#1695）
+      - name: 親を作り直す
+        id: epic
         run: node scripts/epic/main.ts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          MEMBERS_TOKEN: ${{ steps.members.outputs.token }}
           STATUS_TOKEN: ${{ steps.statuses.outputs.token || github.token }}
           # Summary の「### API」に出す、STATUS_TOKEN の名前
           STATUS_TOKEN_NAME: ${{ steps.statuses.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
-          # `on` で、review:auto を自動レビューの approve で通す。無い・ほかの値なら、試しに並べて走らせるだけ（#216）
-          EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
-
-  # review:auto の Epic の PR を、Claude で軽くレビューする（#215・#216。中身は scripts/epic/review.ts）。答えは PR にレビューの
-  # コメントで書くだけで、ラベルや epic-acceptance は、答えのレビューで動く次の epic が変える。
-  # Claude は sigw を通して呼ぶ。secret の EPIC_REVIEW_SIGW_API_KEY には、自動レビュー専用の普通の sigw キーと、名前を
-  # 付けた個人トークンをつないだもの（sgk_….sgu_…）を入れる。使った分は、その個人トークンの持ち主に付く。
-  # 「Org ユーザーを識別する」キー（OIDC の取り替え）は使わない：この job を動かす実行の actor は、どれも bot で、
-  # GITHUB_MEMBERS にいないので断られる。secret が無いとき、Claude を呼べなかったときは、そう書いて、人のレビューに回す
-  # （epic-acceptance を誤って通さない）。
-  # Claude に読ませる Issue・差分はだれでも書けるので、このトークンでは push もマージもできないようにしておく。
-  # PR のきっかけ（pull_request・pull_request_review）の実行では動かさない。その実行は PR のマージのコミットで動くので、
-  # secret は main の scripts と workflow でだけ使うようにする。答えの無い PR は、次の main の実行（CI のあと・知らせ・
-  # 10 分ごとの補い）が、また自動レビューに回す。
-  auto-review:
-    needs: epic
-    if: >-
-      needs.epic.result == 'success' && needs.epic.outputs.reviews != '' && needs.epic.outputs.reviews != '[]' &&
-      github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include: ${{ fromJSON(needs.epic.outputs.reviews) }}
-    # 同じ PR の自動レビューは 1 つずつ。あとの実行は、答えがもうあれば何もしない
-    concurrency:
-      group: epic-review-${{ matrix.pr }}
-      cancel-in-progress: false
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - id: app
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: Iv23li6iGeWG6L5SUm8z # Gasho Epic（#86）。秘密ではない
-          private-key: ${{ secrets.EPIC_APP_PRIVATE_KEY }}
-          owner: 4rtofl
-          # レビューのコメントを書き、追いかけの Issue を立て、各リポジトリの sub PR の差分を読むだけ
-          permission-contents: read
-          permission-pull-requests: write
-          permission-issues: write
-      - run: node scripts/epic/review.ts "$PR" "$KEY"
-        env:
-          PR: ${{ matrix.pr }}
-          KEY: ${{ matrix.key }}
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          EPIC_AUTO_REVIEW: ${{ vars.EPIC_AUTO_REVIEW }}
-          # 空なら claude-opus-5-5
-          EPIC_REVIEW_MODEL: ${{ vars.EPIC_REVIEW_MODEL }}
-          ANTHROPIC_API_KEY: ${{ secrets.EPIC_REVIEW_SIGW_API_KEY }} # sgk_….sgu_…
-          ANTHROPIC_BASE_URL: https://si.sigw.4rtofl.org/anthropic
+          RUNS_TOKEN: ${{ github.token }}
+      # 次の実行に、この実行が何をしたかを残す（#1695）。上の step が親の失敗で落ちたときも残す
+      - name: 押し出された実行の分まで終えた
+        if: ${{ !cancelled() && steps.epic.outputs.absorbed == 'true' }}
+        run: echo "押し出された実行を読み、その親を作り直した。次の実行は、この実行のあとに取り消されたものだけを拾う"
+      - name: 押し出された見直しを拾った
+        if: ${{ !cancelled() && steps.epic.outputs.swept == 'true' }}
+        run: echo "押し出された、すべての親の見直しを拾った"

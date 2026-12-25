@@ -190,20 +190,16 @@ export function judgeBody(input: {
     "",
     "## 判定",
     "",
-    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから、下の「変更の大きさ」と「UI/UX の変更」の行を書き換えます。bot が、それで変更の大きさ（`bump:*`）・Issue type・`ui-ux` を付けます（改善なら `beta` も付けます。#618）。作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます。",
+    "決められると思ったら、ここで相談して決めます。期限はありません。決めたら、次のどれかのラベルを付け、判定のあとの作業をこの Issue に書き足してから、下の「変更の大きさ」の行を書き換えます。bot が、それで変更の大きさ（`bump:*`）と Issue type を付けます（改善なら `beta` も付けます。#618）。作業の sub-issue は、取りかかる人が、変更が要るリポジトリに立てて、この Issue につなぎます。",
     "",
     ...VERDICT_ORDER.map((v) => `- \`${VERDICTS[v].label}\`（${VERDICTS[v].what}）：${VERDICTS[v].work}`),
     "",
     "この機能は Gasho Canary のビルドにだけ入っていて、Gasho（Stable）には入っていません（#1016）。プラグインにするときは、4rtofl/Gasho.Plugins の作業も要ります。",
     "",
-    // The answers the labeling bot reads (scripts/triage/plan.ts readDeclaration): last, so nothing after them mixes in
+    // The answer the labeling bot reads (scripts/triage/plan.ts readDeclaration): last, so nothing after them mixes in
     "### 変更の大きさ",
     "",
     "（判定のあとに、この行を Feature・patch・nitpick のどれかに書き換える）",
-    "",
-    "### UI/UX の変更",
-    "",
-    "（判定のあとに、この行を あり・なし のどちらかに書き換える）",
     "",
   );
   return lines.join("\n");
