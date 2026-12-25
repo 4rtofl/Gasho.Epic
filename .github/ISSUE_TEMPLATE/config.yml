@@ -2,5 +2,5 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Issue はテンプレートからだけ立てる。ラベルの bot（scripts/triage/）が、テンプレートの「変更の大きさ」を読むため。
+# Issue はテンプレートからだけ立てる。ラベルの bot（scripts/triage/）が、テンプレートの「変更の大きさ」と「サイト記載内容の変更」を読むため。
 blank_issues_enabled: false

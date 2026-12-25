@@ -16,6 +16,9 @@ export { bumpOf, needsApproval, approvalNeeded } from "../lib/epic-approval.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
+/** The label of a parent whose change the official site describes (#1761), and the repository of the site (site.ts). */
+export const SITE_LABEL = "site";
+export const SITE_REPO = "Gasho";
 /** The commit status that says a parent's work is all on main; the ruleset on main requires it. */
 export const CONTEXT = "epic-acceptance";
 /** The hidden marker of the bot's pull requests. */
@@ -121,7 +124,8 @@ export function closedBotPull<P extends { body: string | null; merged_at: string
  * What the bot does with a parent (#180). It keeps a draft pull request on epic/<n> from the time the parent is opened:
  * before it has sub-issues (it declares the size of the change in the issue form, #618) and after, while a sub-issue is in
  * another repository. It closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be
- * in Gasho.Epic, and of a parent closed as not planned. Anything else (closed as completed, no sub-issues and no
+ * in Gasho.Epic (not with `site`, #1761: the pull request is what waits for the site's), and of a parent closed as not
+ * planned. Anything else (closed as completed, no sub-issues and no
  * declaration: a sub-issue in Gasho.Epic, an issue a bot opened, an old issue) gets no pull request, and an open one
  * fails `epic-acceptance`.
  */
@@ -151,7 +155,7 @@ export function parentStance(parent: { state: string; stateReason?: string | nul
     return String(parent.stateReason ?? "").toLowerCase() === "not_planned" ? { kind: "close", why: "親が not planned で閉じた" } : { kind: "skip", why: "親が閉じている" };
   }
   if (parent.subRepos.length > 0) {
-    return parent.subRepos.every((r) => r === EPIC) ? { kind: "close", why: "sub-issue がすべて Gasho.Epic の中にある" } : { kind: "handled" };
+    return parent.subRepos.every((r) => r === EPIC) && !parent.labels.includes(SITE_LABEL) ? { kind: "close", why: "sub-issue がすべて Gasho.Epic の中にある" } : { kind: "handled" };
   }
   return parent.declared ? { kind: "handled" } : { kind: "skip", why: "sub-issue が無く、テンプレートで変更の大きさを申告してもいない" };
 }
@@ -207,6 +211,8 @@ export interface SubIssue {
   mentioned?: OpenPull[];
   /** More pull requests and issues mention it than were read, so a stacked sub PR of it may be missing (#954). */
   mentionsCut?: boolean;
+  /** The pull requests of its repository into its default branch, open or merged, that close it while it is open (site.ts, #1761). */
+  closing?: { number: number; merged: boolean; draft: boolean }[];
 }
 
 export type Verdict =
@@ -415,6 +421,10 @@ export interface BodyParts {
   premerge?: PremergeText;
   /** The section of the sub PRs' conditions of completion and their tests (tests-map.ts, #1107). */
   tests?: { section: string };
+  /** Of a parent with `site` (site.ts, #1761): its section, and why it does not merge, for 「マージ」. */
+  site?: { section: string; wait: string };
+  /** The line for the sub-issues the bot could not read (site.ts unreadLine), when there are some. */
+  unread?: string;
 }
 
 /** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and how it is reviewed and merged. */
@@ -427,7 +437,7 @@ export function prBody(
   bump?: string,
   parts: BodyParts = {},
 ): string {
-  const { content, carry, shots, premerge, tests } = parts;
+  const { content, carry, shots, premerge, tests, site, unread } = parts;
   const lines = [MARKER];
   const ael = premerge?.ael?.length ? premerge.ael : undefined;
   if (ael) {
@@ -469,6 +479,7 @@ export function prBody(
     else if (v.kind === "excluded") lines.push(`- ~~${link}：${s.title}~~（not planned で閉じたので、数えない）`);
     else lines.push(`- [ ] ${link}：${s.title}（閉じたが、main に入った PR が無い。PR で閉じ直すか、not planned にする）`);
   }
+  if (unread) lines.push(unread);
   lines.push("", "## submodule", "");
   if (changes.length === 0) lines.push("進めるものはありません。");
   else {
@@ -489,6 +500,7 @@ export function prBody(
   }
   if (shots) lines.push("", shots.section);
   if (tests) lines.push("", tests.section);
+  if (site) lines.push("", site.section);
   lines.push("", "## マージ", "");
   if (premerge) {
     lines.push(
@@ -510,6 +522,7 @@ export function prBody(
   }
   if (carry?.wait) lines.push(carry.wait);
   if (tests) lines.push(`完了の条件と試験の対応が足りない sub PR があると、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「完了の条件と試験」）。`);
+  if (site) lines.push(site.wait);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
     "",

@@ -49,6 +49,12 @@
 // items as its sub-issues have conditions of completion, or has an item with neither `試験：` nor `試験にしない：`,
 // `epic-acceptance` does not pass, whatever else it waits for. The body lists each sub PR's conditions and tests. Sub PRs
 // opened before the rule came into main do not count. It is read again as the screenshots are.
+// A parent with the label `site` (#1761) also changes what the official site says: its sub-issues in 4rtofl/Gasho are
+// kept apart from the others (site.ts), and while it has none, or one of them has no pull request that closes it (open
+// and no draft, or merged), `epic-acceptance` does not pass, and a parent that waits for an approval keeps its sub PRs
+// out of main. The site's pull request is not waited for beyond that: a person merges it after the release. A sub-issue
+// the App may not read (4rtofl/Gasho, while the App is not installed there) stops nothing but that parent's
+// `epic-acceptance`, with `site` or without, and the body says so.
 // The pull request also says what goes into the gitlink with it (carry.ts, #238, #239): the pull requests merged in
 // each repository before the commit it moves to, in two groups (other Epics' sub PRs, and pull requests tied to no
 // Epic). Since #894 main takes only approved work, so what it carries waits for nothing (#899: the waiting of #771 and
@@ -136,6 +142,7 @@ import {
 import { FREE_DESCRIPTION, approveSubPr, approvedDescription, review as reviewSubPr, setEpicApproved, waitDescription } from "../sub-pr/run.ts";
 import { SHOTS_FILE, bodiesQuery, merged, missingOf, parseBodies, parseShotsState, shotsSection, splitBySince, toRead, type ShotsState } from "./shots.ts";
 import * as testsMap from "./tests-map.ts";
+import { SITE_WAIT_NOTE, checkOf, siteGate, siteSection, splitSite, unreadLine } from "./site.ts";
 import {
   alreadyInMain,
   candidatesAfter,
@@ -155,7 +162,7 @@ import { approvedComment, approvedStateOf, parseApprovedState } from "./approved
 import { FORMER_LABELS, formerReviewer, hadUiUx } from "./former.ts";
 import { SWEEP_MS, knownRepos, readDropped, rotate, type Dropped } from "./dropped.ts";
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
-import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
+import { env, github, isRateLimited, isStatus, readableSubIssues, usageLines, type GitHub } from "../lib/github.ts";
 import { AEL_MAX_FILES, changesAel } from "../lib/epic-approval.ts";
 import { declaresSize } from "../triage/plan.ts";
 import {
@@ -288,14 +295,19 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`;
 
-async function subIssues(parent: number): Promise<SubIssue[]> {
-  const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent });
-  return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
+/** The parent's sub-issues, and how many of them the App may not read (#1761). */
+async function subIssues(parent: number): Promise<{ subs: SubIssue[]; refused: number }> {
+  const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent }).catch((e) => readableSubIssues<any>(e));
+  const nodes = data.repository.issue.subIssues.nodes as any[];
+  const read = nodes.filter((n) => n);
+  const subs = read.map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
     const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
     const openPull = (p: any): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName });
     const sameRepoOpen = (p: any) => p?.state === "OPEN" && p.repository?.name === n.repository.name;
-    const linked: OpenPull[] | undefined = n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).filter(sameRepoOpen).map(openPull) : undefined;
+    const closing = (n.closedByPullRequestsReferences?.nodes ?? []) as any[];
+    const defaultBranch = n.repository.defaultBranchRef?.name ?? "main";
+    const linked: OpenPull[] | undefined = n.state === "OPEN" ? closing.filter(sameRepoOpen).map(openPull) : undefined;
     // The open pull requests of its repository that mention it, but GitHub did not link (#954): the bot's own Epic pull
     // requests (epic/<n>) are left out, since they close the parent
     const mentions = (n.mentions?.nodes ?? []) as any[];
@@ -313,7 +325,7 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
       title: n.title,
       state: n.state,
       stateReason: n.stateReason,
-      defaultBranch: n.repository.defaultBranchRef?.name ?? "main",
+      defaultBranch,
       closedAt: n.closedAt ?? undefined,
       closer:
         c?.__typename === "PullRequest"
@@ -326,8 +338,15 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
       pulls: linked,
       mentioned: mentioned?.length ? mentioned : undefined,
       mentionsCut: n.state === "OPEN" && (n.mentions?.totalCount ?? 0) > mentions.length ? true : undefined,
+      closing:
+        n.state === "OPEN"
+          ? closing
+              .filter((p) => (p?.state === "OPEN" || p?.state === "MERGED") && p.repository?.name === n.repository.name && p.baseRefName === defaultBranch)
+              .map((p) => ({ number: p.number, merged: p.state === "MERGED", draft: !!p.isDraft }))
+          : undefined,
     };
   });
+  return { subs, refused: nodes.length - read.length };
 }
 
 /** The pull requests from the parent's branch, newest first. */
@@ -1012,10 +1031,11 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   let open = pulls.find((p) => p.state === "open");
   // Where the sub-issues are decides whether the parent has a pull request (#180): read them only when that is open.
   const total = parent.sub_issues_summary?.total ?? 0;
-  const subs = parent.state === "open" && total > 0 && !isEpicGames({ title: parent.title, labels }) ? await subIssues(parentNumber) : [];
+  const reads = parent.state === "open" && total > 0 && !isEpicGames({ title: parent.title, labels });
+  const { subs: all, refused } = reads ? await subIssues(parentNumber) : { subs: [], refused: 0 };
   const stance = any
     ? ({ kind: "handled" } as const)
-    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: subs.map((s) => s.repo), declared: declaresSize(parent.body) });
+    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: all.map((s) => s.repo), declared: declaresSize(parent.body) });
   if (stance.kind !== "handled") {
     console.log(`${tag} gets no pull request: ${stance.why}`);
     if (!open) return;
@@ -1034,6 +1054,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   }
 
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
+
+  // A parent with `site` (#1761): from here on, subs is the sub-issues but the site's, and only siteGate reads those.
+  // GitHub may leave a sub-issue out of the list instead of refusing it: for such a parent, fewer read than it has count
+  // as refused too, so that it does not ask for a sub-issue that is there.
+  const split = splitSite(labels, all);
+  const { subs } = split;
+  const site = checkOf(split, split.site && reads ? Math.max(refused, total - all.length) : refused);
 
   // A parent that waits for an approval (#894, #897): its sub PRs stay out of main until it is approved, and the pull
   // request points at their heads meanwhile (premerge.ts). So does any other parent with an open sub PR that changes
@@ -1193,6 +1220,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
       g = gate(allReady, true, got, owners);
     }
     g = testsMap.testsGate(allReady, g, tests);
+    g = siteGate(allReady, g, site);
     const draftAfter = (open.draft ?? false) && !markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
     const approved = g.state === "success" && !holdNow && !draftAfter;
     release = { approved, blocked: await releaseSubPulls(parentNumber, open, pre, approved, dryRun, waits ? undefined : ael) };
@@ -1224,6 +1252,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
         ael: waits ? undefined : ael.map((p) => `${OWNER}/${p.repo}#${p.number}`),
       },
       tests: tests && { section: testsMap.testsSection(tests) },
+      site: site.items && { section: siteSection(site), wait: SITE_WAIT_NOTE },
+      unread: site.unread > 0 ? unreadLine(site.unread) : undefined,
     },
   );
   let pr = open;
@@ -1267,6 +1297,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     a = gate(allReady, true, got, owners);
   }
   a = testsMap.testsGate(allReady, a, tests);
+  a = siteGate(allReady, a, site);
   // A revert waited for does not hold the sub PRs back (release above): their merge into main takes the revert in.
   a = finish(a);
   await setStatus(headSha, a, parent.html_url, dryRun);
