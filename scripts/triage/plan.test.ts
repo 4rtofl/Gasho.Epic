@@ -74,8 +74,10 @@ describe("the repositories of change.yml", () => {
   it("triages an issue written with the option of before as one written with today's", () => {
     // As GitHub writes the answer to a dropdown with several options picked: with commas between them.
     const body = (web: string) =>
-      form({ 背景: "b", やりたいこと: "c", 変更の大きさ: SIZE.Feature, "UI/UX の変更": "なし", 関わりそうなリポジトリ: `Gasho.Hub（gasho-hub・protocol）, ${web}`, "守ること・対象外": "_No response_" });
-    const before = buildPlan(issue({ body: body("Gasho.Web（画面・gasho-web・plugin-sdk・E2E）") }), { kind: "opened" });
+      form({ 背景: "b", やりたいこと: "c", 変更の大きさ: SIZE.Feature, 関わりそうなリポジトリ: `Gasho.Hub（gasho-hub・protocol）, ${web}`, "守ること・対象外": "_No response_" });
+    const old = body("Gasho.Web（画面・gasho-web・plugin-sdk・E2E）");
+    assert.deepEqual(readDeclaration(old), { size: "Feature" });
+    const before = buildPlan(issue({ body: old }), { kind: "opened" });
     assert.deepEqual(before.labels, ["bump:minor", "beta"]);
     assert.deepEqual(before.unreadable, []);
     assert.deepEqual(before, buildPlan(issue({ body: body("Gasho.Web（画面・gasho-web・E2E）") }), { kind: "opened" }));

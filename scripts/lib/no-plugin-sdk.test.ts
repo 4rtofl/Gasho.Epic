@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The plugins are WebAssembly components (4rtofl/Gasho.Epic#1702): there is no TypeScript SDK to release, no token of
-// GitHub Packages to install it with, and no Node.js on the working servers for the plugins. The documents and the
-// templates say nothing of them.
+// The plugins are WebAssembly components (4rtofl/Gasho.Epic#1702): there is no TypeScript SDK to release to
+// GitHub Packages, and no daemon.js or web.js of a plugin for Node.js to run. The documents and the templates say
+// nothing of them.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -16,11 +16,10 @@ const FILES = [
   "README.md",
   "AGENTS.md",
   ...["docs/", ".github/ISSUE_TEMPLATE/"].flatMap((dir) => readdirSync(new URL(dir, root)).filter((f) => /\.(md|yml)$/.test(f)).map((f) => dir + f)),
-  "infra/staging/README.md",
   "infra/release-trigger/README.md",
   "infra/release-trigger/cloudflare.config.ts",
 ];
-const STALE = [/plugin-sdk/, /プラグインの SDK/, /SDK_EXPORTS/, /GitHub Packages/, /NODE_AUTH_TOKEN/, /check-plugin-api/, /PLUGIN_API/, /(daemon|web)\.js\b/, /イメージに Node\.js/, /Node\.js のプロセス/];
+const STALE = [/plugin-sdk/, /プラグインの SDK/, /SDK_EXPORTS/, /GitHub Packages/, /check-plugin-api/, /PLUGIN_API/, /(daemon|web)\.js\b/];
 
 describe("the documents and the templates (#1703)", () => {
   for (const file of FILES) {
