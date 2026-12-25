@@ -220,6 +220,13 @@ describe("6. when GitHub gives no token or refuses the dispatch: 5xx, the reason
 	});
 });
 
+test("a signed webhook whose body is not JSON (another content type): 400, the reason in the log, and GitHub is not called", async () => {
+	const r = await run(webhook("issues", `payload=${encodeURIComponent(JSON.stringify(issues("closed")))}`));
+	assert.equal(r.status, 400);
+	assert.match(r.logs.join("\n"), /application\/json/);
+	assert.deepEqual(r.calls, []);
+});
+
 describe("7. methods other than POST", () => {
 	for (const method of ["GET", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
 		test(`${method}: 405, and GitHub is not called`, async () => {

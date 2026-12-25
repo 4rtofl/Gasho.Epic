@@ -8,6 +8,9 @@
 // key, exchanges it for an installation token that lasts an hour and is narrowed to the cron's repositories and to
 // Actions: write, and dispatches with that token.
 
+import * as app from "../../lib/github-app.ts";
+import { appJwt, githubHeaders } from "../../lib/github-app.ts";
+
 /** A workflow to dispatch. */
 export interface Dispatch {
 	repo: string; // owner/repo
@@ -28,74 +31,20 @@ export interface Env {
 	GITHUB_APP_PRIVATE_KEY: string;
 }
 
-const GITHUB_HEADERS = {
-	Accept: "application/vnd.github+json",
-	"User-Agent": "gasho-release-trigger",
-	"X-GitHub-Api-Version": "2022-11-28",
-};
+const WORKER = "gasho-release-trigger";
+const GITHUB_HEADERS = githubHeaders(WORKER);
 
-function base64url(data: Uint8Array | string): string {
-	const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-	let s = "";
-	for (const b of bytes) s += String.fromCharCode(b);
-	return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
+export { appJwt };
 
 /** Imports the App's private key from a PKCS#8 PEM; the BEGIN/END lines and any whitespace are allowed. */
-export async function importPrivateKey(pem: string): Promise<CryptoKey> {
-	if (/-----BEGIN RSA PRIVATE KEY-----/.test(pem)) {
-		throw new Error(
-			"GITHUB_APP_PRIVATE_KEY is a PKCS#1 key (BEGIN RSA PRIVATE KEY), as GitHub hands it out; WebCrypto needs PKCS#8. " +
-				"Convert it and put it in again: openssl pkcs8 -topk8 -nocrypt -in <key>.pem | npx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gasho-release-trigger --type secret_text",
-		);
-	}
-	const body = pem
-		.replace(/-----BEGIN PRIVATE KEY-----/, "")
-		.replace(/-----END PRIVATE KEY-----/, "")
-		.replace(/\s+/g, "");
-	try {
-		const der = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
-		return await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
-	} catch (e) {
-		throw new Error(`GITHUB_APP_PRIVATE_KEY is not a PKCS#8 PEM RSA key: ${e instanceof Error ? e.message : String(e)}`);
-	}
-}
-
-/**
- * The JWT that authenticates as the App (RS256): issued 60 seconds ago against clock drift, and expiring 9 minutes
- * from now, under GitHub's limit of 10.
- */
-export async function appJwt(clientId: string, key: CryptoKey, nowMs: number = Date.now()): Promise<string> {
-	const now = Math.floor(nowMs / 1000);
-	const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-	const payload = base64url(JSON.stringify({ iat: now - 60, exp: now + 9 * 60, iss: clientId }));
-	const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${header}.${payload}`));
-	return `${header}.${payload}.${base64url(new Uint8Array(signature))}`;
-}
+export const importPrivateKey = (pem: string): Promise<CryptoKey> => app.importPrivateKey(pem, WORKER);
 
 /**
  * Exchanges the App's JWT for an installation token, narrowed to the repositories (names without the owner) and to
  * Actions: write. Throws with GitHub's answer when it gives none.
  */
-export async function installationToken(
-	installationId: string,
-	jwt: string,
-	repositories: string[],
-	fetcher: typeof fetch = fetch,
-): Promise<string> {
-	const url = `https://api.github.com/app/installations/${installationId}/access_tokens`;
-	const res = await fetcher(url, {
-		method: "POST",
-		headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
-		body: JSON.stringify({ repositories, permissions: { actions: "write" } }),
-	});
-	const text = await res.text();
-	if (res.status === 201 || res.status === 200) {
-		const token = (JSON.parse(text) as { token?: unknown }).token;
-		if (typeof token === "string" && token) return token;
-	}
-	throw new Error(`installation token of ${repositories.join(", ")} failed: HTTP ${res.status} ${text.slice(0, 500)}`);
-}
+export const installationToken = (installationId: string, jwt: string, repositories: string[], fetcher: typeof fetch = fetch): Promise<string> =>
+	app.installationToken(installationId, jwt, { repositories, permissions: { actions: "write" } }, WORKER, fetcher);
 
 /** Dispatches the workflow; "missing" when it is not there and may not be. Throws with GitHub's answer otherwise. */
 export async function dispatch(d: Dispatch, token: string, fetcher: typeof fetch = fetch): Promise<"dispatched" | "missing"> {
