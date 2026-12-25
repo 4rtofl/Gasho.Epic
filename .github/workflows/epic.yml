@@ -16,8 +16,8 @@
 #
 # - 親の Issue が立ったら（テンプレートで変更の大きさを申告したものは、sub-issue がまだ無くても。#618）、空のコミットを置いて
 #   Draft の PR を開く。本文は `Closes #<親>` と sub-issue のチェックリスト
-# - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親、
-#   not planned で閉じた親の Draft の PR は閉じる
+# - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親
+#   （`site` のある親を除く。#1761）、not planned で閉じた親の Draft の PR は閉じる
 # - PR のコミットには、ステータス `epic-acceptance` を付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの
 #   main に入った PR で閉じると通る。そうなったら、bot が Draft を外す
 # - Draft を外したら、Gasho Epic の App のトークンで、自動マージ（squash）を有効にする（切れていれば毎回。#81）。チェックが

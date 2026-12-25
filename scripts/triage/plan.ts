@@ -70,7 +70,7 @@ export function readDeclaration(body: string | null | undefined): Declaration {
       [/^nitpick(?![a-z])/i, "nitpick"],
     ]),
     site: readAnswer<boolean>(formField(body, SITE_FIELD), [
-      [/^あり/, true],
+      [/^あり(?!ませ)/, true],
       [/^なし/, false],
     ]),
   };

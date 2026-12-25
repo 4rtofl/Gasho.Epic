@@ -125,9 +125,9 @@ export function closedBotPull<P extends { body: string | null; merged_at: string
  * before it has sub-issues (it declares the size of the change in the issue form, #618) and after, while a sub-issue is in
  * another repository. It closes the draft of an `[EpicGames]` parent, of a parent whose sub-issues all turned out to be
  * in Gasho.Epic (not with `site`, #1761: the pull request is what waits for the site's), and of a parent closed as not
- * planned. Anything else (closed as completed, no sub-issues and no
- * declaration: a sub-issue in Gasho.Epic, an issue a bot opened, an old issue) gets no pull request, and an open one
- * fails `epic-acceptance`.
+ * planned. A sub-issue the App may not read (refused, #1761) is in another repository: the App reads Gasho.Epic.
+ * Anything else (closed as completed, no sub-issues and no declaration: a sub-issue in Gasho.Epic, an issue a bot
+ * opened, an old issue) gets no pull request, and an open one fails `epic-acceptance`.
  */
 export type Stance = { kind: "handled" } | { kind: "close"; why: string } | { kind: "skip"; why: string };
 
@@ -149,11 +149,12 @@ export function closedPullStep(pull: { author: string; closedBy: string | null |
   return { kind: "reopen" };
 }
 
-export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[]; declared: boolean }): Stance {
+export function parentStance(parent: { state: string; stateReason?: string | null; title: string; labels: string[]; subRepos: string[]; refused?: number; declared: boolean }): Stance {
   if (isEpicGames(parent)) return { kind: "close", why: "[EpicGames] の親（sub-issue が Gasho.Epic の Issue）には PR を開かない" };
   if (parent.state !== "open") {
     return String(parent.stateReason ?? "").toLowerCase() === "not_planned" ? { kind: "close", why: "親が not planned で閉じた" } : { kind: "skip", why: "親が閉じている" };
   }
+  if (parent.refused) return { kind: "handled" };
   if (parent.subRepos.length > 0) {
     return parent.subRepos.every((r) => r === EPIC) && !parent.labels.includes(SITE_LABEL) ? { kind: "close", why: "sub-issue がすべて Gasho.Epic の中にある" } : { kind: "handled" };
   }

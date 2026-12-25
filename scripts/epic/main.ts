@@ -8,8 +8,8 @@
 // main that moves each submodule to the merge commit of its last done sub-issue. The pull request is where the parent's
 // work is reviewed, all at once (#175, #180): it opens as a draft when the parent is opened from an issue form (an empty
 // commit before it has sub-issues), and the bot marks it ready once every sub-issue is on main. parentStance in plan.ts says which parents get
-// one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only, and of a parent closed as
-// not planned, and reopens a draft it closed itself once the parent gets one again (#816; one a person closed stays
+// one; the bot closes the draft of an `[EpicGames]` parent, of a parent of Gasho.Epic only (without `site`, #1761), and of
+// a parent closed as not planned, and reopens a draft it closed itself once the parent gets one again (#816; one a person closed stays
 // closed). The commit status `epic-acceptance` on that pull request says whether every sub-issue that counts is done,
 // and for a parent that waits for an approval whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
 // bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
@@ -1035,7 +1035,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const { subs: all, refused } = reads ? await subIssues(parentNumber) : { subs: [], refused: 0 };
   const stance = any
     ? ({ kind: "handled" } as const)
-    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: all.map((s) => s.repo), declared: declaresSize(parent.body) });
+    : parentStance({ state: parent.state, stateReason: parent.state_reason, title: parent.title, labels, subRepos: all.map((s) => s.repo), refused, declared: declaresSize(parent.body) });
   if (stance.kind !== "handled") {
     console.log(`${tag} gets no pull request: ${stance.why}`);
     if (!open) return;
