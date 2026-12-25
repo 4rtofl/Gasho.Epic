@@ -108,6 +108,8 @@ describe("the job scripts of ci.yml", () => {
       "npm test",
       "npm ci",
       "npm test",
+      "npm ci",
+      "npm test",
       "node scripts/stable/main.ts",
     ]);
   });
