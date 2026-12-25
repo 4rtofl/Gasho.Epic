@@ -23,7 +23,7 @@ if (cmd !== "watch" && cmd !== "plan") {
 
 const hook = process.env.DISCORD_WEBHOOK_URL;
 if (cmd === "watch" && !hook) {
-  console.log("::notice title=main の macOS::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、main の macOS の確かめを見なかった（docs/staging.md）");
+  console.log("::notice title=main の macOS::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、main の macOS の確かめを見なかった（docs/discord.md）");
 } else {
   const gh = github(env("GH_TOKEN"));
   const warn = (line: string) => console.log(`::warning title=main の macOS::${line.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`);

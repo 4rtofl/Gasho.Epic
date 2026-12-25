@@ -5,8 +5,8 @@
 // The Epic pull request of a parent that waits for an approval, before its sub PRs are on main (4rtofl/Gasho.Epic#894,
 // #897). The sub PRs of such a parent (scripts/lib/epic-approval.ts approvalNeeded) stay out of the repositories' main
 // until the Epic pull request is approved: the required check `epic-approved` holds them back (#896 puts it on them as
-// pending). Meanwhile the Epic pull request points each submodule at the head of the open sub PRs, so that the staging
-// stage builds them and the review reads them:
+// pending). Meanwhile the Epic pull request points each submodule at the head of the open sub PRs, so that the
+// review reads them:
 //
 // - The sub PRs of one parent in one repository are stacked: the base of the first is the default branch, the base of
 //   each later one the branch of the one before (stacksOf). The submodule points at the head of the top one. Two or more

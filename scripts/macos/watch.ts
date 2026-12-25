@@ -24,7 +24,7 @@
 
 import { isStatus, type GitHub } from "../lib/github.ts";
 import { defuse, DISCORD_LIMIT, type DiscordMessage } from "../notify/discord.ts";
-import { COMMENT_AUTHORS, type Comment } from "../staging/plan.ts";
+import { COMMENT_AUTHORS, type Comment } from "../notify/mark.ts";
 
 const OWNER = "4rtofl";
 export const REPOS = ["Gasho.GPUI", "Gasho.Hub", "Gasho.Web"] as const;

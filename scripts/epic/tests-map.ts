@@ -5,13 +5,13 @@
 // The conditions of completion and their tests in every sub PR's body (#1105, #1107). A sub PR writes the section
 // TESTS_HEADING (`## 完了の条件と試験`): the conditions of completion of the sub-issues it closes, numbered as they are
 // there, each with a line TEST_MARK (`試験：`, the file and the name of the test that checks it) or SKIP_MARK
-// (`試験にしない：`, why not and how it is checked instead). For every parent the bot handles , the
-// bot reads the bodies of the same sub PRs as the screenshots (shots.ts: those on main, and the open ones of a parent
+// (`試験にしない：`, why not and how it is checked instead). For every parent the bot handles, the bot
+// reads the bodies of the same sub PRs as the screenshots (shots.ts: those on main, and the open ones of a parent
 // that waits for an approval) and of the sub-issues they close, and does not pass `epic-acceptance` while one of them
 // has no such section, has not as many items as its sub-issues have conditions (counted whether they are numbered or
 // marked with `-`), or has an item with neither line. The Epic pull request's body says which and what is missing, and
 // once all have them, lists each sub PR's conditions and tests in the section of the same heading, so that a reviewer
-// sees them in one place. The other conditions (the approvals) stand as they are.
+// sees them in one place. The approvals stand as they are.
 // Whether the tests named are there and check the conditions is not looked at here: the people do.
 //
 // Sub PRs opened before the rule came into main do not count (so the open Epic pull requests are not stopped by it):
