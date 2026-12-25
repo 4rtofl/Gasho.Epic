@@ -12,20 +12,19 @@
 #   - teardown（PR が閉じた・`staging:skip`・対象でなくなった・今のコミットに Approve がそろった）：受付から消し、R2 の
 #     pr/<番号>/ を消す。上がっていたときだけ、`staging` を「破棄した」にする。bot のコメントに
 #     リンクが出ていれば、「破棄した」と理由に書き換える
-#     `review:ui-ux`（#619・#711）の PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルに
+#     承認を待つ（`review:human`）PR は、はじめて上がったとき（破棄のあとにまた上がったときも）、Discord のチャンネルに
 #     Webhook で、レビューを頼まれた人（今のコミットにまだ Approve していない人）のメンションとステージの URL を送る（#706。
 #     scripts/staging/discord.ts）。送ったことは bot のコメントの隠しの目印に残し、上げ直しでは送らない。
-#     知らせる相手は、依頼中のレビュアーと、PR の本文の目印 `gasho-epic-two-approvals` の `reviewer`（今の中身に Approve
-#     していない人。#1049）。
+#     知らせる相手は、依頼中のレビュアー。
 #     Org の人の Request changes が残っていて、そのあとに PR の中身（#745・#897 の差分のキー）が変わり、bot が今の head の
 #     sub PR の差分を読み（必須のチェックがそろった）、上がったコミットが今の中身を持てば、その人に「直しが入りました。もう一度
 #     レビューをお願いします」を、変わった sub PR と送る（#740・#1049）。Request changes のときの中身は同じ目印に残す。
 #     1 つの Request changes に 1 回で、送ったレビューの id を同じ目印に残す。どちらの知らせも、送った人ごとの時刻を同じ目印に残す（#875）
 #   コメントや Discord への知らせに失敗しても、warning を出すだけで、実行もステータスも成功のままにする
 #   bot が対象にした PR には、ラベル `staging` を付ける
-# - Epic（epic.yml）が成功で終わったら：Approve がそろった `staging` の PR（#611 が PR の本文に書く。scripts/epic/pair.ts）を破棄する
+# - Epic（epic.yml）が成功で終わったら：今の中身に Approve が付いた `staging` の PR（Epic の bot が PR の本文に書く。scripts/epic/approved.ts）を破棄する
 #   （job `approved`）。取り消された・飛ばされた Epic の実行は PR の本文を書き換えないので、そのあとには動かない（#966）。
-#   また、Epic の 10 分ごとの補い（workflow_dispatch）が成功で終わったら、Discord に知らせて上がっている `review:ui-ux` の PR で、
+#   また、Epic の 10 分ごとの補い（workflow_dispatch）が成功で終わったら、Discord に知らせて上がっている `review:human` の PR で、
 #   知らせてから 24 時間たってもレビュー（Approve・Request changes・コメント）の無い人に、「まだレビューされていません。レビューを
 #   お願いします」を送る（#875。job `remind`）。今も頼まれていて、今のコミットに Approve していない人だけをメンションし、送ると
 #   その人の時刻を目印に書き換える（24 時間ごとに繰り返す）。知らせのあとに頼まれて時刻の無い人には、すぐ「レビューを

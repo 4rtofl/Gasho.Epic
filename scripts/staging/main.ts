@@ -7,8 +7,8 @@
 //
 //   node scripts/staging/main.ts plan <pr> [--label]   GITHUB_OUTPUT: action, pr, sha, reason. --label puts `staging` on
 //                                                      when the bot makes it a target (staging.yml only: write access)
-//   node scripts/staging/main.ts approved              GITHUB_OUTPUT: prs, the open `staging` pull requests whose head
-//                                                      got their approvals (#611, #711), as a JSON array of
+//   node scripts/staging/main.ts approved              GITHUB_OUTPUT: prs, the open `staging` pull requests approved
+//                                                      with what they hold now, as a JSON array of
 //                                                      {pr, sha} (the head, so that the workflow need not read it)
 //   node scripts/staging/main.ts status <sha> <state> <description> [<url>]
 //                                                      the commit status `staging` on <sha>
@@ -17,11 +17,11 @@
 //                                                      the bot's one comment on the pull request (#664): the link, or
 //                                                      why the stage is gone (only over a comment with the link). A
 //                                                      failure is a ::warning, and the exit code stays 0. Going up, a
-//                                                      `review:ui-ux` pull request also tells Discord (#706,
+//                                                      `review:human` pull request also tells Discord (#706,
 //                                                      discord.ts): DISCORD_WEBHOOK_URL, DISCORD_MENTIONS. It asks
 //                                                      again who requested changes, once fixed (#740, #1049). It
 //                                                      writes in the comment when it told each reviewer (#875)
-//   node scripts/staging/main.ts remind                the open `review:ui-ux` pull requests up on the stage that
+//   node scripts/staging/main.ts remind                the open `review:human` pull requests up on the stage that
 //                                                      Discord was told of: tells who was asked after the message
 //                                                      (#1049), asks again who requested changes once fixed (#740,
 //                                                      #1049), reminds who has sent no review a day after Discord
@@ -40,9 +40,9 @@
 import { appendFileSync } from "node:fs";
 import { parseApprovedState } from "../epic/approved.ts";
 import { parseContentKeys, parseDiffState } from "../epic/content.ts";
-import { hasPairLabel, parsePairState } from "../epic/pair.ts";
 import { env, github, isStatus, reportUsage, tokenName } from "../lib/github.ts";
 import {
+  asksReview,
   digitRuns,
   discordMessage,
   discordPlan,
@@ -58,7 +58,6 @@ import {
   stalledPlan,
   stamp,
   trustedReviewer,
-  withPairReviewer,
   type FullReview,
   type RereviewPlan,
   type SubPull,
@@ -224,11 +223,8 @@ const subPulls = (names: string[]): SubPull[] =>
     return { name, url: `https://github.com/${owner}/${r}/pull/${n}` };
   });
 
-/** Whom to ask for a review: those asked now and the one the Epic bot chose (#1049), who have not approved the head. */
-const toAsk = (pull: ApiPullFull, reviews: ApiReview[]) => {
-  const plain = reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id }));
-  return withPairReviewer((pull.requested_reviewers ?? []).map((u) => u.login), parsePairState(pull.body), plain, pull.head.sha);
-};
+/** The people asked for a review now (not the teams). */
+const askedOf = (pull: ApiPullFull) => (pull.requested_reviewers ?? []).map((u) => u.login);
 
 /**
  * Going down, or up with no Discord in it. Going up, a pull request Discord should hear of (discordPlan, or a request for
@@ -247,8 +243,8 @@ async function cmdComment(number: number, next: CommentState) {
     const before = { ...next, discord: told, rereviewed, toldAt, since, cr };
     const hook = process.env.DISCORD_WEBHOOK_URL;
     if (due && !hook) console.log(`::notice title=検証ステージ::STAGING_DISCORD_WEBHOOK_URL がまだ無いので、#${number} を Discord に知らせなかった（docs/staging.md）`);
-    // Asking again is for a `review:ui-ux` pull request, as the first message: with it out (told) or due now.
-    const rereview = hasPairLabel(labels) && (due || told);
+    // Asking again is for a `review:human` pull request, as the first message: with it out (told) or due now.
+    const rereview = asksReview(labels) && (due || told);
     if (!hook || (!due && !rereview)) return void (await writeComment(number, comments, before));
 
     for (const run of digitRuns(process.env.DISCORD_MENTIONS)) console.log(`::add-mask::${run}`);
@@ -259,10 +255,9 @@ async function cmdComment(number: number, next: CommentState) {
     if (!due && !again.due.length) return void (await writeComment(number, comments, { ...before, rereviewed: again.rereviewed, cr: again.cr }));
 
     if (invalid.length) warn(`STAGING_DISCORD_MENTIONS の ${invalid.length} つの組を読めなかった（${invalid.join("・")} 番目。名前=数字の ID で書く）。その人は名前で書く`);
-    // Those asked, and the one the Epic bot chose though GitHub took back their request (#1049)
     const reviewers = due
       ? reviewersToTell(
-          toAsk(pull, reviews),
+          askedOf(pull),
           reviews.map((r) => ({ user: r.user?.login ?? "", state: r.state, commit: r.commit_id })),
           pull.head.sha,
         )
@@ -311,7 +306,7 @@ function invalidWarner(invalid: number[]) {
 }
 
 /**
- * The reminder a day later (#875), and what the next run after the message tells (#1049): every open `review:ui-ux` Epic
+ * The reminder a day later (#875), and what the next run after the message tells (#1049): every open `review:human` Epic
  * pull request whose bot comment shows the link with the mark that Discord was told (and whose head has not got its
  * approvals: the job `approved` takes it down). In one message: who was asked after the message and has no time
  * (remindPlan fresh), who requested changes now fixed (rereviewPlan), and whom to remind (remindPlan due). As going up,
@@ -333,7 +328,7 @@ async function cmdRemind() {
   }
   const targets = open.filter((p) => {
     const pr = toPull(p);
-    return parentOf(pr) !== undefined && hasPairLabel(pr.labels) && pr.labels.includes(LABEL.name) && !pr.labels.includes(SKIP_LABEL) && !approvedHead(pr);
+    return parentOf(pr) !== undefined && asksReview(pr.labels) && pr.labels.includes(LABEL.name) && !pr.labels.includes(SKIP_LABEL) && !approvedHead(pr);
   });
   for (const pull of targets) {
     const number = pull.number;
@@ -343,9 +338,9 @@ async function cmdRemind() {
       const url = mine && commentUrl(mine);
       if (!mine || !mark.told || !url) continue;
       const reviews = await gh.all<ApiReview>(`/repos/${repo}/pulls/${number}/reviews`);
-      const requested = (pull.requested_reviewers ?? []).map((u) => u.login);
+      const requested = askedOf(pull);
       const now = Date.now();
-      const p = remindPlan({ requested: toAsk(pull, reviews), reviews: timedReviews(reviews), head: pull.head.sha, toldAt: mark.toldAt, since: mark.since, now });
+      const p = remindPlan({ requested, reviews: timedReviews(reviews), head: pull.head.sha, toldAt: mark.toldAt, since: mark.since, now });
       const again = rereviewOf(pull, commentSha(mine) ?? "", reviews, requested, ids, mark);
       const againWho = [...new Set(again.due.map((r) => r.user))];
       const told = [...p.fresh, ...p.due, ...againWho];

@@ -2,16 +2,14 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The message to Discord when a `review:ui-ux` Epic pull request goes up on the stage (#706), with no GitHub or
+// The message to Discord when an Epic pull request that waits for an approval goes up on the stage (#706), with no GitHub or
 // Discord in it: main.ts reads, writes the comment and posts.
 //
-// - When: the pull request has `review:ui-ux` (or its former name `review:two-approvals`, #711), and the bot's comment with the link (#664) does not carry the
+// - When: the pull request has `review:human` (asksReview), and the bot's comment with the link (#664) does not carry the
 //   mark that it was told (DISCORD_MARK). Going up again keeps the mark, so a new commit tells no one. Going down
 //   rewrites the comment without it, so the next time up tells again. A comment with the link from before #706 has no
 //   mark: the next time up tells once.
-// - Who: the reviewers asked now (users, not teams), and the one the Epic bot chose to ask (the body's `reviewer`, #887,
-//   #1049: GitHub takes back the request of one who approved, and the content may change after), who have not approved
-//   what it holds now (withPairReviewer). The ones in STAGING_DISCORD_MENTIONS are mentioned; the rest are written by
+// - Who: the reviewers asked now (users, not teams) who have not approved the head commit. The ones in STAGING_DISCORD_MENTIONS are mentioned; the rest are written by
 //   their GitHub name.
 // - Only those mentioned are notified (allowed_mentions), whatever the title says.
 //
@@ -29,10 +27,19 @@
 
 import type { ApprovedState } from "../epic/approved.ts";
 import { contentKeyOf, type ContentKeys, type DiffState } from "../epic/content.ts";
-import { isBot, PAIR_LABEL, hasPairLabel, type PairState } from "../epic/pair.ts";
+import { REVIEW_LABEL } from "../epic/plan.ts";
+import { FORMER_LABELS } from "../epic/former.ts";
 import { botComment, COMMENT_AUTHORS, DISCORD_MARK, discordMarkOf, type Comment, type CrSnapshot, type MarkValue } from "./plan.ts";
 
-export { DISCORD_MARK, PAIR_LABEL };
+export { DISCORD_MARK };
+
+/**
+ * Whether the pull request waits for a person's approval, by the label the Epic bot puts on it; or by one of those it
+ * put on before #1741, until it looks at the pull request again.
+ */
+export const asksReview = (labels: string[]) => labels.some((l) => l === REVIEW_LABEL.name || (FORMER_LABELS.includes(l) && l !== "review:auto"));
+
+const isBot = (login: string, type?: string) => type === "Bot" || /\[bot\]$/i.test(login);
 /** Discord refuses a message longer than this. */
 export const DISCORD_LIMIT = 2000;
 
@@ -45,10 +52,10 @@ export interface DiscordPlan extends MarkValue {
   told: boolean;
 }
 
-/** Whether going up now tells Discord: a `review:ui-ux` pull request, not told while it has been up. */
+/** Whether going up now tells Discord: a pull request that waits for an approval, not told while it has been up. */
 export function discordPlan(comments: Comment[], labels: string[]): DiscordPlan {
   const { told, ...mark } = discordMarkOf(botComment(comments));
-  return { due: hasPairLabel(labels) && !told, told, ...mark };
+  return { due: asksReview(labels) && !told, told, ...mark };
 }
 
 /**
@@ -86,19 +93,6 @@ function latestOf(reviews: Review[]): Map<string, Review> {
   const latest = new Map<string, Review>();
   for (const r of reviews) if (r.user && r.state !== "COMMENTED" && r.state !== "PENDING") latest.set(r.user.toLowerCase(), r);
   return latest;
-}
-
-/**
- * Those asked now, and the one the Epic bot chose to ask (the body's `reviewer`, #887) when they are not (#1049): unless
- * they approved what it holds now (the body's state for this head names them), or their request for changes stands
- * (rereviewPlan asks them again once fixed).
- */
-export function withPairReviewer(requested: string[], state: PairState | undefined, reviews: Review[], head: string): string[] {
-  const r = state?.reviewer;
-  if (!r || requested.some((u) => same(u, r))) return requested;
-  if (state.head === head && state.by.some((u) => same(u, r))) return requested;
-  if (latestOf(reviews).get(r.toLowerCase())?.state === "CHANGES_REQUESTED") return requested;
-  return [...requested, r];
 }
 
 /** The reviewers asked now who have not approved the head commit (their latest review that is not a comment). */
@@ -171,7 +165,7 @@ export const subPullName = (p: { repo: string; number: number }) => `${p.repo}#$
 
 /**
  * Whom to ask again (#740, #1049). A request for changes stands when it is the latest review of its person that is not
- * a comment (as pairApprovalOf counts), by one of the people (trustedReviewer). What it stood against is kept in the mark
+ * a comment (latestOf), by one of the people (trustedReviewer). What it stood against is kept in the mark
  * the first time it is seen (`cr`): the key of its commit's content in the body's table (scripts/epic/content.ts), and
  * the sub PRs' diff keys when the bot read them for that content; when the table has its commit no more, the content
  * now. It is asked again of once (its id goes in the mark) when the Epic bot has read the sub PRs for the head
@@ -269,7 +263,7 @@ export function stamp(toldAt: Record<string, string>, names: string[], now: numb
 const time = (s: string | null | undefined) => (s ? Date.parse(s) : NaN);
 
 /**
- * Whom to remind (#875): the reviewers asked now (with the Epic bot's choice, withPairReviewer) who have not approved the
+ * Whom to remind (#875): the reviewers asked now who have not approved the
  * head commit (reviewersToTell) and have sent no review (an approval, a request for changes or a comment; not one still
  * pending) since Discord last told them, once REMIND_AFTER has gone by since then. One with no time in the mark was asked
  * after the message: told now (#1049), unless the mark is from before #875 (no time for anyone, no `since`): then the

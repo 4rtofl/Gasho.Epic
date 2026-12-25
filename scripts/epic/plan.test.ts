@@ -286,33 +286,29 @@ describe("texts", () => {
   });
   it("says how it merges: patch on its own, minor and major after an approval", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "patch"), /`bump:patch` なので、Draft が外れたあと/);
-    assert.match(prBody(parent, [sub()], [], [], undefined, "minor"), /`bump:minor`ので、sub-issue がすべて main に入ると、bot が sub PR の差分から/);
-    // #619, #711: a ui-ux parent waits for one person whatever the bump:*, and its section goes in once it has one
-    const pair = prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "## レビュー（UI/UX の変更）\n\nY" });
-    assert.match(pair, /## レビュー（UI\/UX の変更）[\s\S]*## マージ/);
-    assert.match(pair, /`ui-ux` があるので、`bump:\*` によらず/);
-    assert.match(pair, /bot が、親の Issue に Assign された人（Assign が無ければ立てた人）を除いた Org の人から 1 人を選び、レビューを依頼します。`epic-acceptance` は、今の中身に、除いた人以外の Org の人のうち 1 人の Approve が付くまで通りません/);
-    assert.doesNotMatch(pair, /人が見ずに|自動で|2 人/);
-    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "minor", undefined, {}), /## レビュー（UI/);
-    // #677: one left out of the approvals says why, and goes on by its bump:*
-    const exempt = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, "WHY");
-    assert.match(exempt, /## マージ[\s\S]*\nWHY\n`bump:patch` なので、Draft が外れたあと/);
-    const lane = (l: "auto" | "human", active: boolean) => prBody(parent, [sub()], [], [], undefined, "minor", { section: "## レビューの振り分け\n\nX", lane: l, active });
-    assert.match(lane("human", true), /## レビューの振り分け[\s\S]*## マージ[\s\S]*bot が CODEOWNERS にレビューを依頼します/);
-    assert.match(lane("auto", true), /`review:auto` に振り分けました。bot が Claude で自動レビューをします/);
-    assert.match(lane("auto", false), /bot が CODEOWNERS にレビューを依頼します/);
+    // #1741: the bump:* alone says so
+    for (const bump of ["minor", "major"]) {
+      const body = prBody(parent, [sub()], [], [], undefined, bump);
+      assert.match(body, new RegExp(`\`bump:${bump}\` なので、sub-issue がすべて main に入ると、bot が CODEOWNERS にレビューを依頼します。\`epic-acceptance\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。`));
+      assert.doesNotMatch(body, /review:|ui-ux|自動レビュー|振り分け|Org の人/);
+    }
+    assert.match(prBody(parent, [sub()], [], []), /`bump:\*` がまだ無いので、sub-issue がすべて main に入ると、bot が CODEOWNERS にレビューを依頼します/);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch"), /CODEOWNERS|review:/);
+    // #1741: the screenshots do not hold it back
+    const shots = prBody(parent, [sub()], [], [], undefined, "patch", { shots: { section: "## スクリーンショット\n\nS" } });
+    assert.match(shots, /## スクリーンショット\n\nS[\s\S]*## マージ/);
+    assert.doesNotMatch(shots, /スクリーンショットも/);
     assert.match(prBody(parent, [], [], []), /sub-issue はまだありません/);
   });
-  it("says it waits for the reverts, whatever the bump:* and ui-ux, without asking bump:patch for an approval (#899)", () => {
+  it("says it waits for the reverts, whatever the bump:*, without asking bump:patch for an approval (#899)", () => {
     const carry = { section: "### 一緒に出るほかの変更", wait: REVERT_WAIT_NOTE, earlier: [] };
     const wait = /revert した sub PR を、その revert なしで運ぶので（上の「一緒に出るほかの変更」）、マージしません。この PR の承認があっても、`bump:patch` でも、`epic-acceptance` は通りません。/;
-    const patch = prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, carry);
+    const patch = prBody(parent, [sub()], [], [], undefined, "patch", { carry });
     assert.match(patch, /## マージ[\s\S]*`bump:patch` なので、Draft が外れたあと[\s\S]*revert した sub PR を/);
     assert.match(patch, wait);
     assert.doesNotMatch(patch, /CODEOWNERS にレビューを依頼|自動レビュー|carry:ok/);
-    assert.match(prBody(parent, [sub()], [], [], undefined, "minor", undefined, undefined, undefined, undefined, carry), wait);
-    assert.match(prBody(parent, [sub()], [], [], undefined, "patch", undefined, { section: "Y" }, undefined, undefined, carry), wait);
-    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch", undefined, undefined, undefined, undefined, { ...carry, wait: undefined }), /revert なしで運ぶ/);
+    assert.match(prBody(parent, [sub()], [], [], undefined, "minor", { carry }), wait);
+    assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch", { carry: { ...carry, wait: undefined } }), /revert なしで運ぶ/);
   });
 });
 
