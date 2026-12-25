@@ -57,11 +57,11 @@ Gasho Canary は Epic の PR のマージで gitlink が進むと出ますが、
 | 文書 | 中身 |
 |---|---|
 | [bot と GitHub App](docs/bots.md) | bot ごとのワークフロー・App・secret、App の用意 |
-| [Issue のラベル](docs/issue-labels.md) | テンプレートの答えから付く `bump:*`・`beta` と Issue type |
+| [Issue のラベル](docs/issue-labels.md) | テンプレートの答えから付く `bump:*`・`beta`・`site` と Issue type |
 | [Beta 機能の流れ](docs/beta.md) | Feature を Gasho Canary のビルドにだけ入れてから判定するまで |
 | [sub PR の自動マージ](docs/sub-pr-auto-merge.md) | sub PR を人が見ずにマージする決まり、`epic-approved`、入れ方 |
 | [版](docs/versions.md) | x.y.z と、アプリで揃える系列 |
-| [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、スクリーンショット、完了の条件と試験、手で更新するとき |
+| [Epic の PR](docs/epic-pr.md) | submodule を進める bot、承認の要る Epic、スクリーンショット、完了の条件と試験、サイト記載内容の変更、手で更新するとき |
 | [Epic の PR のレビュー](docs/epic-review.md) | CODEOWNERS の Approve、一緒に出るほかの変更 |
 | [リリース](docs/release.md) | gitlink から出るリリース、Gasho と Gasho Canary、Stable の切り出しと急ぎの直し、`stable.json` |
 | [検証ステージ](docs/staging.md) | 対象ときっかけ、Discord への知らせ、開き方、用意するもの |

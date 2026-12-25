@@ -11,7 +11,7 @@ SPDX-License-Identifier: MPL-2.0
 ## bot が更新する
 
 - 親の Issue が立つと、bot が `epic/<親の番号>` に Draft の PR を開きます。本文には `Closes #<親の番号>` と、sub-issue ごとのチェックリストが付きます
-- 開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートで変更の大きさを申告して sub-issue を待つ親です。`[EpicGames]` の親には開きません。sub-issue がすべてこのリポジトリにある親と、not planned で閉じた親の Draft は、bot が閉じます。人が閉じた bot の PR は、bot は開き直しません
+- 開くのは、sub-issue が 1 つでもほかのリポジトリにある親と、テンプレートで変更の大きさを申告して sub-issue を待つ親です。`[EpicGames]` の親には開きません。sub-issue がすべてこのリポジトリにある親（`site` のある親を除く）と、not planned で閉じた親の Draft は、bot が閉じます。人が閉じた bot の PR は、bot は開き直しません
 - sub-issue の出来事は各リポジトリの `epic-notify.yml` が知らせます。親につないだことは、10 分ごとの見直し（[`infra/release-trigger`](../infra/release-trigger) の Worker が起動する）で拾います。すぐやり直すなら、Actions の「Epic」を手で動かします（Issue の番号を入れればその親だけ、空ならすべて）。すべての見直しは、7 分半を過ぎると新しい親を始めずに終わります（[#1706](https://github.com/4rtofl/Gasho.Epic/issues/1706)）。始めなかった親は、実行の Summary に出ます。始める親は実行ごとに変わるので、残りは次の見直しで進みます
 - bot は 1 つずつ動き、待てる実行は 1 つだけです。待っているあいだに新しい実行が来ると、待っていた実行は取り消されます（Actions の一覧では cancelled）。その親は、次に動いた実行が、自分の親のあとに一緒に作り直すので、やり直す必要はありません（[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）。レビューと `hold` などのラベルで動いた実行の親を先にします。取り消された「すべての親の見直し」は、前の見直しから 30 分たっているときだけ拾います。どの親を拾ったかは、実行の Summary に出ます
 - bot は、submodule を sub PR のマージのコミットに進めます。承認の要る Epic では、承認まではマージ前の sub PR の head を指します（下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）
@@ -21,7 +21,8 @@ SPDX-License-Identifier: MPL-2.0
 - sub-issue がそろうと、bot が Draft を外し、親で分かれます
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」と同じに扱い、CODEOWNERS の人の Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼し、その人の Approve でマージされる（[Epic の PR のレビュー](epic-review.md)）
-- どの親でも、[完了の条件と試験](#sub-pr-の完了の条件と試験)がそろうまで、`epic-acceptance` は通りません。[スクリーンショット](#sub-pr-のスクリーンショット)は並べるだけで、止めません
+- どの親でも、[完了の条件と試験](#sub-pr-の完了の条件と試験)がそろうまで、`epic-acceptance` は通りません。`site` のある親では、[サイトの PR](#サイト記載内容の変更がある-epic-の-pr) がそろうまでも通りません。[スクリーンショット](#sub-pr-のスクリーンショット)は並べるだけで、止めません
+- bot（Gasho Epic の App）が読めない sub-issue があると、本文のチェックリストに件数が出て、`epic-acceptance` は通りません（ほかの sub-issue がそろったあとは failure になります）。App を入れていないリポジトリの sub-issue で起きます（[App を入れるリポジトリ](bots.md#gasho-epic-の-app-を用意する)）
 - 中身（sub PR ごとの差分の組）が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます。中身が変わったら Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません
 - Draft を外したあと、bot が自動マージ（squash）を有効にします。bot が人を通さずにマージするのは、`epic/` のブランチの PR だけです
 - CODEOWNERS では、Epic の PR が変えるファイル（gitlink と `versions.json`）に owner を置かず、GitHub の自動のレビューの依頼を止めています。変えるファイルが増えたら、その行も足します
@@ -84,6 +85,17 @@ Epic の PR は、sub PR の本文に、完了の条件と試験の対応がそ�
 - この決まりが入る前に開いた sub PR は数えません
 - 試験が本当にあるか、条件を確かめているかは、bot は見ません。レビューする人が見ます
 - 決まりが入る前の Epic の PR を手元で見るときは、`node scripts/epic/main.ts plan <親の番号> --tests-since=<ISO の日時>` を使います
+
+## サイト記載内容の変更がある Epic の PR
+
+親の Issue に `site` があると、Epic の PR は、公式サイト（4rtofl/Gasho）を直す PR がそろうまで通しません（[`scripts/epic/site.ts`](../scripts/epic/site.ts)。[#1761](https://github.com/4rtofl/Gasho.Epic/issues/1761)）。変更が出たのに、サイトの説明が古いまま残るのを防ぐためです。
+
+- 4rtofl/Gasho の sub-issue のそれぞれに、閉じる PR（開いていて Draft でないか、マージ済み）があると、そろったとします。sub-issue が開いたままでもかまいません。not planned で閉じた sub-issue は数えず、数える sub-issue が 1 つも無いと、そろったとしません
+- 足りないあいだ、本文の節「サイト記載内容の変更」に、足りないものが出ます。ほかの sub-issue がそろったあとは、`epic-acceptance` も failure になり、説明に理由が出ます。承認の要る Epic では、承認されても sub PR を main に入れません
+- サイトの PR のマージは待ちません。4rtofl/Gasho は main に入るとすぐに公開されるので、この変更を含むリリースが出たあとに、人がマージします
+- 4rtofl/Gasho の sub-issue は、ほかの sub-issue とは別に数えます。チェックリスト・Draft を外すとき・スクリーンショット・完了の条件と試験には入れません。ほかの sub-issue が 1 つも無い親は、つながるまで待ちます
+- 4rtofl/Gasho には `epic-notify.yml` が無いので、サイトの sub-issue と PR の変化は、10 分ごとの見直しで拾います
+- `site` の無い親に 4rtofl/Gasho の sub-issue をつなぐと、ほかの sub-issue と同じに数えます（PR のマージで閉じるまで待ちます）
 
 ## 手で更新するとき
 

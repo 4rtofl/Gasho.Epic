@@ -30,7 +30,7 @@ SPDX-License-Identifier: MPL-2.0
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みが無いと、App がマージした PR の `Closes #<親の番号>` で親の Issue が閉じません
-   - 入れるリポジトリ：Gasho.Epic と、9 つの submodule のリポジトリ
+   - 入れるリポジトリ：Gasho.Epic と、9 つの submodule のリポジトリと、公式サイトの 4rtofl/Gasho。4rtofl/Gasho は、`site` のある親の sub-issue と PR を読むためです（[#1761](https://github.com/4rtofl/Gasho.Epic/issues/1761)）。入っていないと、その親の Epic の PR は通らず、本文に「bot が読めない sub-issue」があると出ます
    - Webhook は使わない
 2. secret の `EPIC_APP_PRIVATE_KEY`（秘密鍵）。Client ID は `epic.yml` に書きます
 3. リポジトリの設定の「Allow auto-merge」
