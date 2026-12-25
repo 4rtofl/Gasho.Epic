@@ -19,8 +19,8 @@
 # - hold のラベルを付けた PR は、自動マージを有効にせず、すぐのマージもしない（#1449）。もう有効なら、人が有効にしたものも外す。
 #   hold を外すと、もう一度見て、対象なら有効にする。呼ぶ側の types に labeled・unlabeled が要る
 # - Claude は呼ばない。レビューは、Gasho.Epic の submodule の更新の PR（epic/<親の番号>）でまとめてする（#175）
-# - PR の head に、コミットのステータス epic-approved を付ける（#896。親は #894）。承認の要る Epic（bump:minor・bump:major、
-#   ui-ux。判定は scripts/lib/epic-approval.ts）の sub PR には pending を付け、その Epic の PR が承認されるまで自動マージを
+# - PR の head に、コミットのステータス epic-approved を付ける（#896。親は #894）。承認の要る Epic（bump:minor・bump:major・
+#   bump:* の無いもの。判定は scripts/lib/epic-approval.ts）の sub PR には pending を付け、その Epic の PR が承認されるまで自動マージを
 #   有効にしない。success は、承認のあとに Epic の bot が付ける。ほかの PR には、すぐ success を付ける。Gasho.Epic の PR には
 #   付けない。base の付け替え（積んだ sub PR の下が main に入ったとき）でも動く
 #

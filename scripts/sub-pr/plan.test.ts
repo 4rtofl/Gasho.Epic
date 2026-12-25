@@ -170,22 +170,22 @@ describe("mergeableNow", () => {
 });
 
 describe("gateOf (#896)", () => {
-  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels, subRepos: ["Gasho.Hub"], total: 1 }, ...over });
+  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels }, ...over });
   it("waits on a sub PR of an Epic that waits for an approval", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])]), { kind: "wait", parents: [175] });
-    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])]), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["bump:major", "ui-ux"])]), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["ui-ux"])]), { kind: "wait", parents: [175] }, "no bump:* yet");
   });
   it("names every parent that waits, once, in order", () => {
     const g = gateOf(pr(), [under(["bump:minor"], { parentNumber: 900 }), under(["bump:major"]), under(["bump:minor"], { number: 94 }), under(["bump:patch"], { parentNumber: 10 })]);
     assert.deepEqual(g, { kind: "wait", parents: [175, 900] });
   });
-  it("is free for a sub PR of a bump:patch Epic, a ui-ux one of Gasho.GPUI alone, and a pull request that is no sub PR", () => {
+  it("is free for a sub PR of a bump:patch Epic, with ui-ux too (#1741), and a pull request that is no sub PR", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])]), { kind: "free" });
-    const gpui = pr({ headRepo: "4rtofl/Gasho.GPUI", baseRepo: "4rtofl/Gasho.GPUI" });
-    assert.deepEqual(gateOf(gpui, [issue({ repo: "4rtofl/Gasho.GPUI", parent: { labels: ["bump:patch", "ui-ux"], subRepos: ["Gasho.GPUI"], total: 1 } })]), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])]), { kind: "free" });
     assert.deepEqual(gateOf(pr(), []), { kind: "free" });
     assert.deepEqual(gateOf(pr(), [issue({ parentRepo: null, parentNumber: undefined })]), { kind: "free" });
-    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"], subRepos: [], total: 0 } })]), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"] } })]), { kind: "free" });
   });
   it("waits when the parent could not be read", () => {
     assert.deepEqual(gateOf(pr(), [issue()]), { kind: "wait", parents: [175] });
@@ -197,8 +197,9 @@ describe("gateOf (#896)", () => {
   });
   // #1202: a sub PR that changes .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
   const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true };
-  it("waits on a sub PR of a bump:patch Epic without ui-ux that changes .ael/ (#1202)", () => {
+  it("waits on a sub PR of a bump:patch Epic that changes .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: [], complete: false }), { kind: "wait", parents: [175] }, "files not all read");
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
   });

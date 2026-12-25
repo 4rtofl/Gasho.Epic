@@ -30,10 +30,8 @@ SPDX-License-Identifier: MPL-2.0
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みが無いと、App がマージした PR の `Closes #<親の番号>` で親の Issue が閉じません
-   - Organization permissions：Members は Read-only。`ui-ux` の Epic の PR で、公開していないメンバーも「Org の人」に数えるためです。足したあとは、Org の設定の GitHub Apps でインストールの権限の更新を承認します
    - 入れるリポジトリ：Gasho.Epic と、9 つの submodule のリポジトリ
    - Webhook は使わない
 2. secret の `EPIC_APP_PRIVATE_KEY`（秘密鍵）。Client ID は `epic.yml` に書きます
 3. リポジトリの設定の「Allow auto-merge」
-4. ラベルの `hold` と、[`.github/CODEOWNERS`](../.github/CODEOWNERS)（`*` の行にレビュアー、その後ろに、Epic の PR が変えるファイルに owner を置かない行）。`review:*` のラベルは bot が作ります
-5. 自動レビューを動かすなら、「[自動レビューを有効にする](epic-review.md#自動レビューを有効にする)」の鍵と変数
+4. ラベルの `hold` と、[`.github/CODEOWNERS`](../.github/CODEOWNERS)（`*` の行にレビュアー、その後ろに、Epic の PR が変えるファイルに owner を置かない行）。ラベル `review:human` は bot が作ります

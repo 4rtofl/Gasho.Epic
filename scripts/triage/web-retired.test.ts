@@ -49,30 +49,26 @@ describe("the bot and the options of the forms (#1716)", () => {
     it(`reads an issue opened from ${file}, whichever options are picked`, () => {
       const all = dropdowns(template(file));
       const size = all.find((d) => d.label === "変更の大きさ")!.options;
-      const ui = all.find((d) => d.label === "UI/UX の変更")!.options;
       for (const s of size) {
-        for (const u of ui) {
-          // Every option of the other dropdowns picked at once.
-          const body = form([[first, "x"], ...all.map((d): [string, string] => [d.label, d.label === "変更の大きさ" ? s : d.label === "UI/UX の変更" ? u : d.options.join(", ")])]);
-          const d = readDeclaration(body);
-          assert.equal(d.size, s.split("（")[0]);
-          assert.equal(d.ui, u.startsWith("あり"));
-          assert.deepEqual(plan(body).unreadable, []);
-        }
+        // Every option of the other dropdowns picked at once.
+        const body = form([[first, "x"], ...all.map((d): [string, string] => [d.label, d.label === "変更の大きさ" ? s : d.options.join(", ")])]);
+        const d = readDeclaration(body);
+        assert.equal(d.size, s.split("（")[0]);
+        assert.deepEqual(plan(body).unreadable, []);
       }
     });
   }
 
   it("reads an issue opened while the forms offered Gasho.Web as one opened now", () => {
     const change = (repos: string) =>
-      form([["背景", "x"], ["変更の大きさ", "Feature（機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）"], ["UI/UX の変更", "あり（画面の見た目や操作が変わる）"], ["関わりそうなリポジトリ", repos], ["守ること・対象外", "_No response_"]]);
+      form([["背景", "x"], ["変更の大きさ", "Feature（機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）"], ["関わりそうなリポジトリ", repos], ["守ること・対象外", "_No response_"]]);
     const before = plan(change("Gasho.Hub（gasho-hub・protocol）, Gasho.Web（画面・gasho-web・plugin-sdk・E2E）"));
-    assert.deepEqual(before.labels, ["bump:minor", "beta", "ui-ux"]);
+    assert.deepEqual(before.labels, ["bump:minor", "beta"]);
     assert.deepEqual(before.unreadable, []);
     assert.deepEqual(before, plan(change("Gasho.Hub（gasho-hub・protocol）")));
 
     const bug = (where: string) =>
-      form([["起きたこと", "x"], ["起きた所", where], ["変更の大きさ", "patch（直す。版の z を上げる）"], ["UI/UX の変更", "なし"], ["版", "gasho-web 0.1.3"]]);
+      form([["起きたこと", "x"], ["起きた所", where], ["変更の大きさ", "patch（直す。版の z を上げる）"], ["版", "gasho-web 0.1.3"]]);
     const old = plan(bug("画面（ブラウザー）, gasho-web（画面の配信・更新）"));
     assert.deepEqual(old.labels, ["bump:patch"]);
     assert.equal(old.issueType, "Bug");

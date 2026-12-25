@@ -61,7 +61,7 @@ export interface ClosingIssue {
   /** owner/name of the parent's repository; null when the issue has no parent. */
   parentRepo: string | null;
   parentNumber?: number;
-  /** The parent's labels and sub-issues, for a parent in Gasho.Epic: whether its Epic waits for an approval (#896). */
+  /** The parent's labels, for a parent in Gasho.Epic: whether its Epic waits for an approval (#896). */
   parent?: EpicParent;
 }
 

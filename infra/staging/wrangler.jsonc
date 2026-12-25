@@ -23,8 +23,9 @@
 			// 同時に動くコンテナの上限。受付の n（同時に起きている枠の数。既定 2）は、これを超えられない。
 			// 変えるときは、下の vars の MAX_INSTANCES も同じ値にする
 			"max_instances": 4,
-			// モックを入れた構成（daemon・hub・web・Caddy）を Docker で測って決めた（Gasho.Epic の docs/staging.md「インスタンスの大きさ」）
-			"instance_type": "lite"
+			// wasm のプラグインの用意（component を機械語にする）が終わる大きさ。Docker で測って決めた（Gasho.Epic の
+			// docs/staging.md「インスタンスの大きさ」）
+			"instance_type": "basic"
 		}
 	],
 	"durable_objects": {

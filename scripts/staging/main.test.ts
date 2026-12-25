@@ -14,7 +14,6 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment } from "../epic/approved.ts";
 import { contentComment, contentKeyOf, diffComment, type DiffPull } from "../epic/content.ts";
-import { pairComment } from "../epic/pair.ts";
 import { stalledBody } from "./discord.ts";
 import { commentBody, discordMarkOf, type Comment } from "./plan.ts";
 
@@ -153,7 +152,7 @@ const comment = (comments: Comment[], args: string[], fail?: string) =>
 const upTold = (comments: Comment[], o: { pull?: Partial<Pull>; status?: number; mentions?: string; fail?: string; sha?: string } = {}) => {
   const discord: Discord | undefined = o.status === undefined ? undefined : { status: o.status, posts: [] };
   const mentions: Record<string, string> = o.mentions === undefined ? {} : { DISCORD_MENTIONS: o.mentions };
-  return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...up(o.sha)], mentions, { ...PULL, labels: ["staging", "review:ui-ux"], ...o.pull }, discord).then((r) => ({ ...r, posts: discord?.posts ?? [] }));
+  return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "comment", "7", ...up(o.sha)], mentions, { ...PULL, labels: ["staging", "review:human"], ...o.pull }, discord).then((r) => ({ ...r, posts: discord?.posts ?? [] }));
 };
 /** The log, with the ::add-mask:: lines (which the runner does not show) taken out. */
 const shownLog = (stdout: string) => stdout.split("\n").filter((l) => !l.startsWith("::add-mask::")).join("\n");
@@ -247,16 +246,6 @@ describe("main.ts comment up: Discord (#706)", () => {
     assert.match(comments[0].body ?? "", /b{7}/);
     assert.match(comments[0].body ?? "", mark);
   });
-  it("mentions the one the Epic bot chose though GitHub took back their request, unless they approved what it holds now (#852)", async () => {
-    // @totosuki approved the content before, and Gasho.Mobile#80 came in: no one is asked, the body still names them
-    const body = pairComment({ head: SHA, approved: false, by: [], reviewer: "totosuki" });
-    const reviews = [{ user: "totosuki", state: "APPROVED", commit: "c".repeat(40) }];
-    const r = await upTold([], { pull: { requested: [], reviews, body }, status: 204, mentions: MENTIONS });
-    assert.match(r.posts[0].content, /^レビューをお願いします：<@111111111111111111>\n/);
-    assert.match(shownLog(r.stdout), /^Discord: told of #7: @totosuki/m);
-    const same = await upTold([], { pull: { requested: [], reviews, body: pairComment({ head: SHA, approved: true, by: ["totosuki"], reviewer: "totosuki" }) }, status: 204, mentions: MENTIONS });
-    assert.match(same.posts[0].content, /^レビューをお願いします\n/, "approved the same content: no one to ask");
-  });
   it("tells again when it goes up after a teardown", async () => {
     const comments: Comment[] = [{ id: 2, body: commentBody({ state: "up", sha: SHA, url: URL, discord: true }), user: BOT }];
     assert.deepEqual((await comment(comments, ["down", "PR が閉じた"])).writes, ["PATCH 2"]);
@@ -269,11 +258,13 @@ describe("main.ts comment up: Discord (#706)", () => {
     assert.deepEqual((await upTold(comments, { status: 204 })).writes, ["PATCH 2", "discord 204"]);
     assert.deepEqual((await upTold(comments, { status: 204 })).writes, []);
   });
-  it("tells of a pull request with the old name review:two-approvals too (#711)", async () => {
-    const r = await upTold([], { pull: { labels: ["staging", "review:two-approvals"] }, status: 204 });
-    assert.deepEqual(r.writes, ["POST", "discord 204"]);
+  it("tells of a pull request the Epic bot has not moved to review:human yet too (#1741)", async () => {
+    for (const label of ["review:ui-ux", "review:two-approvals"]) {
+      const r = await upTold([], { pull: { labels: ["staging", label] }, status: 204 });
+      assert.deepEqual(r.writes, ["POST", "discord 204"], label);
+    }
   });
-  it("does not tell of a pull request without review:ui-ux", async () => {
+  it("does not tell of a pull request that waits for no approval", async () => {
     const comments: Comment[] = [];
     const r = await upTold(comments, { pull: { labels: ["staging"] }, status: 204 });
     assert.deepEqual(r.writes, ["POST"]);
@@ -429,7 +420,7 @@ describe("main.ts comment up: Discord asks again once fixed (#740, #1049)", () =
     assert.deepEqual((await upTold(comments, { pull, status: 204, mentions: MENTIONS, sha: OLD })).posts, []);
     assert.equal((await upTold(comments, { pull, status: 204, mentions: MENTIONS })).posts.length, 1, "the head, with the fix, goes up next");
   });
-  it("does not ask again once review:ui-ux is gone, though Discord was told", async () => {
+  it("does not ask again once review:human is gone, though Discord was told", async () => {
     const comments = [told()];
     const r = await upTold(comments, { pull: { ...fixed, labels: ["staging"] }, status: 204, mentions: MENTIONS });
     assert.deepEqual(r.posts, []);
@@ -451,7 +442,7 @@ describe("main.ts remind (#875)", () => {
   const remind = (comments: Comment[], o: { pull?: Partial<Pull>; status?: number; mentions?: string; fail?: string } = {}) => {
     const discord: Discord | undefined = o.status === undefined ? undefined : { status: o.status, posts: [] };
     const mentions: Record<string, string> = o.mentions === undefined ? {} : { DISCORD_MENTIONS: o.mentions };
-    return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "remind"], mentions, { ...PULL, labels: ["staging", "review:ui-ux"], ...asked, ...o.pull }, discord).then((r) => ({
+    return withGitHub(comments, o.fail, process.execPath, [join(import.meta.dirname, "main.ts"), "remind"], mentions, { ...PULL, labels: ["staging", "review:human"], ...asked, ...o.pull }, discord).then((r) => ({
       ...r,
       posts: discord?.posts ?? [],
     }));
@@ -505,13 +496,16 @@ describe("main.ts remind (#875)", () => {
     assert.match(shownLog(r.stdout), /^Discord: told of #7 who was asked after the message: @totosuki/m);
     assert.deepEqual((await remind(comments, { status: 204, mentions: MENTIONS })).writes, []);
   });
-  it("tells the one the bot asked after a first message that mentioned no one (#852)", async () => {
-    const comments: Comment[] = [{ id: 2, body: commentBody({ state: "up", sha: SHA, url: URL, discord: true, since: OLD }), user: BOT }];
-    const body = pairComment({ head: SHA, approved: false, by: [], reviewer: "totosuki" });
-    const r = await remind(comments, { pull: { requested: [], body }, status: 204, mentions: MENTIONS });
+  it("tells 4rna-y once the Epic bot asked them in place of who was asked before (#1741)", async () => {
+    // Told yu1sh under the former rules; the bot took back that request and asked 4rna-y
+    const comments = [told({ yu1sh: OLD })];
+    const mentions = `${MENTIONS}, 4rna-y=999999999999999999`;
+    const pull = { requested: ["4rna-y"], reviews: [{ user: "yu1sh", state: "COMMENTED", commit: SHA }] };
+    const r = await remind(comments, { pull, status: 204, mentions });
     assert.equal(r.posts.length, 1);
-    assert.match(r.posts[0].content, /^レビューをお願いします：<@111111111111111111>\n#7 /);
-    assert.deepEqual((await remind(comments, { pull: { requested: ["totosuki"], body }, status: 204, mentions: MENTIONS })).writes, [], "asked by the bot now: told already");
+    assert.match(r.posts[0].content, /^レビューをお願いします：<@999999999999999999>\n#7 /);
+    assert.deepEqual(r.posts[0].allowed_mentions.users, ["999999999999999999"]);
+    assert.deepEqual((await remind(comments, { pull, status: 204, mentions })).writes, [], "told already");
   });
   it("asks again who requested changes once the content changed and the sub PRs' checks passed (#1049)", async () => {
     const reviews = [{ id: 3001, user: "yu1sh", state: "CHANGES_REQUESTED", commit: C1 }];
@@ -544,14 +538,14 @@ describe("main.ts remind (#875)", () => {
     assert.deepEqual(moved.writes, ["GET 2"]);
     assert.deepEqual(moved.posts, []);
   });
-  it("reminds of no pull request that is not review:ui-ux, not up, not told, or has its approvals", async () => {
+  it("reminds of no pull request that waits for no approval, not up, not told, or has its approvals", async () => {
     const down: Comment = { id: 2, body: commentBody({ state: "down", reason: "PR が閉じた" }), user: BOT };
     const untold: Comment = { id: 2, body: commentBody({ state: "up", sha: SHA, url: URL }), user: BOT };
-    const approved = `<!-- gasho-epic-two-approvals ${JSON.stringify({ head: SHA, approved: true, by: ["carol"] })} -->`;
+    const approved = approvedComment({ key: "k", at: OLD, why: "x" });
     const cases: [Comment[], Partial<Pull>][] = [
       [[told()], { labels: ["staging"] }],
-      [[told()], { labels: ["review:ui-ux"] }],
-      [[told()], { labels: ["staging", "staging:skip", "review:ui-ux"] }],
+      [[told()], { labels: ["review:human"] }],
+      [[told()], { labels: ["staging", "staging:skip", "review:human"] }],
       [[told()], { body: approved }],
       [[down], {}],
       [[untold], {}],
@@ -583,7 +577,7 @@ describe("main.ts approved (#966)", () => {
   const approve = (pull: Partial<Pull>, extra: Record<string, string> = {}) =>
     withGitHub([], undefined, process.execPath, [join(import.meta.dirname, "main.ts"), "approved"], extra, { ...PULL, ...pull });
   it("gives the head with each pull request, so that the workflow need not read it", async () => {
-    const r = await approve({ body: `<!-- gasho-epic-two-approvals ${JSON.stringify({ head: SHA, approved: true, by: ["carol"] })} -->` });
+    const r = await approve({ body: approvedComment({ key: "k", at: "2026-12-25T00:00:00Z", why: "x" }) });
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, new RegExp(`^prs=\\[\\{"pr":7,"sha":"${SHA}"\\}\\]$`, "m"));
     assert.match((await approve({})).stdout, /^prs=\[\]$/m);
@@ -629,7 +623,7 @@ describe("main.ts stalled (#1049)", () => {
     assert.deepEqual((await stalled(newer, { pull: { body: approved(ago(2 * 60 * 60 * 1000)) }, status: 204, mentions: MENTIONS })).writes, ["PATCH 5", "discord 204"]);
   });
   it("tells of no pull request approved less than an hour ago, with no approval (taken off, or none needed), or not an Epic's", async () => {
-    for (const pull of [{ body: approved(ago(59 * 60 * 1000)) }, { body: "" }, { body: pairComment({ head: SHA, approved: true, by: ["totosuki"] }) }]) {
+    for (const pull of [{ body: approved(ago(59 * 60 * 1000)) }, { body: "" }]) {
       const r = await stalled([], { pull, status: 204, mentions: MENTIONS });
       assert.equal(r.code, 0, r.stderr);
       assert.deepEqual(r.writes, [], JSON.stringify(pull));

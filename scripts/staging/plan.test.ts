@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { approvedHead, autoTarget, buildPrefix, commentBody, commentWrite, parentOf, parsePairState, plan, stageUrl, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
+import { approvedComment } from "../epic/approved.ts";
+import { approvedHead, autoTarget, buildPrefix, commentBody, commentWrite, parentOf, plan, stageUrl, type Comment, type CommentState, type Parent, type PullRequest } from "./plan.ts";
 
 const HEAD = "a".repeat(40);
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
@@ -19,8 +20,8 @@ const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   ...over,
 });
 const parent = (over: Partial<Parent> = {}): Parent => ({ labels: ["bump:minor", "ui-ux"], subIssueRepos: ["Gasho.Web", "Gasho.Epic"], ...over });
-const pair = (o: { head?: string; approved?: boolean; by?: string[] }) =>
-  `<!-- gasho-epic-two-approvals ${JSON.stringify({ head: o.head ?? HEAD, approved: o.approved ?? true, by: o.by ?? ["a", "b"] })} -->`;
+/** The Epic bot's line while the pull request is approved with what it holds now. */
+const approved = approvedComment({ key: "k", at: "2026-12-25T00:00:00Z", why: "x" });
 
 describe("parentOf", () => {
   it("reads epic/<n> of this repository only", () => {
@@ -43,18 +44,11 @@ describe("autoTarget", () => {
   });
 });
 
-describe("parsePairState", () => {
-  it("reads the hidden comment #611 writes", () => {
-    assert.deepEqual(parsePairState(`本文\n\n${pair({ by: ["x", "y"] })}\n`), { head: HEAD, approved: true, by: ["x", "y"] });
-    assert.equal(parsePairState("no comment"), undefined);
-    assert.equal(parsePairState(null), undefined);
-    assert.equal(parsePairState("<!-- gasho-epic-two-approvals {broken} -->"), undefined);
-    assert.equal(parsePairState('<!-- gasho-epic-two-approvals {"head":1,"approved":true,"by":[]} -->'), undefined);
-  });
-  it("counts an approval of the head commit only", () => {
-    assert.equal(approvedHead({ headSha: HEAD, body: pair({}) }), true);
-    assert.equal(approvedHead({ headSha: HEAD, body: pair({ head: "b".repeat(40) }) }), false);
-    assert.equal(approvedHead({ headSha: HEAD, body: pair({ approved: false }) }), false);
+describe("approvedHead", () => {
+  it("goes by the line the Epic bot keeps while the pull request is approved with what it holds now (#1741)", () => {
+    assert.equal(approvedHead({ body: `本文\n\n${approved}\n` }), true);
+    assert.equal(approvedHead({ body: "本文" }), false);
+    assert.equal(approvedHead({ body: null }), false);
   });
 });
 
@@ -77,9 +71,8 @@ describe("plan", () => {
     assert.deepEqual(plan(pr({ labels: ["staging", "staging:skip"] }), parent()), { action: "teardown", reason: "`staging:skip` が付いている", addLabel: false });
     assert.equal(plan(pr({ labels: ["staging:skip"] }), parent()).addLabel, false);
   });
-  it("tears down when the head got its approvals (one person since #711), or the pull request closed", () => {
-    assert.deepEqual(plan(pr({ labels: ["staging"], body: pair({ by: ["yu1sh"] }) }), parent()), { action: "teardown", reason: "今のコミットに Approve がそろった", addLabel: false });
-    assert.equal(plan(pr({ labels: ["staging"], body: pair({ head: "c".repeat(40) }) }), parent()).action, "deploy");
+  it("tears down when it is approved, or the pull request closed", () => {
+    assert.deepEqual(plan(pr({ labels: ["staging"], body: approved }), parent()), { action: "teardown", reason: "今のコミットに Approve がそろった", addLabel: false });
     assert.equal(plan(pr({ state: "closed", labels: ["staging"] }), parent()).action, "teardown");
     assert.equal(plan(pr({ state: "closed", draft: true }), parent()).action, "teardown");
   });

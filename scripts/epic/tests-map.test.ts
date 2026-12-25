@@ -56,7 +56,7 @@ const read = (body: string | null, issue: string | null | undefined = ISSUE, cre
 
 const state = (pulls: TestsPull[], head = "h".repeat(40), key = "k1"): TestsState => ({ head, key, pulls });
 const ok: Acceptance = { state: "success", description: "すべての sub-issue が main に入った（1 件）" };
-const pending: Acceptance = { state: "pending", description: "review:ui-ux：Approve を待つ" };
+const pending: Acceptance = { state: "pending", description: "今の中身への CODEOWNERS（@4rna-y）の Approve を待つ" };
 
 describe("conditionsOf", () => {
   it("counts the conditions of a sub-issue, numbered or with -", () => {
@@ -192,9 +192,9 @@ describe("testsGate and testsSection", () => {
     const { read: again } = toRead(parseTestsState(testsSection(before)), head, before.key, [{ repo: "Gasho.Hub", number: 6, issues: [5] }]);
     assert.deepEqual(again.map((p) => p.number), [6], "read again with the same head while it lacks");
     const fixed = state([read(MAPPED)]);
-    for (const a of [ok, pending, { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Hub#6" } as Acceptance]) assert.deepEqual(testsGate(ok, a, fixed), a);
+    for (const a of [ok, pending, { state: "failure", description: "main に入った PR なしで閉じた sub-issue がある" } as Acceptance]) assert.deepEqual(testsGate(ok, a, fixed), a);
     // and the failure of the others stays as it is while it lacks
-    const shots: Acceptance = { state: "failure", description: "スクリーンショットも「画面の変更：なし」も無い sub PR がある：Gasho.Hub#6" };
+    const shots: Acceptance = { state: "failure", description: "main に入った PR なしで閉じた sub-issue がある" };
     assert.deepEqual(testsGate(ok, shots, before), shots);
     // not before every sub-issue is in
     const notYet: Acceptance = { state: "pending", description: "main に入っていない sub-issue がある" };

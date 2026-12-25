@@ -49,7 +49,7 @@ gasho-hub は、gasho-web と gasho-daemon の版を見て Beta 機能を有効�
 - daemon の部分：イメージに Node.js 24 を入れ（`node` だけ。npm は入れない）、gasho-daemon を `GASHO_PLUGINS=none` なしで起動する。gasho-daemon は、プラグインの daemon の部分を PATH の `node` で動かす（`node daemon.js`）
   - gasho-daemon は、daemon の部分の起動を 10 秒しか待たない（Gasho.Daemon の `plugin_host.rs` の `READY`）。起きたばかりのコンテナでは、初めての `node`（約 120 MB）をまだ読んでいないディスクから読むので、一度目の起動が間に合わないことがある（#824 の見立て）。そのため、`entrypoint.sh` は起動のはじめに、裏で `/usr/local/bin/node` を最後まで読み、`node -e 0` を一度動かす。待たないのでステージが上がるのは遅らせず、かかった秒数はコンテナのログの `staging: node read in <秒>s` の行に出る（失敗したら `staging: could not read node` の行）
 - 外には出ないまま（`src/slot.ts` の `enableInternet = false`）。コンテナに鍵は置かない
-- メモリー：コンテナは `lite`（256 MiB）。daemon の部分は 1 つごとに Node.js のプロセスが 1 つ増える。手元で測った値は #760 の PR にある
+- メモリーと CPU：コンテナは `basic`（1/4 vCPU・1 GiB）。wasm の daemon の部分は、初めて動かすときに gasho-daemon が component を機械語にするので、CPU とメモリーが要る。いちばん大きいカンバンは、手元の Docker で `basic` と同じ大きさに絞ると 161 秒で動き、1/16 vCPU・256 MiB では 10 分たっても用意が終わらない（#1725）。結果は `$XDG_CACHE_HOME` の下に残るが、コンテナのディスクは起きるたびに新しくなるので、起きたあとはもう一度用意が要る。wasm でない daemon の部分は、1 つごとに Node.js のプロセスが 1 つ増える（手元で測った値は #760 の PR にある）
 
 ## 管理ダッシュボード（`/admin`）
 
