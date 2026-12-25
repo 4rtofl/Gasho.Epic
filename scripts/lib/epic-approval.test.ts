@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { AEL_DIR, approvalNeeded, bumpOf, changesAel, inAel, needsApproval } from "./epic-approval.ts";
 
-const parent = (labels: string[], subRepos = ["Gasho.Hub"], total = subRepos.length) => ({ labels, subRepos, total });
+const parent = (labels: string[]) => ({ labels });
 
 describe("approvalNeeded", () => {
   it("waits for bump:minor and bump:major, and for a parent with no bump:*", () => {
@@ -17,13 +17,9 @@ describe("approvalNeeded", () => {
   it("does not wait for bump:patch", () => {
     assert.equal(approvalNeeded(parent(["bump:patch"])), false);
   });
-  it("goes by the bump:* alone: ui-ux changes nothing, wherever the sub-issues are (#1741)", () => {
-    for (const repos of [["Gasho.Web"], ["Gasho.GPUI"], ["Gasho.Installer", "Gasho.Web"], []]) {
-      for (const total of [repos.length, repos.length + 1]) {
-        assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"], repos, total)), false, `patch ${repos}`);
-        for (const labels of [["bump:minor", "ui-ux"], ["bump:major", "ui-ux"], ["ui-ux"]]) assert.equal(approvalNeeded(parent(labels, repos, total)), true, `${labels} ${repos}`);
-      }
-    }
+  it("goes by the bump:* alone: ui-ux changes nothing (#1741)", () => {
+    assert.equal(approvalNeeded(parent(["bump:patch", "ui-ux"])), false);
+    for (const labels of [["bump:minor", "ui-ux"], ["bump:major", "ui-ux"], ["ui-ux"]]) assert.equal(approvalNeeded(parent(labels)), true, String(labels));
   });
 });
 

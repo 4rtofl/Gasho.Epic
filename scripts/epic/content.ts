@@ -8,8 +8,8 @@
 // the earlier commit would no longer count. The key of the content is the sub PRs that are on main and the commits they
 // merged as (reviewKey): building it again on a newer main, raising the series in versions.json too, keeps it;
 // a new sub PR on main changes it. The bot keeps the key of each head it puts there in the pull request's body (a hidden
-// comment, CONTENT_STATE), and an approval of a commit whose key is the key now counts as one of the head (`review:ui-ux`
-// in pair.ts and `review:human` in plan.ts). A commit the table does not hold (from before #745, or pushed by a person)
+// comment, CONTENT_STATE), and an approval of a commit whose key is the key now counts as one of the head (approvalOf
+// in plan.ts). A commit the table does not hold (from before #745, or pushed by a person)
 // counts only when it is the head. No GitHub here: main.ts does the reading and writing.
 
 import { createHash } from "node:crypto";
@@ -114,14 +114,6 @@ export function contentKeyOf(pulls: readonly { repo: string; number: number; key
     .sort()
     .join("\n");
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
-}
-
-/**
- * The key of the review lane and the automatic review (lane.ts LaneState.key) of such a parent: the own sub PRs by
- * their diffs, and the carried ones (carry.ts) by their merge commits.
- */
-export function laneKeyOf(own: readonly { repo: string; number: number; key: string }[], carried: readonly { repo: string; number: number; commit: string }[]): string {
-  return reviewKey([...own.map((p) => ({ repo: p.repo, number: p.number, commit: `diff:${p.key}` })), ...carried]);
 }
 
 const DIFF_STATE = "gasho-epic-diffs";

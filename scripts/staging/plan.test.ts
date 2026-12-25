@@ -46,9 +46,9 @@ describe("autoTarget", () => {
 
 describe("approvedHead", () => {
   it("goes by the line the Epic bot keeps while the pull request is approved with what it holds now (#1741)", () => {
-    assert.equal(approvedHead({ headSha: HEAD, body: `本文\n\n${approved}\n` }), true);
-    assert.equal(approvedHead({ headSha: HEAD, body: "本文" }), false);
-    assert.equal(approvedHead({ headSha: HEAD, body: null }), false);
+    assert.equal(approvedHead({ body: `本文\n\n${approved}\n` }), true);
+    assert.equal(approvedHead({ body: "本文" }), false);
+    assert.equal(approvedHead({ body: null }), false);
   });
 });
 

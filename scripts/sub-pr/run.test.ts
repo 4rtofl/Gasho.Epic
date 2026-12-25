@@ -41,7 +41,6 @@ const parentNode = (number: number, labels: string[]) => ({
   number,
   repository: { nameWithOwner: "4rtofl/Gasho.Epic" },
   labels: { nodes: labels.map((name) => ({ name })) },
-  subIssues: { totalCount: 1, nodes: [{ repository: { name: "Gasho.Hub" } }] },
 });
 
 /** A GitHub with one pull request (Gasho.Hub#7, closing Gasho.Hub#92 under Gasho.Epic#175), and what was asked of it. */

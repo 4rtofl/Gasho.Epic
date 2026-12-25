@@ -848,8 +848,8 @@ describe("main.ts", () => {
     const again = fake({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { draft: true, body: body.replace(/"head":"f{40}"/, `"head":"${"7".repeat(40)}"`) }, inMain: true });
     const a = await run("workflow_run", ciDone, again.route);
     assert.equal(a.code, 0, a.stderr);
-    // (when the rule of the tests came in is asked for every parent with a sub PR, #1107: not this)
-    assert.ok(!a.asked.some((x) => (x.includes("/commits?sha=") && !x.includes("path=scripts%2Fepic%2Ftests-map.ts")) || x.includes("/compare/")), a.asked.join("\n"));
+    // (when the rules of the tests and the screenshots came in is asked for every parent with a sub PR, #1107: not this)
+    assert.ok(!a.asked.some((x) => (x.includes("/commits?sha=") && !/path=scripts%2Fepic%2F(tests-map|shots)\.ts/.test(x)) || x.includes("/compare/")), a.asked.join("\n"));
     assert.match((again.patched("/pulls/9") as { body: string }[])[0]?.body ?? body, /#233 で先に main の gitlink に入った/);
   });
 
@@ -1465,7 +1465,7 @@ describe("main.ts", () => {
     assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
     assert.match(body, /`bump:patch` ですが、`\.ael\/` を変えた sub PR（4rtofl\/Gasho\.Hub#6）があるので、承認の要る Epic と同じに扱います/);
-    assert.match(body, /`\.ael\/` を変えた sub PR があるので、bot が CODEOWNERS にレビューを依頼します/);
+    assert.match(body, /`\.ael\/` を変えた sub PR があるので、sub-issue がすべてそろうと、bot が CODEOWNERS にレビューを依頼します/);
     assert.doesNotMatch(body, /自動でマージします/);
     assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
     assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
@@ -1504,7 +1504,7 @@ describe("main.ts", () => {
     if (path === "/graphql") {
       const q: string = JSON.parse(body).query;
       if (q.includes("enablePullRequestAutoMerge")) return did.push("enable"), { body: { data: {} } };
-      const parent = { number: 73, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: labels.map((name) => ({ name })) }, subIssues: { totalCount: 1, nodes: [{ repository: { name: "Gasho.Hub" } }] } };
+      const parent = { number: 73, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: labels.map((name) => ({ name })) } };
       return { body: { data: { repository: { nameWithOwner: REPO, defaultBranchRef: { name: "main" }, pullRequest: { id: "PR_6", number: 6, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, changedFiles: 1, body: null, headRepository: { nameWithOwner: REPO }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 5, repository: { nameWithOwner: REPO }, parent }] } } } } } };
     }
     if (path === `/repos/${REPO}/commits/${H}/status`) return { body: { statuses: [{ context: "epic-approved", state: "pending", description: WAITING.description }] } };

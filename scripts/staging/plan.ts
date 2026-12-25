@@ -4,19 +4,17 @@
 
 // What the staging stage (#614, #623) does with an Epic pull request, with no GitHub in it: main.ts reads and writes.
 //
-// - A target: the parent issue has `ui-ux` (#610) and a sub-issue in Gasho.Web, Gasho.Hub, Gasho.Daemon or
+// - A target: the parent issue has `ui-ux` (which no new issue gets since #1741; the stage goes in #1742) and a sub-issue in Gasho.Web, Gasho.Hub, Gasho.Daemon or
 //   Gasho.Plugins (#760: the stage carries the plugins of the commit the pull request's Gasho.Plugins points to). The bot
 //   puts the label `staging` on it. A person can put `staging` on any Epic pull request to make it a target, and
 //   `staging:skip` to take it off (the bot never puts `staging:skip` on).
 // - deploy: a target that is not a draft (the bot took the draft off, or the head moved). The build of the head goes up.
-// - teardown: the head commit got its approvals (#611, #711: the hidden comment of the pull request's body), the pull
-//   request closed, or it is no longer a target (`staging:skip`, or a person took `staging` off). The deployment and its
+// - teardown: the pull request is approved with what it holds now (the Epic bot's line in its body,
+//   scripts/epic/approved.ts), it closed, or it is no longer a target (`staging:skip`, or a person took `staging` off). The deployment and its
 //   builds in R2 go.
 // - none: a draft, or not a target and never put up.
 
-import { isUiUx, parsePairState } from "../epic/pair.ts";
-
-export { parsePairState, UI_UX_LABEL } from "../epic/pair.ts";
+import { parseApprovedState } from "../epic/approved.ts";
 
 export const LABEL = { name: "staging", color: "0e8a16", description: "Epic の PR：検証ステージに上げる（#614）" };
 export const SKIP_LABEL = "staging:skip";
@@ -61,15 +59,13 @@ export function parentOf(pr: Pick<PullRequest, "headRef" | "sameRepo">): number 
 
 /** Whether the bot makes it a target by itself: `ui-ux` and a sub-issue in a repository the stage is built from. */
 export const autoTarget = (parent: Parent) =>
-  isUiUx(parent.labels) && parent.subIssueRepos.some((r) => STAGED_REPOS.includes(r));
+  parent.labels.includes("ui-ux") && parent.subIssueRepos.some((r) => STAGED_REPOS.includes(r));
 
-// ---- What #611 writes in the body (scripts/epic/pair.ts) ----
-
-/** The people pair.ts waits for (NEEDED) approved this very head commit. */
-export function approvedHead(pr: Pick<PullRequest, "body" | "headSha">): boolean {
-  const s = parsePairState(pr.body);
-  return !!s && s.approved && s.head === pr.headSha;
-}
+/**
+ * Whether the pull request is approved with what it holds now: the line the Epic bot keeps in the body while it is
+ * (scripts/epic/approved.ts), for every parent that waits for an approval.
+ */
+export const approvedHead = (pr: Pick<PullRequest, "body">): boolean => parseApprovedState(pr.body) !== undefined;
 
 export function plan(pr: PullRequest, parent: Parent | undefined): Plan {
   const none = (reason: string): Plan => ({ action: "none", reason, addLabel: false });

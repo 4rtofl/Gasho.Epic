@@ -170,7 +170,7 @@ describe("mergeableNow", () => {
 });
 
 describe("gateOf (#896)", () => {
-  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels, subRepos: ["Gasho.Hub"], total: 1 }, ...over });
+  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels }, ...over });
   it("waits on a sub PR of an Epic that waits for an approval", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])]), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:major", "ui-ux"])]), { kind: "wait", parents: [175] });
@@ -185,7 +185,7 @@ describe("gateOf (#896)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])]), { kind: "free" });
     assert.deepEqual(gateOf(pr(), []), { kind: "free" });
     assert.deepEqual(gateOf(pr(), [issue({ parentRepo: null, parentNumber: undefined })]), { kind: "free" });
-    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"], subRepos: [], total: 0 } })]), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"] } })]), { kind: "free" });
   });
   it("waits when the parent could not be read", () => {
     assert.deepEqual(gateOf(pr(), [issue()]), { kind: "wait", parents: [175] });
