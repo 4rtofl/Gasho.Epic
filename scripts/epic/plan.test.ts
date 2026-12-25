@@ -110,6 +110,11 @@ describe("parentStance", () => {
     assert.equal(parentStance(p({ title: "[EpicGames] x", labels: [] })).kind, "close");
     assert.equal(parentStance(p({ state: "closed", stateReason: "not_planned" })).kind, "close");
   });
+  it("handles a parent of Gasho.Epic only that has site, so that it waits for the site's pull request (#1761)", () => {
+    assert.deepEqual(parentStance(p({ labels: ["bump:patch", "site"], subRepos: ["Gasho.Epic"] })), { kind: "handled" });
+    assert.deepEqual(parentStance(p({ labels: ["bump:patch", "site"], subRepos: ["Gasho.Epic", "Gasho"] })), { kind: "handled" });
+    assert.equal(parentStance(p({ labels: ["EpicGames", "site"], subRepos: ["Gasho.Epic"] })).kind, "close");
+  });
   it("skips a parent closed as completed, and an issue with no sub-issues that declared nothing (a bot's, an old one)", () => {
     assert.equal(parentStance(p({ state: "closed", stateReason: "completed" })).kind, "skip");
     assert.equal(parentStance(p({ subRepos: [] })).kind, "skip");

@@ -1179,6 +1179,140 @@ describe("main.ts", () => {
     assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0]!.body, /## 完了の条件と試験|gasho-epic-tests/);
   });
 
+  // #1761: a parent with `site` waits until its sub-issues in 4rtofl/Gasho have a pull request, and not for the merge.
+  // The App may not be installed in 4rtofl/Gasho.
+  const sitePull = (o: Record<string, unknown> = {}) => ({
+    number: 4,
+    state: "OPEN",
+    isDraft: false,
+    headRefOid: "3".repeat(40),
+    headRefName: "fix/3-windows",
+    baseRefName: "main",
+    repository: { name: "Gasho" },
+    ...o,
+  });
+  /** An open sub-issue in 4rtofl/Gasho with the pull requests GitHub linked to it. */
+  const siteSub = (pulls: unknown[] = [], o: Record<string, unknown> = {}) => ({
+    ...hubSub("OPEN"),
+    number: 3,
+    title: "Windows の説明を直す",
+    repository: { name: "Gasho", defaultBranchRef: { name: "main" } },
+    closedByPullRequestsReferences: { nodes: pulls },
+    ...o,
+  });
+  const siteParent = (subs: unknown[], o: Partial<Parameters<typeof fake>[0]> = {}, labels = ["bump:patch", "site"]) =>
+    fake({ parents: [issue(73, labels, subs.length)], subs, pull: { draft: false, requested_reviewers: [] }, ...o });
+  const epicBody = (gh: ReturnType<typeof fake>) => (gh.patched("/pulls/9") as { body: string }[])[0].body;
+  const NO_SITE_SUB = "サイトの説明を直す 4rtofl/Gasho の sub-issue が要る（親の Issue に site がある）";
+
+  it("condition 4: a parent with site and no sub-issue in 4rtofl/Gasho does not pass, and the body asks for one (#1761)", async () => {
+    const gh = siteParent([hubSub("CLOSED")]);
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(statusOf(gh), [["failure", NO_SITE_SUB]]);
+    assert.match(epicBody(gh), /\n## サイト記載内容の変更\n[\s\S]*\*\*4rtofl\/Gasho の sub-issue が要ります。\*\*/);
+    // Before the other sub-issues are in, the body asks for it already
+    const early = siteParent([hubSub("OPEN")], { pull: { draft: true } });
+    assert.equal((await run("workflow_run", ciDone, early.route)).code, 0);
+    assert.deepEqual(statusOf(early), [["pending", "main に入った sub-issue：0/1"]]);
+    assert.match(epicBody(early), /\*\*4rtofl\/Gasho の sub-issue が要ります。\*\*/);
+  });
+
+  it("condition 5: it does not pass while the site's sub-issue has no pull request that closes it, or a draft only (#1761)", async () => {
+    for (const [pulls, note] of [[[], ""], [[sitePull({ isDraft: true })], " 4rtofl\\/Gasho#4 は Draft"], [[sitePull({ repository: { name: "Gasho.Hub" } })], ""], [[sitePull({ baseRefName: "feat/x" })], ""]] as const) {
+      const gh = siteParent([hubSub("CLOSED"), siteSub([...pulls])]);
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(statusOf(gh), [["failure", "閉じる PR の無いサイトの sub-issue がある：4rtofl/Gasho#3"]]);
+      assert.match(epicBody(gh), new RegExp(`- \\[ \\] 4rtofl\\/Gasho#3：Windows の説明を直す（\\*\\*閉じる PR が要ります。\\*\\*${note}）`));
+    }
+  });
+
+  it("condition 6: it goes by the other sub-issues once the site's has an open pull request that is no draft, or a merged one, open itself or not (#1761)", async () => {
+    const byPull = { state: "CLOSED", stateReason: "COMPLETED", timelineItems: { nodes: [{ closer: { __typename: "PullRequest", number: 4, merged: true, mergedAt: "2026-12-08T00:00:00Z", baseRefName: "main", mergeCommit: { oid: "2".repeat(40) } } }] } };
+    for (const site of [siteSub([sitePull()]), siteSub([sitePull({ state: "MERGED" })]), siteSub([], byPull)]) {
+      const gh = siteParent([hubSub("CLOSED"), site]);
+      const r = await run("workflow_run", ciDone, gh.route);
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(statusOf(gh), [["success", "すべての sub-issue が main に入った（1/1）"]]);
+      assert.ok(gh.mutations.some((m) => m.includes("enablePullRequestAutoMerge")));
+      assert.ok(!r.asked.some((a) => a.includes("/repos/4rtofl/Gasho/")), "nothing else is read of the site's repository");
+      const waiting = siteParent([hubSub("OPEN"), site], { pull: { draft: true } });
+      assert.equal((await run("workflow_run", ciDone, waiting.route)).code, 0);
+      assert.deepEqual(statusOf(waiting), [["pending", "main に入った sub-issue：0/1"]]);
+    }
+  });
+
+  it("condition 7: without site, a sub-issue in 4rtofl/Gasho counts as any other, and the body says nothing of the site (#1761)", async () => {
+    const gh = siteParent([hubSub("CLOSED"), siteSub([sitePull()])], { pull: { draft: true } }, ["bump:patch"]);
+    const files: Route = (req, path, body) => (path.startsWith("/repos/4rtofl/Gasho/pulls/4/files") ? { body: [] } : gh.route(req, path, body));
+    const r = await run("workflow_run", ciDone, files);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(statusOf(gh), [["pending", "main に入った sub-issue：1/2"]]);
+    assert.match(epicBody(gh), /\n- \[ \] 4rtofl\/Gasho#3：Windows の説明を直す\n/);
+    assert.doesNotMatch(epicBody(gh), /サイト記載内容|`site`/);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("a parent with site whose sub-issues are the site's only waits for another one (#1761)", async () => {
+    const gh = siteParent([siteSub([sitePull({ state: "MERGED" })])], { pull: { draft: true } });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(statusOf(gh)[0]![0], "pending");
+    assert.match(epicBody(gh), /4rtofl\/Gasho のほかに sub-issue がありません/);
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+  });
+
+  it("a parent of Gasho.Epic only keeps its pull request with site, and waits for the site's (#1761)", async () => {
+    const epicSub = { ...hubSub("CLOSED"), repository: { name: "Gasho.Epic", defaultBranchRef: { name: "main" } } };
+    const gh = siteParent([epicSub]);
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(statusOf(gh), [["failure", NO_SITE_SUB]]);
+    const ready = siteParent([epicSub, siteSub([sitePull()])]);
+    assert.equal((await run("workflow_run", ciDone, ready.route)).code, 0);
+    assert.equal(statusOf(ready)[0]![0], "success");
+  });
+
+  /** The route of gh where GraphQL answers the parent's sub-issues with those errors. */
+  const withErrors = (gh: ReturnType<typeof fake>, errors: unknown[]): Route => (req, path, body) => {
+    const reply = gh.route(req, path, body);
+    const asksSubs = path === "/graphql" && body.includes("subIssues") && !body.includes(`issue(number: ${REVERT_PARENT})`);
+    return asksSubs ? { ...reply, body: { ...(reply?.body as object), errors } } : reply;
+  };
+  const refusedAt = (i: number, type = "FORBIDDEN") => ({ type, path: ["repository", "issue", "subIssues", "nodes", i], message: "Resource not accessible by integration" });
+
+  it("a sub-issue the App may not read stops neither the parent nor the sweep: it does not pass, and says what to look at (#1761)", async () => {
+    for (const labels of [["bump:patch", "site"], ["bump:patch"]]) {
+      const gh = siteParent([hubSub("CLOSED"), null], { parents: [issue(73, labels, 2), issue(74, labels, 2)] }, labels);
+      const r = await run("workflow_dispatch", { inputs: {} }, withErrors(gh, [refusedAt(1)]));
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.summary, /作り直した親：#73 #74/);
+      assert.equal(statusOf(gh).length, 2);
+      for (const [state, description] of statusOf(gh)) {
+        assert.equal(state, "failure");
+        assert.match(description, /読めない sub-issue が 1 件ある.*Gasho Epic の App/);
+      }
+      assert.match(epicBody(gh), /- \[ \] \*\*bot が読めない sub-issue が 1 件あります。\*\*/);
+    }
+  });
+
+  it("says so too when GitHub leaves the sub-issue out of the list of a parent with site (#1761)", async () => {
+    const gh = siteParent([hubSub("CLOSED")], { parents: [issue(73, ["bump:patch", "site"], 2)] });
+    const r = await run("workflow_run", ciDone, gh.route);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(statusOf(gh)[0]![1], /読めない sub-issue が 1 件ある/);
+  });
+
+  it("still fails when GraphQL answers the sub-issues with any other error (#1761)", async () => {
+    for (const errors of [[refusedAt(1, "INTERNAL")], [{ type: "FORBIDDEN", path: ["repository", "issue"], message: "no" }]]) {
+      const gh = siteParent([hubSub("CLOSED"), null]);
+      const r = await run("workflow_run", ciDone, withErrors(gh, errors));
+      assert.notEqual(r.code, 0);
+      assert.deepEqual(statusOf(gh), []);
+    }
+  });
+
   // #894, #897: a parent that waits for an approval points at its sub PRs before they are on main, and its sub PRs go
   // into main once it is approved.
   const H = "4".repeat(40);
@@ -1344,6 +1478,21 @@ describe("main.ts", () => {
     assert.equal((await run("workflow_run", ciDone, none.route)).code, 0);
     assert.deepEqual(hubStatuses(none), []);
     assert.deepEqual(epicStatus(none), { state: "pending", description: "承認済み。sub PR の `epic-approved` を書くトークン（SUB_PR_TOKEN）が無いので、bot は sub PR を main に入れられない" });
+  });
+
+  it("approved, it keeps the sub PRs out of main while the site has no pull request, and lets them go once it has (#1761)", async () => {
+    for (const [site, step] of [[siteSub(), undefined], [siteSub([sitePull()]), "success"]] as const) {
+      const gh = pre({
+        parents: [issue(73, ["bump:minor", "site"], 2)],
+        subs: [hubOpen([openPull(6, H)]), site],
+        pull: { draft: false, requested_reviewers: [] },
+        reviews: [review("4rna-y")],
+      });
+      const p = await run("workflow_run", ciDone, gh.route, {}, ["plan", "73"]);
+      assert.equal(p.code, 0, p.stderr);
+      assert.equal(/would set epic-approved of 4rtofl\/Gasho\.Hub#6 at 4444444 to (\w+)/.exec(p.stdout)?.[1], step);
+      assert.match(p.stdout, step ? /would set epic-acceptance on fffffff: pending 承認済み。sub PR を main に入れるのを待つ/ : /would set epic-acceptance on fffffff: failure 閉じる PR の無いサイトの sub-issue がある/);
+    }
   });
 
   it("keeps in the body when it first saw it approved with what it holds, and the status it wrote, for the stage (#1049)", async () => {
