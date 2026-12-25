@@ -96,8 +96,8 @@
 // for the dropped runs, #1695; missing, they are not looked at), GITHUB_RUN_ID and GITHUB_RUN_NUMBER (this run),
 // EPIC_ABSORB_MS (instead of ABSORB_MS, for the tests), SUB_PR_TOKEN (the Gasho
 // Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
-// `epic-approved`; missing, the bot does not touch the sub PRs and says so), GITHUB_OUTPUT (where `absorbed` and
-// `swept` go).
+// `epic-approved`; missing, the bot does not touch the sub PRs and says so), GITHUB_OUTPUT (where `absorbed`, `swept`
+// and `notify` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
@@ -1321,8 +1321,9 @@ async function parentsOf(scope: Scope): Promise<number[]> {
 
 /**
  * How long after it started this run still starts on a parent of the dropped runs (#1695), or on any in a sweep of every
- * parent (#1706): with the 1 minute before main.ts and the parent it is at, it stays within epic.yml's timeout-minutes
- * (10). The parents its own event touches are never left out.
+ * parent (#1706): with the 1 minute before main.ts and the parent it is at, it stays within 10 minutes, which is
+ * epic.yml's timeout-minutes without the 5 for the words to Discord (#1788). The parents its own event touches are never
+ * left out.
  */
 const ABSORB_MS = Number(process.env.EPIC_ABSORB_MS || 7.5 * 60_000);
 const STARTED = Date.now();
@@ -1373,12 +1374,12 @@ function summary(lines: string[]) {
 }
 
 /**
- * Whether it tried all it took from the dropped runs (`absorbed`) and took a sweep on (`swept`), which the job's last steps
- * keep for the next runs to read (dropped.ts, #1695).
+ * Whether it tried all it took from the dropped runs (`absorbed`) and took a sweep on (`swept`), which steps of the job
+ * keep for the next runs to read (dropped.ts, #1695), and whether the job tells Discord at its end (`notify`, #1788).
  */
 function writeOutputs() {
   const file = process.env.GITHUB_OUTPUT;
-  if (file) appendFileSync(file, `${absorbed ? "absorbed=true\n" : ""}${swept ? "swept=true\n" : ""}`);
+  if (file) appendFileSync(file, `${absorbed ? "absorbed=true\n" : ""}${swept ? "swept=true\n" : ""}${notify ? "notify=true\n" : ""}`);
 }
 
 function reportUsage() {
@@ -1391,6 +1392,12 @@ function reportUsage() {
 /** For the job's last steps (writeOutputs): it tried all it took from the dropped runs, and took a sweep on. */
 let absorbed = false;
 let swept = false;
+/**
+ * The job looks at the pull requests that wait for an approval (scripts/notify/, #1788): after a sweep of every parent,
+ * and in place of a dropped one that is due, also when no time was left to work its parents out. Not after the other
+ * runs, since it reads the comments and the reviews of each (#966).
+ */
+let notify = false;
 
 async function main() {
   if (process.argv[2] === "plan") return reconcile(Number(process.argv[3]), true, process.argv.includes("--any"));
@@ -1398,6 +1405,7 @@ async function main() {
   const event = JSON.parse(readFileSync(env("GITHUB_EVENT_PATH"), "utf8"));
   const scope = scopeOf(name, event);
   console.log(`${name}: ${scope.why}`);
+  notify = scope.kind === "all";
   const numbers = (list: number[]) => list.map((p) => `#${p}`).join(" ") || "なし";
   let own: number[] | undefined;
   let picked: number[] = [];
@@ -1436,6 +1444,7 @@ async function main() {
     own = await parentsOf(scope);
     console.log(`parents: ${own.map((p) => `#${p}`).join(" ") || "none"}${scope.kind === "all" ? " (all)" : ""}`);
     const dropped = await droppedRuns();
+    if (dropped?.sweep === "due") notify = true;
     // This run's own parents, those of the dropped runs, then the rest of a dropped sweep. When its own are all of them
     // (or all with an open pull request), the dropped ones among them go first: someone may wait for them.
     const wide = scope.kind === "all" || scope.kind === "open-pulls";

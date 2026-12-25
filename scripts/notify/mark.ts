@@ -7,7 +7,7 @@
 
 const COMMENT = "gasho-epic-notify";
 /**
- * Who writes it: discord.yml writes with the Gasho Triage App's token (#965), and with GITHUB_TOKEN while that token
+ * Who writes it: epic.yml's steps for Discord write with the Gasho Triage App's token (#965), and with GITHUB_TOKEN while that token
  * cannot be made. Either one's is the bot's comment.
  */
 export const COMMENT_AUTHORS: readonly string[] = ["gasho-triage[bot]", "github-actions[bot]"];

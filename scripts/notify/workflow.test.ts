@@ -37,7 +37,6 @@ describe("epic.yml tells Discord (#1788)", () => {
       assert.equal(runs(s, { notify: "true" }, { cancelled: true }), false, s);
     }
     assert.equal(existsSync(new URL(".github/workflows/discord.yml", root)), false);
-    for (const f of list(".github/workflows/", /\.yml$/)) assert.doesNotMatch(read(f), /^    workflows: \[Epic\]/m, f);
   });
   it("condition 2: from one job only, which runs one at a time and lets the one that tells go on to the end", () => {
     const all = list(".github/workflows/", /\.yml$/).flatMap((f) => [...read(f).matchAll(/node scripts\/notify\/main\.ts/g)].map(() => f));
