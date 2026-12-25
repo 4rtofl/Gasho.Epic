@@ -96,7 +96,7 @@ describe("readDeclaration", () => {
     assert.deepEqual(readDeclaration(null), { size: undefined, site: undefined });
   });
   it("reads whether the site's text changes, and tells an unreadable answer from a missing question (#1761)", () => {
-    for (const [answer, site] of [["あり（サイトの説明を直す）", true], ["なし", false], ["**あり**\n\n料金の表", true], ["わからない", "unreadable"], ["_No response_", undefined]] as const) {
+    for (const [answer, site] of [["あり（サイトの説明を直す）", true], ["なし", false], ["**あり**\n\n料金の表", true], ["わからない", "unreadable"], ["ありません", "unreadable"], ["_No response_", undefined]] as const) {
       assert.deepEqual(readDeclaration(change(SIZE.patch, answer)), { size: "patch", site }, answer);
     }
   });

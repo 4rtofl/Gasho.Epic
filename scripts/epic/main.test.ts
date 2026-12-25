@@ -1297,6 +1297,16 @@ describe("main.ts", () => {
     }
   });
 
+  it("keeps the draft of a parent whose other sub-issues are all in Gasho.Epic when the App may not read one (#1761)", async () => {
+    const epicSub = { ...hubSub("CLOSED"), repository: { name: "Gasho.Epic", defaultBranchRef: { name: "main" } } };
+    const gh = siteParent([epicSub, null], { pull: { draft: true } }, ["bump:patch"]);
+    const r = await run("workflow_run", ciDone, withErrors(gh, [refusedAt(1)]));
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(!(gh.patched("/pulls/9") as { state?: string }[]).some((p) => p.state === "closed"));
+    assert.match(statusOf(gh)[0]![1], /読めない sub-issue が 1 件ある/);
+    assert.match(epicBody(gh), /\*\*bot が読めない sub-issue が 1 件あります。\*\*/);
+  });
+
   it("says so too when GitHub leaves the sub-issue out of the list of a parent with site (#1761)", async () => {
     const gh = siteParent([hubSub("CLOSED")], { parents: [issue(73, ["bump:patch", "site"], 2)] });
     const r = await run("workflow_run", ciDone, gh.route);
