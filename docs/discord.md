@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Discord への知らせ
 
-承認を待つ Epic の PR を、Discord のチャンネルに Webhook で知らせます。動かすのは [`discord.yml`](../.github/workflows/discord.yml)、中身は [`scripts/notify/`](../scripts/notify/) です。
+承認を待つ Epic の PR を、Discord のチャンネルに Webhook で知らせます。動かすのは Epic の bot の [`epic.yml`](../.github/workflows/epic.yml)（job `epic` の終わり）、中身は [`scripts/notify/`](../scripts/notify/) です。
 
 ## 知らせるもの
 
@@ -21,9 +21,11 @@ main の macOS の確かめが落ちたときの知らせ（[`macos-main.yml`](.
 
 ## 動き
 
-- Epic の 10 分ごとの見直しが成功で終わるたびに、1 回動きます。そのため、レビューを頼んでから届くまで 10 分ほどかかります
+- Epic の bot が、10 分ごとにすべての親を見直すたびに、その実行の終わりで 1 回動きます。そのため、レビューを頼んでから届くまで 10 分ほどかかります
+- GitHub Actions が混むと、見直しの実行は、次の実行に押し出されて取り消されます。そのときは、押し出された見直しを引き取った実行の終わりで動きます（[#1788](https://github.com/4rtofl/Gasho.Epic/issues/1788)）。引き取るのは前の見直しから 30 分たってからなので、混んでいるあいだは、届くまで 30 分から 1 時間あまりかかります。ほかの Epic の実行では動きません。待っている PR のコメントとレビューを読む API の回数を増やさないためです
+- Epic の bot の実行は 1 つずつ動くので、知らせが 2 つ同時に動くことはありません
 - 送ったことは、PR の bot のコメントの隠し行（`gasho-epic-notify`、止まった PR は `gasho-epic-stalled`）に残します。送れなかったときは元に戻し、次の回に送り直します
-- 失敗しても warning を出すだけで、Epic の PR の判定（`epic-acceptance`）には関わりません
+- 失敗しても warning を出すだけで、Epic の bot の実行の結果と、Epic の PR の判定（`epic-acceptance`）は変わりません
 - Webhook の URL と Discord のユーザー ID は、Actions のログに出しません
 
 ## 用意するもの

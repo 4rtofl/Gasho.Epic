@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Tells Discord of the Epic pull requests that wait for a review, and of those stalled after their approval: what
-// .github/workflows/discord.yml runs. What to tell, and whom, is in discord.ts; what was told is kept in one comment of
-// the bot's on the pull request (mark.ts).
+// .github/workflows/epic.yml runs at the end of a sweep of every parent (#1788). What to tell, and whom, is in
+// discord.ts; what was told is kept in one comment of the bot's on the pull request (mark.ts).
 //
 //   node scripts/notify/main.ts review    the open `review:human` pull requests out of draft: tells who was asked for a
 //                                         review and was not told yet (#706), asks again who requested changes, once fixed

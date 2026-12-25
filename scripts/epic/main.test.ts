@@ -2288,6 +2288,47 @@ describe("the runs that newer ones dropped (#1695)", () => {
     });
   });
 
+  describe("whether the job tells Discord at its end (#1788)", () => {
+    const sweeps = [SWEEP(101, 32), SWEEP(102, 22), SWEEP(103, 12)];
+    const told = (r: { output: string }) => /^notify=true$/m.test(r.output);
+    it("condition 1: it does when it takes on the sweeps dropped one after another", async () => {
+      const r = await run("workflow_run", ci(73), withRuns(sweeps, allRoute([70, 73])), RUN_ENV);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.output, /^swept=true$/m);
+      assert.ok(told(r));
+    });
+    it("condition 1: it does when no time was left to work out the parents of the dropped sweep", async () => {
+      const r = await run("workflow_run", ci(73), withRuns([...sweeps, dropped(104, "Epic epic/80", 10)], allRoute([70, 73])), { ...RUN_ENV, EPIC_ABSORB_MS: "0" });
+      assert.equal(r.code, 0, r.stderr);
+      assert.doesNotMatch(r.output, /swept/);
+      assert.ok(told(r));
+    });
+    it("condition 1: it does after a sweep of its own, and when a parent failed in either", async () => {
+      const broken: Route = (req, path, body) => (path === `${EPIC}/issues/70` ? { status: 500, body: { message: "boom" } } : allRoute([70, 73])(req, path, body));
+      for (const [name, event, runs] of [["workflow_dispatch", RUN_ALL, []], ["workflow_run", ci(73), sweeps]] as const) {
+        const well = await run(name, event, withRuns([...runs], allRoute([70, 73])), RUN_ENV);
+        assert.equal(well.code, 0, well.stderr);
+        assert.ok(told(well), name);
+        const failed = await run(name, event, withRuns([...runs], broken), RUN_ENV);
+        assert.notEqual(failed.code, 0);
+        assert.ok(told(failed), `${name}, failed`);
+      }
+    });
+    it("condition 3: it does not after a run with no sweep, its own or dropped, nor when the last sweep was not long ago", async () => {
+      const lately = [SWEEP(98, 28, { conclusion: "success", created_at: ago(29) }), SWEEP(101, 12)];
+      for (const [name, event, runs] of [
+        ["workflow_run", ci(73), []],
+        ["workflow_run", ci(73), [dropped(101, "Epic epic/80", 10)]],
+        ["workflow_dispatch", { inputs: { issue: "73" } }, []],
+        ["workflow_run", ci(73), lately],
+      ] as const) {
+        const r = await run(name, event, withRuns([...runs], allRoute([70, 73])), RUN_ENV);
+        assert.equal(r.code, 0, r.stderr);
+        assert.doesNotMatch(r.output, /notify/, `${name} ${JSON.stringify(runs)}`);
+      }
+    });
+  });
+
   it("main moved in a dropped run: the parents whose pull request is out of draft are worked out, the drafts keep their head (#1566)", async () => {
     const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic main", 10, { event: "push" })], allRoute([], [74, 75], [76])), RUN_ENV);
     assert.equal(r.code, 0, r.stderr);

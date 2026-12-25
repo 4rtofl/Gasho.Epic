@@ -361,7 +361,7 @@ main が進むと、bot は Epic の PR のコミットを新しい main の上�
 
 承認を待つ Epic の PR（`review:human`）は、bot が Discord のチャンネルで知らせます。知らせには PR の URL が付きます。
 
-- レビューを頼まれた人（CODEOWNERS の人）に、1 回だけ知らせます（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)・[#1742](https://github.com/4rtofl/Gasho.Epic/issues/1742)）。頼んでから 10 分ほどのうちに届きます。Approve のあとに中身が変わって頼み直したときは、もう一度知らせます
+- レビューを頼まれた人（CODEOWNERS の人）に、1 回だけ知らせます（[#706](https://github.com/4rtofl/Gasho.Epic/issues/706)・[#1742](https://github.com/4rtofl/Gasho.Epic/issues/1742)）。頼んでから 10 分ほどのうちに届きます（GitHub Actions が混んでいるときは、1 時間あまりかかることがあります）。Approve のあとに中身が変わって頼み直したときは、もう一度知らせます
 - Request changes のあとに PR の中身（sub PR の差分）が変わり、sub PR の必須のチェックがそろうと、Request changes が残っている人にもう一度レビューを頼みます（[#740](https://github.com/4rtofl/Gasho.Epic/issues/740)・[#1049](https://github.com/4rtofl/Gasho.Epic/issues/1049)）。知らせには、そのあとに変わった sub PR が並びます。1 つの Request changes に 1 回です。頼まれたら、直しを確かめ、Approve し直すか、また Request changes します
 - 知らせてから 24 時間たっても、その PR にレビュー（Approve・Request changes・コメント）を 1 つも出していないと、「まだレビューされていません。レビューをお願いします」ともう一度知らせます（[#875](https://github.com/4rtofl/Gasho.Epic/issues/875)）。レビューの無いまま 24 時間たつごとに届きます。レビューを出すか、頼まれなくなると止まります
 - 今の中身に Approve が付いてから 1 時間たってもマージされないと、@4rna-y に「Approve のあと止まっています」と、止まっている訳（`epic-acceptance` の説明）を知らせます（[#1049](https://github.com/4rtofl/Gasho.Epic/issues/1049)）。止まったままなら 24 時間ごとに届きます。`hold` を付けた PR には送りません

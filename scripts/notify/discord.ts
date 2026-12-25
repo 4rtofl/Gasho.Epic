@@ -107,7 +107,7 @@ export interface SubPull {
 }
 
 /**
- * Whether a reviewer is one of the people of the organization, as far as discord.yml's token (the Gasho Triage App's,
+ * Whether a reviewer is one of the people of the organization, as far as the token of main.ts (the Gasho Triage App's,
  * #965, or GITHUB_TOKEN) can tell. It cannot read the private members (orgs/…/members), and a private member's review
  * shows author_association NONE (#648). So: not a bot,
  * and one of: author_association OWNER, MEMBER or COLLABORATOR; asked for a review now (only those with write access
