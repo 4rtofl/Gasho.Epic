@@ -39,6 +39,8 @@ export interface OwnPull {
   /** The merge commit on main, or the head of an open sub PR (open, #897). */
   commit: string;
   at: string;
+  /** Its head when it was merged, when GitHub told (#1781). */
+  head?: string;
   /** Not on main yet: a sub PR of a parent that waits for an approval (premerge.ts, #897). */
   open?: boolean;
 }

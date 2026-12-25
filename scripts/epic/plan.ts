@@ -176,6 +176,8 @@ export interface ClosingPull {
   baseRefName: string;
   mergeCommit?: string;
   mergedAt?: string;
+  /** Its head: once merged, the one that went in. */
+  head?: string;
 }
 
 /**
@@ -210,7 +212,7 @@ export interface SubIssue {
 }
 
 export type Verdict =
-  | { kind: "done"; commit: string; at: string; pr: number }
+  | { kind: "done"; commit: string; at: string; pr: number; head?: string }
   | { kind: "open" }
   | { kind: "excluded" }
   | { kind: "closed_without_merge" };
@@ -230,7 +232,7 @@ export function classify(s: SubIssue): Verdict {
   if (s.stateReason === "NOT_PLANNED") return { kind: "excluded" };
   const c = s.closer;
   const p = c?.kind === "commit" ? c.pulls?.find((p) => mergedInto(p, s.defaultBranch, c.oid)) : c;
-  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number };
+  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number, ...(p.head ? { head: p.head } : {}) };
   return { kind: "closed_without_merge" };
 }
 

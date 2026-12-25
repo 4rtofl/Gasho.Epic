@@ -62,9 +62,11 @@
 // keeps its sub PRs out of main until its Epic pull request is approved (#894; the sub PRs' `epic-approved`, #896). Meanwhile its pull request points the submodules at the open sub PRs' heads, the top of each
 // repository's stack (premerge.ts, #897), and is marked ready and reviewed once every sub-issue is on main or has a sub PR
 // whose required checks passed. What it holds is the sub PRs' diffs then (content.ts diffKey), which Chusai taking main
-// in and the merge keep. Approved, the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's
-// token (SUB_PR_TOKEN; scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main,
-// from the bottom of each stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
+// in and the merge keep. A sub PR under the top of its stack that changes them does not move the submodule: the bot then
+// builds the commit again all the same, so that an approval of the one before does not count for it (#1781). Approved,
+// the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's token (SUB_PR_TOKEN;
+// scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main, from the bottom of each
+// stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
 // the description of `epic-acceptance` (approved.ts, #1049): scripts/notify/ tells Discord of one stalled an hour.
@@ -101,18 +103,23 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import {
+  changedSince,
   contentComment,
   contentKeyOf,
   diffComment,
   diffKey,
   diffsToRead,
+  headsSeen,
+  knownKey,
+  lastDiffs,
   parseContentKeys,
-  parseDiffState,
   reviewKey,
   sameContent,
   withHead,
   type DiffFile,
   type DiffPull,
+  type DiffState,
+  type HeldPull,
 } from "./content.ts";
 import {
   EPIC_APPROVED,
@@ -271,8 +278,8 @@ const SUB_ISSUES = `query($owner: String!, $name: String!, $number: Int!) {
           timelineItems(itemTypes: [CLOSED_EVENT], last: 1) {
             nodes { ... on ClosedEvent { closer {
               __typename
-              ... on PullRequest { number merged mergedAt baseRefName mergeCommit { oid } }
-              ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName mergeCommit { oid } } } }
+              ... on PullRequest { number merged mergedAt baseRefName headRefOid mergeCommit { oid } }
+              ... on Commit { oid associatedPullRequests(first: 10) { nodes { number merged mergedAt baseRefName headRefOid mergeCommit { oid } } } }
             } } }
           }
           closedByPullRequestsReferences(first: 10, includeClosedPrs: false) {
@@ -292,7 +299,7 @@ async function subIssues(parent: number): Promise<SubIssue[]> {
   const data = await app.graphql<any>(SUB_ISSUES, { owner: OWNER, name: EPIC, number: parent });
   return (data.repository.issue.subIssues.nodes as any[]).map((n): SubIssue => {
     const c = n.timelineItems.nodes[0]?.closer;
-    const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined });
+    const pull = (p: any): ClosingPull => ({ kind: "pull_request", number: p.number, merged: p.merged, baseRefName: p.baseRefName, mergeCommit: p.mergeCommit?.oid, mergedAt: p.mergedAt ?? undefined, head: p.headRefOid ?? undefined });
     const openPull = (p: any): OpenPull => ({ repo: p.repository.name, number: p.number, draft: !!p.isDraft, head: p.headRefOid, headRef: p.headRefName, base: p.baseRefName });
     const sameRepoOpen = (p: any) => p?.state === "OPEN" && p.repository?.name === n.repository.name;
     const linked: OpenPull[] | undefined = n.state === "OPEN" ? ((n.closedByPullRequestsReferences?.nodes ?? []) as any[]).filter(sameRepoOpen).map(openPull) : undefined;
@@ -462,7 +469,7 @@ function donePulls(subs: SubIssue[]): OwnPull[] {
   const out: OwnPull[] = [];
   for (const s of subs) {
     const v = classify(s);
-    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit, at: v.at });
+    if (v.kind === "done" && !out.some((p) => p.repo === s.repo && p.number === v.pr)) out.push({ repo: s.repo, number: v.pr, commit: v.commit, at: v.at, head: v.head });
   }
   return out;
 }
@@ -786,16 +793,17 @@ async function aelPullsOf(pulls: OpenPull[]): Promise<OpenPull[]> {
 
 /**
  * The key of each sub PR's diff (content.ts diffKey): its files before the merge, the merge commit's after. Kept in the
- * body and read again only for a sub PR whose commit changed (#90).
+ * body (last, content.ts lastDiffs) and read again only for a sub PR whose commit changed (#90), and not for one that went
+ * into main at the head it was read at (#1781).
  */
-async function diffsOf(pulls: { repo: string; number: number; sha: string; open: boolean }[], body: string | null | undefined): Promise<DiffPull[]> {
-  const { read, kept } = diffsToRead(parseDiffState(body), pulls);
+async function diffsOf(pulls: HeldPull[], last: DiffState | undefined): Promise<DiffPull[]> {
+  const { read, kept } = diffsToRead(last, pulls);
   const got: DiffPull[] = [];
   for (const p of read) {
     const files: DiffFile[] = p.open
       ? await app.all<DiffFile>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`)
       : ((await app.rest<{ files?: DiffFile[] }>("GET", `/repos/${OWNER}/${p.repo}/commits/${p.sha}`)).files ?? []);
-    got.push({ ...p, key: diffKey(files) });
+    got.push({ repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: diffKey(files) });
   }
   return pulls.map((p) => got.find((g) => g.repo === p.repo && g.number === p.number) ?? kept.find((k) => k.repo === p.repo && k.number === p.number)!);
 }
@@ -1002,6 +1010,9 @@ async function seriesReleased(series: string): Promise<boolean> {
   return false;
 }
 
+/** The head `plan` goes on with when the bot would build a commit again for what a sub PR changed (#1781): no review is of it. */
+const NOT_BUILT = "0".repeat(40);
+
 /** Brings the parent's branch, pull request and `epic-acceptance` in line with its sub-issues. */
 async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const tag = `#${parentNumber}`;
@@ -1098,6 +1109,20 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const pointsPremerge = tgts.some((t) => t.premerge);
   console.log(`${tag}: ${changes.length} submodule(s) to move${pointsPremerge ? " (to sub PRs not on main yet)" : ""}, ${subsDone.state} (${subsDone.description})${pre ? `; ready: ${allReady.state} (${allReady.description})` : ""}`);
 
+  // The parent's own sub PRs: those on main, and for a parent that waits for an approval, the open ones (#897)
+  const own = ownPulls(subs, pre);
+  const ripe = !!open && allReady.state === "success";
+  // A parent that waits for an approval holds its sub PRs' diffs (content.ts diffKey, #897), read once they are ready
+  const held = own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open, head: p.head }));
+  const last = pre && lastDiffs(open?.body);
+  const diffs = pre && ripe ? await diffsOf(held, last) : undefined;
+  // Another content now than the head was seen with, at the same head: a sub PR under the top of its stack changed, and the
+  // head, which points at the top, did not move. An approval of it would count for what it does not hold (sameContent), so
+  // the commit is built again; the table keeps the key of the one before (#1781). After a run that ended before it wrote
+  // the body, the body has nothing of the head, and it stays. With every sub PR on main, the submodules point at the merge
+  // commits, and the head has moved.
+  const changedUnderHead = !!diffs && !!last && last.head === open?.head.sha && changedSince(last, diffs) && own.some((p) => p.open);
+
   const holdNow = (open?.labels ?? []).some((l) => l.name === HOLD_LABEL);
   const branch = branchOf(parentNumber);
   const message = commitMessage(parent, changes, series);
@@ -1105,7 +1130,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   // and an open pull request never keeps an older state.
   let headSha = open?.head.sha;
   if (dryRun) {
-    console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}:\n${message}`);
+    console.log(`would point ${branch} at a commit on ${mainSha.slice(0, 7)}${changedUnderHead ? " (a new one: a sub PR changed under the same head)" : ""}:\n${message}`);
+    if (changedUnderHead) headSha = NOT_BUILT;
   } else {
     const items: object[] = changes.map((c) => ({ path: c.path, mode: "160000", type: "commit", sha: c.to }));
     if (next) items.push({ path: VERSIONS, mode: "100644", type: "blob", content: versionsText(next) });
@@ -1123,39 +1149,39 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     const draftNow = open?.draft ?? false;
     const base = keptBase(open && { draft: draftNow, leavesDraft: markReady({ draft: draftNow, hold: holdNow }, allReady) }, head, message);
     const baseTree = base !== undefined && base !== mainSha ? await mainTreeOf(base) : undefined;
-    if (base !== undefined && baseTree !== undefined && isHead(head, { base, tree: await treeOn(baseTree), message })) {
+    if (!changedUnderHead && base !== undefined && baseTree !== undefined && isHead(head, { base, tree: await treeOn(baseTree), message })) {
       headSha = head!.sha;
       console.log(`${tag}: kept ${branch} at ${headSha.slice(0, 7)}, on ${base.slice(0, 7)} of main: a draft that moves the same things`);
     } else {
       const tree = await treeOn(mainTree);
-      if (isHead(head, { base: mainSha, tree, message })) headSha = head!.sha;
+      if (!changedUnderHead && isHead(head, { base: mainSha, tree, message })) headSha = head!.sha;
       else {
         const commit = await app.rest<{ sha: string }>("POST", `${REPO}/git/commits`, { message, tree, parents: [mainSha] });
         if (head) await app.rest("PATCH", `${REPO}/git/refs/heads/${branch}`, { sha: commit.sha, force: true });
         else await app.rest("POST", `${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: commit.sha });
         headSha = commit.sha;
-        console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}`);
+        console.log(`pointed ${branch} at ${commit.sha.slice(0, 7)}${changedUnderHead ? ": a sub PR changed under the same head" : ""}`);
       }
     }
   }
 
-  // The parent's own sub PRs: those on main, and for a parent that waits for an approval, the open ones (#897)
-  const own = ownPulls(subs, pre);
   const carry = headSha ? await carryOf(parentNumber, subs, own, subStatuses, headSha, open?.body) : undefined;
   // The sub PRs reverted out of main that it carries without their reverts (#899): it waits for them
   const reverts = await revertWaitsOf(tag, subStatuses);
   // A code owner's approval: bump:minor, bump:major, and a parent with an open sub PR that changes `.ael/` (#1202)
   const need = needsApproval(bump) || ael.length > 0;
-  const ripe = !!open && !!headSha && allReady.state === "success";
   // What the pull request holds (#745): the sub PRs on main and their merge commits. The bot keeps the key of every head
   // it puts there in the body, so that an approval of an earlier commit with the same content still counts. The carried
   // pull requests are left out of it: with the same own sub PRs, what it carries only gets fewer as main moves (#239).
   // A parent that waits for an approval holds its sub PRs' diffs instead (content.ts diffKey, #897): Chusai taking main
   // into a sub PR, and the sub PR going into main, keep them. The key of the merge commits (legacy) still counts while no
-  // sub PR is open, so that the approvals of the pull requests from before #897 stand.
+  // sub PR is open, so that the approvals of the pull requests from before #897 stand. While the diffs are not read (the
+  // sub PRs are not ready), the head keeps the key of the diffs it was seen with, for its approval to count later (#1781),
+  // and a new head the sub PRs' commits, to tell whether one changed under it. A head the body says nothing of, from
+  // before #1781, stays so: what it held when it was approved is not known.
   const legacy = reviewKey(donePulls(subs));
-  const diffs = pre && ripe ? await diffsOf(own.map((p) => ({ repo: p.repo, number: p.number, sha: p.commit, open: !!p.open })), open?.body) : undefined;
-  const contentKey = diffs ? contentKeyOf(diffs) : legacy;
+  const seen = !pre || !headSha || last?.head === headSha || (!last && headSha === open?.head.sha) ? last : headsSeen(last, headSha, held);
+  const contentKey = diffs ? contentKeyOf(diffs) : (knownKey(seen) ?? legacy);
   const accepted = diffs && !own.some((p) => p.open) ? [contentKey, legacy] : [contentKey];
   const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
   const current = sameContent(headSha ?? "", accepted, contentKeys);
@@ -1214,7 +1240,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     series,
     bump,
     {
-      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
+      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? ""].filter(Boolean).join("\n") || undefined,
       carry: carryText,
       shots: shots && { section: shotsSection(shots.state, shots.before) },
       premerge: pre && {
