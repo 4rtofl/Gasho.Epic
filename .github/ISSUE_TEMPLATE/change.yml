@@ -69,7 +69,6 @@ body:
         - わからない
         - Gasho.Daemon（gasho-daemon）
         - Gasho.Hub（gasho-hub・protocol）
-        - Gasho.Web（画面・gasho-web・E2E）
         - Gasho.Mobile（iOS・Android のアプリ）
         - Gasho.GPUI（GPUI のネイティブアプリ）
         - Gasho.Plugins（プラグイン）
