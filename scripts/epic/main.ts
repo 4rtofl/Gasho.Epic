@@ -14,9 +14,10 @@
 // and for a parent that waits for an approval whether a code owner (.github/CODEOWNERS) approved what the pull request holds; the
 // bot asks them for the review. What it holds is the sub PRs on main and their merge commits (content.ts, #745): the bot
 // keeps its key for each head in the body, and an approval of an earlier commit with the key now still counts. When main
-// moves, the bot builds the commit again on it; a draft that moves the same things (each submodule's from and to, and the
-// series') keeps its head instead, on the commit of main it was built on, so that its CI does not run again for nothing
-// (#1566; keptBase in plan.ts). It is built on main as it is then before the bot marks it ready. Each run works the state
+// moves, the bot builds the commit again on it only if the pull request, draft or not, moves other things now (a
+// submodule's from or to, or the series'), or raises the series and main's versions.json changed. Otherwise it keeps its
+// head, on the commit of main it was built on, so that its CI does not run again for nothing (#1566, #1806; keptBase in
+// plan.ts). A draft is built on main as it is then before the bot marks it ready. Each run works the state
 // out again from GitHub, so running it twice changes nothing.
 //
 // A run works out only the parents its event touches (#91; scopeOf in plan.ts says which). A workflow_dispatch with no
@@ -960,6 +961,8 @@ interface MainState {
   entries: { path: string; mode: string; sha: string }[];
   submodules: { path: string; repo: string }[];
   versions: Versions;
+  /** versions.json as it is written there. */
+  versionsFile: string;
 }
 let mainState: Promise<MainState> | undefined;
 const mainOnce = () => (mainState ??= readMain());
@@ -971,7 +974,7 @@ async function readMain(): Promise<MainState> {
   const submodules = parseGitmodules((await app.text(`${REPO}/contents/.gitmodules?ref=${sha}`)) ?? "");
   const versions = await app.text(`${REPO}/contents/${VERSIONS}?ref=${sha}`);
   if (versions === undefined) throw new Error(`main has no ${VERSIONS}`);
-  return { sha, tree, entries, submodules, versions: parseVersions(versions) };
+  return { sha, tree, entries, submodules, versions: parseVersions(versions), versionsFile: versions };
 }
 
 /** The commits of main and their trees, newest first, as far as read: a page of 100 at a time, once a run. */
@@ -980,9 +983,9 @@ let mainPages = 0;
 let mainReadAll = false;
 
 /**
- * The tree of a commit of main, for a draft whose head stays on an earlier one (#1566), or undefined when main has no
- * such commit. Read from main's history rather than commit by commit, so that the drafts share the requests (#966): one
- * for the last 100 commits, and another for each 100 further back a draft is.
+ * The tree of a commit of main, for a head that stays on an earlier one (#1566), or undefined when main has no such
+ * commit. Read from main's history rather than commit by commit, so that the pull requests share the requests (#966):
+ * one for the last 100 commits, and another for each 100 further back a head is.
  */
 async function mainTreeOf(sha: string): Promise<string | undefined> {
   const main = (await mainOnce()).sha;
@@ -992,6 +995,17 @@ async function mainTreeOf(sha: string): Promise<string | undefined> {
     mainReadAll = commits.length < 100;
   }
   return mainTrees.get(sha);
+}
+
+const versionsFiles = new Map<string, Promise<string | undefined>>();
+/**
+ * versions.json at an earlier commit of main, for a pull request that raises the series and whose head stays there
+ * (#1806). Read once a run for each commit: such pull requests are often on the same one.
+ */
+function versionsFileAt(sha: string): Promise<string | undefined> {
+  const read = versionsFiles.get(sha) ?? app.text(`${REPO}/contents/${VERSIONS}?ref=${sha}`);
+  versionsFiles.set(sha, read);
+  return read;
 }
 
 const released = new Map<string, Promise<boolean>>();
@@ -1044,7 +1058,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     open = await reopen(closed, dryRun);
   }
 
-  const { sha: mainSha, tree: mainTree, entries, submodules, versions: now } = await mainOnce();
+  const { sha: mainSha, tree: mainTree, entries, submodules, versions: now, versionsFile } = await mainOnce();
 
   // A parent that waits for an approval (#894, #897): its sub PRs stay out of main until it is approved, and the pull
   // request points at their heads meanwhile (premerge.ts). So does any other parent with an open sub PR that changes
@@ -1144,14 +1158,17 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     } catch (e) {
       if (!isStatus(e, 404)) throw e;
     }
-    // A draft that moves the same things keeps its head, on the commit of main it was built on (#1566): building it again
-    // would only run its CI again. In the run that marks it ready, it is built on main as it is now, before that.
-    const draftNow = open?.draft ?? false;
-    const base = keptBase(open && { draft: draftNow, leavesDraft: markReady({ draft: draftNow, hold: holdNow }, allReady) }, head, message);
+    // A pull request that moves the same things keeps its head, on the commit of main it was built on (#1566, #1806):
+    // building it again would only run its CI again. In the run that marks a draft ready, it is built on main as it is
+    // now, before that.
+    const base = changedUnderHead ? undefined : keptBase(open && { leavesDraft: markReady({ draft: open.draft ?? false, hold: holdNow }, allReady) }, head, message);
     const baseTree = base !== undefined && base !== mainSha ? await mainTreeOf(base) : undefined;
-    if (!changedUnderHead && base !== undefined && baseTree !== undefined && isHead(head, { base, tree: await treeOn(baseTree), message })) {
+    // One that raises the series writes versions.json, and conflicts with main once main's is another, though the message,
+    // which has the series alone, is the same
+    const mayStay = async (at: string) => !next || (await versionsFileAt(at)) === versionsFile;
+    if (base !== undefined && baseTree !== undefined && (await mayStay(base)) && isHead(head, { base, tree: await treeOn(baseTree), message })) {
       headSha = head!.sha;
-      console.log(`${tag}: kept ${branch} at ${headSha.slice(0, 7)}, on ${base.slice(0, 7)} of main: a draft that moves the same things`);
+      console.log(`${tag}: kept ${branch} at ${headSha.slice(0, 7)}, on ${base.slice(0, 7)} of main: it moves the same things`);
     } else {
       const tree = await treeOn(mainTree);
       if (!changedUnderHead && isHead(head, { base: mainSha, tree, message })) headSha = head!.sha;
@@ -1387,7 +1404,8 @@ async function parentsOfDropped(d: Dropped, scope: Scope): Promise<number[]> {
     if (t.kind === "parent") parents.add(t.parent);
     else await look(`${t.repo}#${t.number} の親`, async () => issueParents(t, await parentOf(t.repo, t.number)));
   }
-  // main moved: the pull requests out of draft are to be built on it. The drafts keep their head anyway (#1566)
+  // main moved: what a pull request out of draft moves may have changed, and one to be built again on main waits for its
+  // checks. The drafts are left to the next sweep of every parent
   if (d.main && scope.kind !== "all" && scope.kind !== "open-pulls") await look("開いている PR", () => openPullParents(true));
   return [...parents];
 }

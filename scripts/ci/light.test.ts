@@ -198,7 +198,7 @@ describe("the step that judges, on a repository", () => {
     assert.equal(step(put("README.md", "changed\n")).summary, "");
   });
   it("compares the merge commit with main's side of it, not with where the branch began", () => {
-    // The head of an Epic draft stays on an earlier commit of main (#1566): what main got since is not the pull request's.
+    // The head of an Epic pull request stays on an earlier commit of main (#1566, #1806): what main got since is not the pull request's.
     const r = step(moveHub, { mainMoves: put("scripts/new.ts", "export {};\n") });
     assert.equal(r.light, true, r.log);
   });

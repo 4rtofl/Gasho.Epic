@@ -320,7 +320,7 @@ export function prTitle(parent: { number: number; title: string }): string {
 
 /**
  * The commit on top of main. Its text depends only on the changes, so the same state makes the same message, and names
- * everything the pull request moves: a draft's head stays while the message is the same (keptBase, #1566). With no
+ * everything the pull request moves: the head stays while the message is the same (keptBase, #1566, #1806). With no
  * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
  */
 export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
@@ -360,15 +360,17 @@ export interface Head {
 }
 
 /**
- * The commit of main the head of a draft may stay on (#1566): the one it is on, however far main has moved since, as
- * long as the pull request moves the same things. commitMessage names them all (each submodule's from and to, and the
- * series'), so the message tells. Undefined when the bot builds the head on main as it is now: out of draft, in the run
- * that marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether
- * the bot wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when
- * the commit is on main and isHead says it is what the bot writes on it.
+ * The commit of main the head of an open pull request may stay on, draft (#1566) or not (#1806): the one it is on,
+ * however far main has moved since, as long as the pull request moves the same things. The ruleset does not ask for a
+ * branch up to date with main, so it merges from there. commitMessage names all it moves (each submodule's from and to,
+ * and the series'), so the message tells. Undefined when the bot builds the head on main as it is now: in the run that
+ * marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether the bot
+ * wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when the
+ * commit is on main and isHead says it is what the bot writes on it. Nor does the message tell of the rest of
+ * versions.json: main.ts compares that for a pull request that raises the series.
  */
-export function keptBase(pr: { draft: boolean; leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
-  if (!pr?.draft || pr.leavesDraft || !head) return undefined;
+export function keptBase(pr: { leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
+  if (!pr || pr.leavesDraft || !head) return undefined;
   return head.parents.length === 1 && head.message === message ? head.parents[0] : undefined;
 }
 
@@ -649,7 +651,7 @@ export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) st
  * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from the Worker
  * infra/github-events, and from a repository's epic-notify.yml until #1800 removes it, which carries only the repository
  * and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
- * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (a draft that moves the
+ * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (one that moves the
  * same things keeps its head, keptBase). Only the
  * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also
  * picks up what the others left (a run cancelled while waiting, a run that hit the rate limit, a sub-issue linked by hand).
