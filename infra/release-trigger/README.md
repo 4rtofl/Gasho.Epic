@@ -21,7 +21,7 @@ GitHub Actions のワークフローを、決まった時刻に動かす Cloudfl
 
 GitHub Actions の `schedule` は、遅れたり動かなかったりする。Gasho でも、`schedule` で一度も動かなかった。そこで、Cloudflare の Cron Trigger でこの Worker を動かし、GitHub の API（`POST /repos/<リポジトリ>/actions/workflows/<ワークフロー>/dispatches`）で、main のワークフローを `workflow_dispatch` として起動する。どの Cron で何を動かすかは、`cloudflare.config.ts` の `env.DISPATCHES` に、Cron の式ごとに書く。式は `triggers` の `schedule` と同じ文字列にする。
 
-GitHub は、GitHub App `gasho-release-cron-app` として呼ぶ。Cron が動くたびに、App の秘密鍵で JWT（10 分足らずで切れる）を作り、それで installation のトークン（1 時間で切れる）をもらう。トークンは、その Cron が起動するリポジトリと、Actions の書き込みだけに絞ってもらう。そのトークンで各ワークフローを起動する。期限のあるトークンを Worker に置かないので、期限ごとに作り直す手間はない。
+GitHub は、GitHub App `gasho-release-cron-app` として呼ぶ。Cron が動くたびに、App の秘密鍵で JWT（10 分足らずで切れる）を作り、それで installation のトークン（1 時間で切れる）をもらう。トークンは、その Cron が起動するリポジトリと、Actions の書き込みだけに絞ってもらう。そのトークンで各ワークフローを起動する。JWT とトークンの処理は [`infra/lib/github-app.ts`](../lib/github-app.ts) にあり、[`infra/github-events`](../github-events) と一緒に使う。期限のあるトークンを Worker に置かないので、期限ごとに作り直す手間はない。
 
 公開するかどうかは、ワークフローの中で決める。この Worker は起動するだけである。トークンをもらえなかったとき、GitHub が起動を断ったときは、例外を投げる。起動を断られたときは、同じ Cron のほかのワークフローはそれでも起動する（トークンをもらえなかったときは、その Cron のどれも起動しない）。Cloudflare のダッシュボードで、この Worker のログと Cron の実行結果を見るとわかる。
 

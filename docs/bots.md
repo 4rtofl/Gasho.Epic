@@ -13,6 +13,7 @@ SPDX-License-Identifier: MPL-2.0
 | Issue のラベル（label・sync） | [`triage.yml`](../.github/workflows/triage.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | sub PR の自動マージとステータス `epic-approved` | [`sub-pr-auto-merge.yml`](../.github/workflows/sub-pr-auto-merge.yml)（各リポジトリが呼ぶ。このリポジトリでは [`sub-pr-auto-merge-epic.yml`](../.github/workflows/sub-pr-auto-merge-epic.yml) が呼ぶ） | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | submodule の更新（Epic の bot） | [`epic.yml`](../.github/workflows/epic.yml) | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
+| sub-issue の出来事の知らせ（Epic の bot を `repository_dispatch` で動かす） | なし。Cloudflare の Worker（[`infra/github-events`](../infra/github-events)）が、App の webhook で受ける | Gasho Triage | Worker の secret の `GITHUB_APP_PRIVATE_KEY`・`GITHUB_WEBHOOK_SECRET` |
 | Beta の判定の Issue | [`beta.yml`](../.github/workflows/beta.yml) | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | Epic の PR のレビューの知らせ（Discord と、送ったことを残すコメント） | [`epic.yml`](../.github/workflows/epic.yml) の `epic` の終わり | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` と「[Discord への知らせ](discord.md#用意するもの)」の secret |
 | main の macOS の確かめの見張り（落ちたら Discord に知らせる） | [`macos-main.yml`](../.github/workflows/macos-main.yml) | なし（`GITHUB_TOKEN`） | `STAGING_DISCORD_WEBHOOK_URL` |

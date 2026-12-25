@@ -429,7 +429,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 
 | リポジトリ | 必須のチェック | CONTRIBUTING.md |
 |---|---|---|
-| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。定期実行の Worker の `infra/release-trigger/` の試験も。`reuse lint` も。変えるのが submodule の更新と `versions.json` だけの PR では、重い手順を省く。下） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/release-trigger/` でも `npm ci`・`npm test` |
+| Gasho.Epic | `epic-acceptance`・`scripts`（`stable.json` を変えない PR でも、`stable.json` を確かめる。Cloudflare の Worker の `infra/release-trigger/`・`infra/github-events/` の試験も。`reuse lint` も。変えるのが submodule の更新と `versions.json` だけの PR では、重い手順を省く。下） | このファイル。手元では `pipx run reuse==6.3.0 lint`、`npm ci` のあと `npm run typecheck`・`npm test`・`GH_TOKEN=$(gh auth token) node scripts/stable/main.ts`。`infra/release-trigger/` と `infra/github-events/` でも `npm ci`・`npm test` |
 | Gasho.Daemon | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`protocol`・`epic-approved` | [Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint` だけ（`protocol/schema/` を変えたときは `protocol/generate.sh` も）。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Hub | `go`（`reuse lint` も）・`install-worker`・`scripts (linux-x64)`・`native (linux-x64)`・`daemon-e2e (linux-x64)`・`package`・`tarball (linux-x64)`・`install.sh (linux-x64)`・`update (linux-x64)`・`epic-approved` | [Gasho.Hub](https://github.com/4rtofl/Gasho.Hub/blob/main/CONTRIBUTING.md) |
 | Gasho.Web | `go`・`install-worker`・`install.sh (linux-x64)`・`test`・`typecheck`（`reuse lint` も）・`update (linux-x64)`・`web:build`・`epic-approved` | [Gasho.Web](https://github.com/4rtofl/Gasho.Web/blob/main/CONTRIBUTING.md) |
@@ -487,6 +487,18 @@ Gasho.Senju を貢献の流れに入れるために、人が手で行うこと�
   3. Gasho.Epic の main から、`infra/release-trigger` を `npx cf deploy` する
 
   2 より先にデプロイしても、落ちるのは Gasho.Senju の Cron だけで、ほかのリリースは止まりません
+
+### sub-issue の知らせの Worker で人が行うこと
+
+各リポジトリの Issue の出来事を Gasho.Epic に知らせる Worker（[`infra/github-events`](infra/github-events)）を動かすために、人が手で行うことです（[#1800](https://github.com/4rtofl/Gasho.Epic/issues/1800)）。手順は [README](infra/github-events/README.md#準備人が行う) にあります。
+
+1. Gasho Triage の App の秘密鍵を新しく作り、webhook の secret と一緒に、Gasho.Epic の main から `infra/github-events` を `npx cf deploy` する（初めてのときは、2 つの secret を `--secrets-file` で渡す）
+2. Gasho Triage の App の設定で、webhook を有効にし、宛先を Worker の URL に、secret を同じ値にし、`Issues` を購読する
+3. sub-issue が閉じてから 1 分以内に、Gasho.Epic の `Epic` が `repository_dispatch` で動くのを確かめ、run のリンクを [#1801](https://github.com/4rtofl/Gasho.Epic/issues/1801) に書く
+
+3 を確かめるまで、各リポジトリの `epic-notify.yml` は残します。残っているあいだは、両方が知らせます。
+
+貢献の流れにリポジトリを足すときは、App の Repository access にそのリポジトリを足します。入っていないリポジトリの出来事は、Worker に届きません。
 
 ### Gasho.iOS で人が行うこと
 
