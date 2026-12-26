@@ -21,6 +21,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 | `Gasho.Senju` | [4rtofl/Gasho.Senju](https://github.com/4rtofl/Gasho.Senju) | GUI の機械に常駐する gasho-senju（画面を撮り、入力を送る） |
 | `Gasho.Installer` | [4rtofl/Gasho.Installer](https://github.com/4rtofl/Gasho.Installer) | GUI のインストーラー |
 | `Gasho.iOS` | [4rtofl/Gasho.iOS](https://github.com/4rtofl/Gasho.iOS) | iOS のアプリ（GPUI の Web 版を WKWebView に載せる試作） |
+| `Gasho.Android` | [4rtofl/Gasho.Android](https://github.com/4rtofl/Gasho.Android) | Android のアプリ（Gasho.GPUI の画面を gpui-mobile で動かす。アプリはまだ無い） |
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
@@ -36,7 +37,7 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 ## 貢献する
 
-Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。9 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。bot の動きと入れ方は、下の `docs/` にあります。
+Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。11 のリポジトリに共通の決まりの元は、そのファイル 1 つです。bot の動きと入れ方は、下の `docs/` にあります。
 
 bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
 

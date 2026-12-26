@@ -86,7 +86,7 @@ describe("what dropped.ts reads of a run (#1695)", () => {
     assert.match(job, /concurrency:\n      group: epic\n      cancel-in-progress: false\n/);
   });
   it("knows Gasho.Epic and the repositories of the submodules", () => {
-    for (const r of ["Gasho.Epic", "Gasho.Daemon", "Gasho.iOS"]) assert.ok(repos.includes(r), r);
+    for (const r of ["Gasho.Epic", "Gasho.Daemon", "Gasho.iOS", "Gasho.Android"]) assert.ok(repos.includes(r), r);
   });
   it("no workflow tells this one by workflow_run.name, which the run-name changes: by event.workflow.name instead", () => {
     const files = readdirSync(new URL("../../.github/workflows/", import.meta.url));

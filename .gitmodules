@@ -29,3 +29,6 @@
 [submodule "Gasho.iOS"]
 	path = Gasho.iOS
 	url = https://github.com/4rtofl/Gasho.iOS.git
+[submodule "Gasho.Android"]
+	path = Gasho.Android
+	url = https://github.com/4rtofl/Gasho.Android.git
