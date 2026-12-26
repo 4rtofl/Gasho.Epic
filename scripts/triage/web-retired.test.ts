@@ -53,7 +53,8 @@ describe("the bot and the options of the forms (#1716)", () => {
       for (const s of size) {
         // Every option of the other dropdowns picked at once.
         const body = form([[first, "x"], ...all.map((d): [string, string] => [d.label, d.label === "変更の大きさ" ? s : d.options.join(", ")])]);
-        assert.deepEqual(readDeclaration(body), { size: s.split("（")[0] });
+        // The site dropdown (#1761) has both options picked too, which reads as あり.
+        assert.deepEqual(readDeclaration(body), { size: s.split("（")[0], site: true });
         assert.deepEqual(plan(body).unreadable, []);
       }
     });

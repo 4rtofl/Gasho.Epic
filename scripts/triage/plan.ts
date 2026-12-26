@@ -3,19 +3,22 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The parts of the labeling bot (4rtofl/Gasho.Epic#618) that decide things without touching GitHub: what the issue
-// form declares (the size of the change), which labels and issue type that leads to, and
-// which of them a person already chose. No AI: the person who opens the issue declares, and this reads it. The bot opens
-// no sub-issues: the person who takes the work on opens them (#461). main.ts does the rest. Tested in plan.test.ts.
+// form declares (the size of the change, and whether the official site's text changes), which labels and issue type that
+// leads to, and which of them a person already chose. No AI: the person who opens the issue declares, and this reads it.
+// The bot opens no sub-issues: the person who takes the work on opens them (#461). main.ts does the rest. Tested in
+// plan.test.ts.
 
 import { BETA_LABEL, formField, verdictOf } from "../beta/plan.ts";
+import { SITE_LABEL, SITE_REPO } from "../epic/plan.ts";
 
 export const OWNER = "4rtofl";
 export const EPIC = "Gasho.Epic";
 /** The hidden marker of the bot's own comments. */
 export const MARKER = "<!-- gasho-triage -->";
 
-/** The question of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
+/** The questions of the issue forms (change.yml, bug.yml) and of a judge issue's body (scripts/beta/plan.ts). */
 export const SIZE_FIELD = "変更の大きさ";
+export const SITE_FIELD = "サイト記載内容の変更";
 /** A question only bug.yml asks: how the bot tells a bug from a change. */
 export const BUG_FIELD = "起きたこと";
 
@@ -28,6 +31,15 @@ export const BUMPS: Record<Bump, { label: string; color: string; description: st
   patch: { label: "bump:patch", color: "C5DEF5", description: "軽微な修正。版の z を上げる。sub PR は自動でマージする", what: "軽微な修正" },
 };
 
+/** The label of a change the official site describes (#1761): the Epic bot reads it (scripts/epic/site.ts). */
+export const SITE = { label: SITE_LABEL, color: "D4C5F9", description: "公式サイトの説明も直す。4rtofl/Gasho の sub-issue と PR がそろうまで、Epic の PR は通らない（#1761）" };
+
+/**
+ * Whether a sub-issue in the repository gets its parent's bump:*. Not one in 4rtofl/Gasho (#1761): the site has no
+ * version, and the App may not be installed there.
+ */
+export const takesBump = (repo: string) => repo !== SITE_REPO;
+
 export type Size = "Feature" | "patch" | "nitpick";
 export const SIZES: Size[] = ["Feature", "patch", "nitpick"];
 export type IssueType = "Feature" | "Bug" | "Task";
@@ -35,11 +47,12 @@ export type IssueType = "Feature" | "Bug" | "Task";
 /** What the issue declares. A field missing from the body is `undefined`; one with a value the bot cannot read is "unreadable". */
 export interface Declaration {
   size: Size | "unreadable" | undefined;
+  site: boolean | "unreadable" | undefined;
 }
 
 /**
- * Reads one answer: the first word, as the form's options start with it (`Feature（…）`) and as a person
- * writes it by hand in a judge issue's body. Case is ignored. `matches` gives the value of each word.
+ * Reads one answer: the first word, as the form's options start with it (`Feature（…）`, `あり（…）`) and as a person
+ * writes it by hand in a judge issue's body. Case is ignored for the sizes. `matches` gives the value of each word.
  */
 function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "unreadable" | undefined {
   if (text === undefined) return undefined;
@@ -48,13 +61,17 @@ function readAnswer<T>(text: string | undefined, matches: [RegExp, T][]): T | "u
   return "unreadable";
 }
 
-/** The answer in an issue's body (from the form, or written by hand under the same heading). Other headings are read past. */
+/** The answers in an issue's body (from the form, or written by hand under the same headings). Other headings are read past. */
 export function readDeclaration(body: string | null | undefined): Declaration {
   return {
     size: readAnswer<Size>(formField(body, SIZE_FIELD), [
       [/^feature(?![a-z])/i, "Feature"],
       [/^patch(?![a-z])/i, "patch"],
       [/^nitpick(?![a-z])/i, "nitpick"],
+    ]),
+    site: readAnswer<boolean>(formField(body, SITE_FIELD), [
+      [/^あり(?!ませ)/, true],
+      [/^なし/, false],
     ]),
   };
 }
@@ -140,19 +157,21 @@ export interface Plan {
 }
 
 /**
- * What the bot does with an issue. It answers only when the declared size changed (or on a new issue), so that a title
- * edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's bump:* (humanBump)
- * and `beta` (personMoved). The issue type follows the size whenever the size changes.
+ * What the bot does with an issue. It answers only the questions whose answer changed (all of them on a new issue), so
+ * that a title edit or a person's relabeling is left alone. A label a person put on or took off stays: a person's
+ * bump:* (humanBump), `beta` and `site` (personMoved). The issue type follows the size whenever the size changes.
  */
 export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
   const now = readDeclaration(issue.body);
   const before = trigger.kind === "edited" ? readDeclaration(trigger.before) : undefined;
   const sizeChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.size !== before!.size);
+  const siteChanged = trigger.kind === "opened" || (trigger.kind === "edited" && now.site !== before!.site);
   const plan: Plan = { unreadable: [], notes: [] };
   let labels = [...issue.labels];
   let changed = false;
 
   if (sizeChanged && now.size === "unreadable") plan.unreadable.push(SIZE_FIELD);
+  if (siteChanged && now.site === "unreadable") plan.unreadable.push(SITE_FIELD);
 
   // The size: bump:*, the issue type and `beta`. A verdict label on a judge issue moves only `beta`.
   const size = now.size === "unreadable" ? undefined : now.size;
@@ -181,6 +200,16 @@ export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
     }
   }
 
+  // The site: `site` on for あり, off for なし
+  if (siteChanged && typeof now.site === "boolean") {
+    if (personMoved(SITE_LABEL, labels, issue.events)) plan.notes.push(`${SITE_LABEL}：人が付け外ししたまま`);
+    else if (labels.includes(SITE_LABEL) !== now.site) {
+      labels = now.site ? [...labels, SITE_LABEL] : labels.filter((l) => l !== SITE_LABEL);
+      changed = true;
+      plan.notes.push(`${SITE_LABEL}：${now.site ? "付ける" : "外す"}`);
+    }
+  }
+
   if (changed) plan.labels = labels;
   return plan;
 }
@@ -189,6 +218,7 @@ export function buildPlan(issue: IssueInput, trigger: Trigger): Plan {
 export function renderUnreadableComment(fields: string[]): string {
   const how: Record<string, string> = {
     [SIZE_FIELD]: "`Feature`・`patch`・`nitpick` のどれか",
+    [SITE_FIELD]: "`あり`・`なし` のどちらか",
   };
   return [
     MARKER,

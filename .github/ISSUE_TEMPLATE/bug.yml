@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# 不具合の Issue。どのリポジトリで直すかわからなくても、ここに立てる。立てる人が変更の大きさを選び、bot
-# （scripts/triage/。AI は呼ばない）が、それでラベル（bump:*・beta）と Issue type を付ける（#618）。
+# 不具合の Issue。どのリポジトリで直すかわからなくても、ここに立てる。立てる人が変更の大きさとサイト記載内容の変更を選び、
+# bot（scripts/triage/。AI は呼ばない）が、それでラベル（bump:*・beta・site）と Issue type を付ける（#618・#1761）。
 # sub-issue は、取りかかる人が、直すリポジトリに立てて、この Issue につなぐ。
 name: 不具合
 description: 思ったとおりに動かない。どこで起きたかわからなくても、ここに立てます
@@ -12,7 +12,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        不具合は、どのリポジトリで直すかわからなくても、ここに立ててください。「変更の大きさ」の答えで、bot がラベル（`bump:*`・`beta`）と Issue type を付けます。直すリポジトリは、取りかかる人が調べて決め、そこに sub-issue を立てて、この Issue につなぎます。
+        不具合は、どのリポジトリで直すかわからなくても、ここに立ててください。「変更の大きさ」と「サイト記載内容の変更」の答えで、bot がラベル（`bump:*`・`beta`・`site`）と Issue type を付けます。直すリポジトリは、取りかかる人が調べて決め、そこに sub-issue を立てて、この Issue につなぎます。
   - type: textarea
     id: actual
     attributes:
@@ -61,6 +61,16 @@ body:
         - Feature（直すのに機能を足す・変える。版の y を上げ、Gasho Canary のビルドにだけ入れる）
         - patch（直す。版の z を上げる）
         - nitpick（文言・表示のずれなど、小さな直し。版の z を上げる）
+    validations:
+      required: true
+  - type: dropdown
+    id: site
+    attributes:
+      label: サイト記載内容の変更
+      description: 公式サイト（gasho.app）の説明が、この変更で今の動きと合わなくなるか。対応している OS・エージェント、料金、手順やコマンド、画面の名前や位置、制限や期限などが変わるときは「あり」です。「あり」なら bot が `site` を付け、4rtofl/Gasho の sub-issue とそれを閉じる PR がそろうまで、Epic の PR は通りません
+      options:
+        - あり（サイトの説明を直す）
+        - なし
     validations:
       required: true
   - type: textarea

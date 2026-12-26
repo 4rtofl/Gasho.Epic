@@ -18,8 +18,8 @@
 #
 # - 親の Issue が立ったら（テンプレートで変更の大きさを申告したものは、sub-issue がまだ無くても。#618）、空のコミットを置いて
 #   Draft の PR を開く。本文は `Closes #<親>` と sub-issue のチェックリスト
-# - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親、
-#   not planned で閉じた親の Draft の PR は閉じる
+# - `[EpicGames]` の親（sub-issue が Gasho.Epic の Issue）には開かない。sub-issue がすべて Gasho.Epic の中になった親
+#   （`site` のある親を除く。#1761）、not planned で閉じた親の Draft の PR は閉じる
 # - PR のコミットには、ステータス `epic-acceptance` を付ける。数に入る sub-issue（not planned を除く）がすべて、各リポジトリの
 #   main に入った PR で閉じると通る。そうなったら、bot が Draft を外す
 # - Draft を外したら、Gasho Epic の App のトークンで、自動マージ（squash）を有効にする（切れていれば毎回。#81）。チェックが
@@ -39,6 +39,10 @@
 #   shots.ts の SHOTS_EXEMPT_REPOS）。画像があれば同じに並べる。not planned の sub-issue と、決まり（shots.ts）が main に入る前に
 #   main に入った sub PR は数えない。読んだ中身は本文に残し、足りない sub PR があるあいだは作り直すたびに（10 分ごとの補いでも）
 #   読み直す。そろったら head が変わったときだけ読む
+# - 親の Issue に `site`（公式サイトの説明も直す。テンプレートの「サイト記載内容の変更」で付く。#1761）があれば、4rtofl/Gasho の
+#   sub-issue と、それを閉じる PR（開いていて Draft でないか、マージ済み）がそろうまで、Approve などがそろっても
+#   `epic-acceptance` を通さず、承認の要る Epic の sub PR も main に入れない。足りないものは PR の本文に出す。サイトの PR の
+#   マージは待たない（中身は scripts/epic/site.ts）。App が読めない sub-issue があるときも、`epic-acceptance` を通さない
 # - 承認の要る Epic（`bump:minor`・`bump:major`・`bump:*` が無いもの。判定は scripts/lib/epic-approval.ts）
 #   の sub PR は、承認まで各リポジトリの main に入らない（必須のチェック `epic-approved`。sub PR の bot が pending を付ける。
 #   #894・#896）。そのあいだ、PR の submodule はマージ前の sub PR の head を指す（#897。中身は scripts/epic/premerge.ts）。
@@ -59,7 +63,7 @@
 #   （infra/github-events）が、GitHub App の webhook で受けて、repository_dispatch で知らせる（#1800）。各リポジトリの epic-notify.yml も、
 #   #1800 のほかの sub-issue が消すまで残り、同じ知らせを送る。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
-# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした。その Issue と、それがつながる親を作り直す
+# - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* か site を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の
 #   PR には、`epic-acceptance` を success で付ける。main のルールセットが、すべての PR に求めるため
 # - main が進んだ。PR が開いている親を作り直す（進めるものが変わらない PR は head を残す。#1566・#1806）
@@ -208,12 +212,12 @@ jobs:
             -f description="Epic の submodule の更新の PR ではない" -f target_url="$RUN" --jq '"\(.context): \(.state)"'
 
   epic:
-    # Issue のラベルは bump:* のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
+    # Issue のラベルは bump:* と site のときだけ。CI のあと・レビュー・PR のラベルは、このリポジトリの epic/<n> の PR のときだけ。
     # PR のラベルは hold のときだけ
     if: >-
       (github.event_name != 'issues' ||
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
-        startsWith(github.event.label.name, 'bump:')) &&
+        startsWith(github.event.label.name, 'bump:') || github.event.label.name == 'site') &&
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.event == 'pull_request' &&
           github.event.workflow_run.head_repository.full_name == github.repository &&
