@@ -5,7 +5,7 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 
 // GitHub Actions のワークフローを、Cloudflare の Cron から workflow_dispatch で動かす。
-// 今は Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Plugins・Gasho.GPUI の Release（.github/workflows/release.yml。Gasho.Web のものはプラグインの SDK も公開する。
+// 今は Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Plugins・Gasho.GPUI の Release（.github/workflows/release.yml。
 // どれも Gasho.Epic の main の submodule が指すコミットから出す。4rtofl/Gasho.Epic#232）を15分ごとに、Gasho.Senju と Gasho.Installer の Release を
 // 15分ごとに（ほかの Release の5分あと。4rtofl/Gasho.Epic#822）、Gasho.Epic の Epic（.github/workflows/epic.yml。submodule の更新の bot）を10分ごとに動かす。
 // GitHub Actions の schedule は動かないことがあるため。README.md を参照
