@@ -254,7 +254,15 @@ Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobi
 - `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
 - Gasho.GPUI・Gasho.Hub・Gasho.Web の macOS の確かめは、PR の CI では流れません。main への push で流れ、PR のブランチでは手で流します（下の「[main で流す macOS の確かめ](#main-で流す-macos-の確かめ)」）
 - Gasho.Daemon で `protocol/schema/` を変えたときの `protocol/generate.sh` は、手元で流します。作り直したファイルを commit するためで、動かすのは小さな `protogen` だけです
-- 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走ります
+- 試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にしません。CI の `pull_request` は Draft でも走りますが、macOS の job だけは、次のように Draft では流れません（[#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)）
+  - Gasho.Daemon・Gasho.Senju・Gasho.Installer では、PR で動くどの workflow でも、macOS のランナーを使う job は Draft のあいだ流れません。macOS のランナーが少なく、待ちが長いためです。Draft を外すと、push し直さなくても流れます。Linux と Windows の job は Draft でも流れます
+  - Gasho.GPUI・Gasho.Hub・Gasho.Web は、この決まりの対象ではありません。macOS の確かめは、Draft かどうかによらず PR の CI では流さず、main への push とリリースの前に流します（[#1549](https://github.com/4rtofl/Gasho.Epic/issues/1549)）。Gasho.Hub の、性能を測る `perf.yml` の macOS の job だけは、上の 3 つと同じに、Draft では流れず、Draft を外すと流れます
+  - Gasho.Mobile と Gasho.iOS も対象外です。macOS の job が iOS のアプリの確かめそのものなので、Draft でも流します
+- Gasho.Daemon・Gasho.Senju・Gasho.Installer で、マージさせずに macOS で確かめたいときは、Draft をいったん外して CI の run を作り、すぐ Draft に戻します。`hold` は使えません。sub PR の自動マージは `hold` を見ないためです（`hold` が効くのは Epic の PR です）
+  1. 承認の要らない Epic の、Gasho.Senju か Gasho.Installer の sub PR では、先に本文の `Closes` の行を消します。この 2 つのルールセットは macOS のチェックを求めていないので、消さないと、Draft を外してすぐにマージされることがあります。閉じる Issue の無い PR は、自動マージの対象になりません。`GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>` の `closing` が空になったことを確かめてから、次に進みます
+  2. `gh pr ready <PR の番号> -R 4rtofl/<リポジトリ>` で Draft を外します
+  3. `gh run list -R 4rtofl/<リポジトリ> --branch <ブランチ>` に新しい CI の run が出たら、`gh pr ready <PR の番号> -R 4rtofl/<リポジトリ> --undo` で Draft に戻します。bot が有効にした自動マージは、Draft に戻すと外れます。Draft を外したときにできた run は、そのまま macOS の job も流します。push すると、その run は取り消され、新しい run では macOS の job は流れません
+  4. 1 で `Closes` の行を消したときは、Draft に戻してから、元に戻します
 - できたバイナリが要るとき（画面を撮る、動きを確かめる）は、手元でビルドせず、ビルドの workflow を流して、Artifact を `gh run download` で受け取ります。Gasho.Mobile の Android のデバッグ用の APK も同じです。手順は、下の表と、各リポジトリの CONTRIBUTING.md にあります
 - Gasho.Mobile の画面のテストの正しい画像も、手元では描かず、CI（`ci.yml`）を `record-screenshots` を付けて流し、Artifact `screenshots` を受け取ります（Gasho.Mobile の CONTRIBUTING.md の「[画面のテストの正しい画像を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#画面のテストの正しい画像を受け取る)」）
 - 利用者が手元でのビルドを頼んだときと、GitHub Actions が使えないときだけ、手元でビルドします
@@ -267,7 +275,7 @@ Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobi
 | Gasho.Installer | `release.yml`（`Release`。PR の試し） | `release` | `gasho-installer-darwin-arm64.zip`・`gasho-installer-linux-x64.tar.gz`・`gasho-installer-windows-x64.zip`・`manifest.json`（リリースと同じ形。macOS のものは使い捨ての証明書で署名し、公証しない） | [手元で確かめる](https://github.com/4rtofl/Gasho.Installer/blob/main/CONTRIBUTING.md#手元で確かめる) |
 | Gasho.Mobile | `build.yml`（`Build`） | `build-android` | `android-debug.apk`（Android のデバッグ用の APK。`:app:android:assembleDebug`）。iOS のシミュレーター用のアプリは置かない | [APK を受け取る](https://github.com/4rtofl/Gasho.Mobile/blob/main/CONTRIBUTING.md#apk-を受け取る) |
 
-Gasho.Installer のほかは、`workflow_dispatch` で、`--ref` に渡したブランチをビルドします。Gasho.Installer の `release.yml` は、プログラムかリリースのスクリプトを変えた PR で、試しとして流れます。ブランチは先に push します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju は linux-x64 だけで、ほかの OS は選べません。Gasho.Senju の `build.yml` は、Gasho.Senju の積み（[4rtofl/Gasho.Senju#12](https://github.com/4rtofl/Gasho.Senju/pull/12)）が main に入るまで、main にありません。それまでは PR のブランチの CI の Artifact を受け取ります（`build.yml` はすべての PR で流れます）。Artifact は 7 日で消えます。受け取り方は、`-n` に渡す Artifact の名前のほかは、どのリポジトリでも同じです。
+Gasho.Installer のほかは、`workflow_dispatch` で、`--ref` に渡したブランチをビルドします。Gasho.Installer の `release.yml` は、プログラムかリリースのスクリプトを変えた PR で、試しとして流れます。Draft の PR の Artifact には、macOS のものが入りません。ブランチは先に push します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju は linux-x64 だけで、ほかの OS は選べません。Gasho.Senju の `build.yml` は、Gasho.Senju の積み（[4rtofl/Gasho.Senju#12](https://github.com/4rtofl/Gasho.Senju/pull/12)）が main に入るまで、main にありません。それまでは PR のブランチの CI の Artifact を受け取ります（`build.yml` はすべての PR で流れます）。Artifact は 7 日で消えます。受け取り方は、`-n` に渡す Artifact の名前のほかは、どのリポジトリでも同じです。
 
 ```sh
 # 例：Gasho.GPUI のブランチ feat/123-example をビルドして受け取る
@@ -441,6 +449,8 @@ main のルールセットが求めるチェックです。手元で確かめる
 | Gasho.iOS | `fmt`（`reuse lint` も）・`web`・`ios`・`epic-approved`（出どころは Gasho Triage の App） | [Gasho.iOS](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint`・`cargo fmt --all --check`・`python3 -B -I ci/test_check_events.py` だけ。Rust と Xcode のビルドと試験は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 
 Gasho.Daemon・Gasho.GPUI・Gasho.Plugins・Gasho.Hub・Gasho.Senju・Gasho.Installer の CI には、`ael` の job もあります（上の「[AEL](#aelael)」。[#1200](https://github.com/4rtofl/Gasho.Epic/issues/1200)）。PR と main への push で流れますが、必須のチェックではないので、表には入れていません。落ちても PR は止まりません。必須にするかは、2 週の様子見のあと、別の Issue で決めます。手元で確かめるコマンドはありません（手元の機械では `ael` を動かしません）。
+
+Gasho.Daemon の `darwin-arm64` は、Draft の PR には付きません（[#1435](https://github.com/4rtofl/Gasho.Epic/issues/1435)。上の「[ビルドと試験](#ビルドと試験)」）。飛ばした job を GitHub は成功と数えるので、その名前では残しません。Draft を外すと macOS の job が流れ、通るまでマージされません。Gasho.Senju と Gasho.Installer の `darwin-arm64` も Draft では付きませんが、今のルールセットは求めていないので、Draft を外したあと、通るのを待たずにマージされることがあります。
 
 `reuse lint` は、全てのファイルに著作権とライセンスの表示があるかを、[REUSE](https://reuse.software/) の決まりで確かめます（[#766](https://github.com/4rtofl/Gasho.Epic/issues/766)）。ルールセットを変えずに済むように、表の必須のチェックの job の中で流します。書き方は、下の「[著作権とライセンスの表示](#著作権とライセンスの表示)」と、各リポジトリの CONTRIBUTING.md の同じ名前の節にあります。
 
