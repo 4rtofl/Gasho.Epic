@@ -114,6 +114,8 @@ const OLD = "a".repeat(40);
 const OLD_MAIN = "7".repeat(40);
 const OLD_TREE = "6".repeat(40);
 const OLD_MOVED = "5".repeat(40);
+/** versions.json on main. */
+const VERSIONS_NOW = '{ "series": "1.5", "issue": 1 }';
 
 /** A done (CLOSED) or open sub-issue in Gasho.Hub, as GraphQL gives it. */
 const hubSub = (state: "OPEN" | "CLOSED") => ({
@@ -194,6 +196,8 @@ function fake(o: {
   head?: { message: string; parents?: string[]; tree?: string };
   /** The apps have published `<series>.0`: not by default. */
   seriesReleased?: boolean;
+  /** versions.json at OLD_MAIN (#1808): as main has it by default. */
+  oldVersions?: string;
 }) {
   const writes: { method: string; path: string; body: any }[] = [];
   const mutations: string[] = [];
@@ -302,11 +306,12 @@ function fake(o: {
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${"1".repeat(40)}...1111111`) return { body: { status: "identical" } };
     if (path === `${EPIC}/contents/.gitmodules?ref=${MAIN}`) return { body: o.carried || o.inMain || o.premerge ? '[submodule "Gasho.Hub"]\n\tpath = Gasho.Hub\n\turl = https://github.com/4rtofl/Gasho.Hub.git\n' : "" };
     if (path === `${EPIC}/git/trees` && req.method === "POST") return { body: { sha: json.base_tree === OLD_TREE ? OLD_MOVED : "0".repeat(40) } };
-    // main's history, for a draft whose head stays on an earlier commit of it (#1567)
+    // main's history, for a head that stays on an earlier commit of it (#1567, #1808)
     if (path === `${EPIC}/commits?sha=${MAIN}&per_page=100&page=1`) return { body: [{ sha: MAIN, commit: { tree: { sha: TREE } } }, { sha: OLD_MAIN, commit: { tree: { sha: OLD_TREE } } }] };
     if (path === `/repos/4rtofl/Gasho.Hub/compare/${OLD}...${"1".repeat(40)}`) return { body: o.carried?.compare };
     if (/^\/repos\/4rtofl\/Gasho\.Hub\/pulls\/\d+\/files/.test(path) && !path.includes("/pulls/6/")) return { body: [] };
-    if (path === `${EPIC}/contents/versions.json?ref=${MAIN}`) return { body: '{ "series": "1.5", "issue": 1 }' };
+    if (path === `${EPIC}/contents/versions.json?ref=${MAIN}`) return { body: VERSIONS_NOW };
+    if (path === `${EPIC}/contents/versions.json?ref=${OLD_MAIN}`) return { body: o.oldVersions ?? VERSIONS_NOW };
     if (path === `${EPIC}/contents/.github/CODEOWNERS?ref=${MAIN}`) return { body: "* @4rna-y\n" };
     if (path.includes("/releases/tags/") && o.seriesReleased) return { body: { draft: false } };
     if (path.includes("/releases/tags/")) return { status: 404, body: { message: "Not Found" } };
@@ -1575,8 +1580,12 @@ describe("main.ts", () => {
     const sha = (text: string) => createHash("sha1").update(text).digest("hex");
     const commits = new Map<string, { message: string; tree: string; parents: string[] }>([[NEW, { message: "old", tree: TREE, parents: [OLD_MAIN] }]]);
     const pr = (number: number, issue: number, base: string): StackPull => ({ issue, head: sha(`#${number}`), base, ci: "SUCCESS", line: `line of ${number}` });
+    const treeOf = (main: string) => sha(`tree of ${main}`);
     const w = {
       main: MAIN,
+      /** main's commits, newest first, and where its gitlink of Gasho.Hub is. */
+      history: [MAIN, OLD_MAIN],
+      hub: OLD,
       head: NEW,
       body: "",
       reviews: [] as ReturnType<typeof review>[],
@@ -1594,7 +1603,12 @@ describe("main.ts", () => {
       /** A person approves the head as it is now. */
       approve: () => void w.reviews.push(review("4rna-y", "APPROVED", w.head)),
       /** Gasho.Epic's main moves. */
-      moveMain: () => void (w.main = sha(`main after ${w.main}`)),
+      moveMain: () => void w.history.unshift((w.main = sha(`main after ${w.main}`))),
+      /** Another Epic pull request goes into main, and moves Gasho.Hub there: #73 moves it from elsewhere now. */
+      moveHub() {
+        w.moveMain();
+        w.hub = sha(`Gasho.Hub at ${w.main}`);
+      },
       /** A push to a sub PR: a new head, and its checks run; with a line, what it changes is another. */
       push(number: number, line?: string) {
         const p = w.pulls[number];
@@ -1658,6 +1672,10 @@ describe("main.ts", () => {
           if (merged) return { body: { files: w.files(merged.number) } };
           // The branch, its commits and the body, kept for the next run
           if (path === `${EPIC}/git/ref/heads/main`) return { body: { object: { sha: w.main } } };
+          if (path === `${EPIC}/git/commits/${w.main}`) return { body: { tree: { sha: treeOf(w.main) } } };
+          if (path === `${EPIC}/commits?sha=${w.main}&per_page=100&page=1`) return { body: w.history.map((c) => ({ sha: c, commit: { tree: { sha: treeOf(c) } } })) };
+          if (path.startsWith(`${EPIC}/git/trees/`) && req.method === "GET") return { body: { tree: [{ path: "Gasho.Hub", mode: "160000", sha: w.hub }] } };
+          if (path.startsWith(`${HUB_REPO}/compare/${w.hub}...`)) return { body: { status: "ahead", total_commits: 1, commits: [{ sha: path.split("...")[1] }] } };
           if (path === `${EPIC}/git/ref/heads/epic/73`) return { body: { object: { sha: w.head } } };
           const commit = commits.get(path.slice(`${EPIC}/git/commits/`.length));
           if (commit) return { body: { sha: path.split("/").at(-1), message: commit.message, tree: { sha: commit.tree }, parents: commit.parents.map((sha) => ({ sha })) } };
@@ -1712,7 +1730,7 @@ describe("main.ts", () => {
     w.push(7);
     await w.step();
     for (let i = 0; i < 2; i++) {
-      w.moveMain();
+      w.moveHub();
       assert.equal((await w.step()).rebuilt, true);
     }
     assert.notEqual(w.head, at);
@@ -1728,7 +1746,7 @@ describe("main.ts", () => {
     const { w, key } = await approvedStack();
     w.push(8, "another line");
     await w.step();
-    w.moveMain();
+    w.moveHub();
     await w.step();
     w.pass();
     const r = await w.step();
@@ -1876,14 +1894,14 @@ describe("main.ts", () => {
   });
 
   it("condition 7: a sub PR that went into main at the head the approval saw keeps its key, whatever the merge commit lists (#1781)", async () => {
-    // Seen at once, or once the checks of another ran meanwhile, with main moved or not
+    // Seen at once, or once the checks of another ran meanwhile, with the head built again or not
     for (const [wait, move] of [[false, false], [true, false], [true, true]]) {
       const { w, key } = await approvedStack({ 6: {} });
       w.merge(6);
       const asked: string[] = [];
       if (wait) {
         w.pulls[8].ci = "PENDING";
-        if (move) w.moveMain();
+        if (move) w.moveHub();
         asked.push(...(await w.step()).asked);
         w.pass();
       }
@@ -1891,7 +1909,7 @@ describe("main.ts", () => {
       assert.match(r.status!.description, /^承認済み。/);
       assert.equal(r.rebuilt, false);
       assert.deepEqual(w.free(), [7, 8]);
-      w.moveMain();
+      w.moveHub();
       const later = await w.step();
       assert.match(later.status!.description, /^承認済み。/, "and from then on");
       assert.equal(w.rows()[w.head], key);
@@ -1938,7 +1956,7 @@ describe("main.ts", () => {
     assert.deepEqual(w.free(), [7, 8]);
   });
 
-  it("goes on by itself from the approval to the merge, though main moves while the next sub PR's checks run (#1780)", async () => {
+  it("goes on by itself from the approval to the merge, though the head is built again while the next sub PR's checks run (#1780)", async () => {
     const { w, at } = await approvedStack();
     const letGo = async (left: number[]) => {
       const r = await w.step();
@@ -1950,7 +1968,7 @@ describe("main.ts", () => {
       w.merge(bottom);
       w.push(next); // main taken in
       await w.step();
-      w.moveMain();
+      w.moveHub();
       assert.equal((await w.step()).rebuilt, true);
       w.pass();
       await letGo([...left]);
@@ -1962,7 +1980,40 @@ describe("main.ts", () => {
     assert.deepEqual(w.reviews.map((r) => r.commit_id), [at], "approved once");
   });
 
-  // ---- A draft whose pull request moves the same things stays on the commit of main it was built on (#1566, #1567) ----
+  it("condition 1: the head stays when main moves, and the approval of it counts, then and once it is built again (#1808)", async () => {
+    const { w, at, key } = await approvedStack();
+    for (let i = 0; i < 2; i++) {
+      w.moveMain();
+      const r = await w.step();
+      assert.equal(r.rebuilt, false);
+      assert.match(r.status!.description, /^承認済み。/);
+      assert.equal(r.asked4rna, false);
+    }
+    assert.equal(w.head, at);
+    w.moveHub(); // another Epic pull request moved the same submodule first
+    const again = await w.step();
+    assert.equal(again.rebuilt, true);
+    assert.deepEqual(w.commits.get(w.head)!.parents, [w.main]);
+    assert.match(again.status!.description, /^承認済み。/);
+    assert.equal(w.rows()[w.head], key);
+    assert.deepEqual(w.reviews.map((r) => r.commit_id), [at], "approved once");
+  });
+
+  it("condition 5: a sub PR under the top one that changed builds the head again, though main moved too (#1808)", async () => {
+    const { w } = await approvedStack();
+    w.push(6, "another line");
+    w.pass();
+    w.moveMain();
+    const r = await w.step();
+    assert.equal(r.rebuilt, true);
+    assert.deepEqual(w.commits.get(w.head)!.parents, [w.main]);
+    assert.match(r.status!.description, /Approve を待つ/);
+    w.moveMain();
+    assert.equal((await w.step()).rebuilt, false, "once");
+  });
+
+  // ---- A pull request that moves the same things stays on the commit of main it was built on (#1566, #1567), out of
+  // draft too (#1806, #1808) ----
 
   const HUB = "1".repeat(40);
   const moves = (from = OLD, to = HUB) => [{ path: "Gasho.Hub", repo: "Gasho.Hub", from, to, pr: 6 }];
@@ -1993,15 +2044,20 @@ describe("main.ts", () => {
     assert.deepEqual(gh.patched("/git/refs/heads/epic/73"), [{ sha: NEW, force: true }]);
   };
 
+  /** The series as the bot raises it for #73 (bump:minor), at OLD_MAIN. */
+  const series = (a: string, b: string) => commitMessage(issue(73), [], { from: a, to: b });
+  const raises = (message: string, o: Partial<Parameters<typeof fake>[0]> = {}) =>
+    half({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("OPEN")], carried: undefined, seriesReleased: true, head: { message, parents: [OLD_MAIN], tree: OLD_MOVED }, ...o });
+  const EVENTS: [string, unknown][] = [
+    ["workflow_dispatch", { inputs: { issue: "" } }],
+    ["workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }],
+    ["issues", { action: "labeled", issue: { ...issue(73, ["bump:patch"], 2), parent_issue_url: null } }],
+  ];
+
   it("keeps the head of a draft that moves the same things when main moves, whatever starts the run (#1567)", async () => {
     const pushed = half();
     assertKept(pushed, await mainMoved(pushed));
-    const events: [string, unknown][] = [
-      ["workflow_dispatch", { inputs: { issue: "" } }],
-      ["workflow_run", { workflow_run: { head_branch: "epic/73", head_sha: NEW } }],
-      ["issues", { action: "labeled", issue: { ...issue(73, ["bump:patch"], 2), parent_issue_url: null } }],
-    ];
-    for (const [name, event] of events) {
+    for (const [name, event] of EVENTS) {
       const gh = half();
       assertKept(gh, await run(name, event, gh.route));
     }
@@ -2013,24 +2069,65 @@ describe("main.ts", () => {
     assertKept(held, await mainMoved(held));
   });
 
-  it("builds a draft again on main when what it moves changed: the submodule's from or to, or the series (#1567)", async () => {
-    const from = half({ head: { ...built, message: commitMessage(issue(73), moves("2".repeat(40))) } });
-    assertRebuilt(from, await mainMoved(from));
-    const to = half({ head: { ...built, message: commitMessage(issue(73), moves(OLD, "2".repeat(40))) } });
-    assertRebuilt(to, await mainMoved(to));
-    const first = half({ head: empty });
-    assertRebuilt(first, await mainMoved(first));
-    // main's series went from 1.4 to 1.5 meanwhile: the pull request raises it to 1.6 now
-    const series = (a: string, b: string) => commitMessage(issue(73), [], { from: a, to: b });
-    const minor = (message: string) =>
-      half({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("OPEN")], carried: undefined, seriesReleased: true, head: { message, parents: [OLD_MAIN], tree: OLD_MOVED } });
-    const raised = minor(series("1.4", "1.5"));
-    assertRebuilt(raised, await mainMoved(raised), series("1.5", "1.6"));
-    const same = minor(series("1.5", "1.6"));
-    assertKept(same, await mainMoved(same));
+  it("condition 1: keeps the head of a pull request out of draft that moves the same things, whatever starts the run (#1808)", async () => {
+    const pull = { draft: false };
+    // Every sub-issue on main (it only waits for its checks), and one linked since it left the draft
+    for (const subs of [[hubSub("CLOSED")], [hubSub("CLOSED"), { ...hubSub("OPEN"), number: 7 }]]) {
+      const pushed = half({ subs, pull });
+      assertKept(pushed, await mainMoved(pushed));
+      for (const [name, event] of EVENTS) {
+        const gh = half({ subs, pull });
+        assertKept(gh, await run(name, event, gh.route));
+      }
+    }
+    const held = half({ subs: [hubSub("CLOSED")], pull: { draft: false, labels: [{ name: HOLD_LABEL }] } });
+    assertKept(held, await mainMoved(held));
+    const higher = raises(series("1.5", "1.6"), { pull });
+    assertKept(higher, await mainMoved(higher));
   });
 
-  it("builds a draft again on main before it marks it ready (#1567)", async () => {
+  for (const [what, draft] of [["builds a draft", true], ["condition 2: builds a pull request out of draft", false]] as const) {
+    it(`${what} again on main when what it moves changed: the submodule's from or to, or the series (#1567, #1808)`, async () => {
+      const pull = { draft };
+      const from = half({ pull, head: { ...built, message: commitMessage(issue(73), moves("2".repeat(40))) } });
+      assertRebuilt(from, await mainMoved(from));
+      const to = half({ pull, head: { ...built, message: commitMessage(issue(73), moves(OLD, "2".repeat(40))) } });
+      assertRebuilt(to, await mainMoved(to));
+      const first = half({ pull, head: empty });
+      assertRebuilt(first, await mainMoved(first));
+      // main's series went from 1.4 to 1.5 meanwhile: the pull request raises it to 1.6 now
+      const raised = raises(series("1.4", "1.5"), { pull });
+      assertRebuilt(raised, await mainMoved(raised), series("1.5", "1.6"));
+      const same = raises(series("1.5", "1.6"), { pull });
+      assertKept(same, await mainMoved(same));
+    });
+  }
+
+  it("condition 4: builds one that raises the series again when main's versions.json is another than at the commit its head is on (#1808)", async () => {
+    const message = series("1.5", "1.6");
+    const reads = (r: { asked: string[] }) => r.asked.filter((a) => a === `GET ${EPIC}/contents/versions.json?ref=${OLD_MAIN}`).length;
+    for (const draft of [true, false]) {
+      const pull = { draft };
+      // The same series, set by another parent: the message does not say so
+      const other = raises(message, { pull, oldVersions: '{ "series": "1.5", "issue": 2 }' });
+      assertRebuilt(other, await mainMoved(other), message);
+      const same = raises(message, { pull });
+      const r = await mainMoved(same);
+      assertKept(same, r);
+      assert.equal(reads(r), 1);
+      // Read for nothing else: a head on main as it is now, and one that leaves versions.json alone
+      const current = raises(message, { pull, head: { message, parents: [MAIN], tree: "0".repeat(40) } });
+      const c = await mainMoved(current);
+      assertKept(current, c);
+      assert.equal(reads(c), 0);
+      const patch = half({ pull, oldVersions: '{ "series": "1.4", "issue": 2 }' });
+      const p = await mainMoved(patch);
+      assertKept(patch, p);
+      assert.equal(reads(p), 0);
+    }
+  });
+
+  it("condition 3: builds a draft again on main before it marks it ready (#1567, #1808)", async () => {
     const gh = half({ subs: [hubSub("CLOSED")] });
     const steps: string[] = [];
     const r = await run("workflow_dispatch", { inputs: { issue: "73" } }, (req, path, body) => {
@@ -2042,14 +2139,7 @@ describe("main.ts", () => {
     assert.deepEqual(steps, ["head", "ready"]);
   });
 
-  it("builds a pull request out of draft again on main whenever main moves, as before (#1567)", async () => {
-    for (const subs of [[hubSub("CLOSED")], [hubSub("CLOSED"), { ...hubSub("OPEN"), number: 7 }]]) {
-      const gh = half({ subs, pull: { draft: false } });
-      assertRebuilt(gh, await mainMoved(gh));
-    }
-  });
-
-  it("builds a draft again when a person pushed to its branch (#1567)", async () => {
+  it("condition 5: builds a pull request again when a person pushed to its branch, draft or not (#1567, #1808)", async () => {
     const heads = {
       "a commit on top of the bot's": { message: "by hand", parents: ["2".repeat(40)], tree: "3".repeat(40) },
       "the bot's commit amended with its message": { ...built, tree: "3".repeat(40) },
@@ -2058,8 +2148,10 @@ describe("main.ts", () => {
       "an empty commit amended with its message": undefined,
     };
     for (const [what, head] of Object.entries(heads)) {
-      const gh = head ? half({ head }) : half({ subs: [hubSub("OPEN")], carried: undefined, head: { ...empty, tree: "3".repeat(40) } });
-      assertRebuilt(gh, await mainMoved(gh), head ? built.message : empty.message, what);
+      for (const pull of [{ draft: true }, { draft: false }]) {
+        const gh = head ? half({ head, pull }) : half({ subs: [hubSub("OPEN")], carried: undefined, head: { ...empty, tree: "3".repeat(40) }, pull });
+        assertRebuilt(gh, await mainMoved(gh), head ? built.message : empty.message, what);
+      }
     }
   });
 
@@ -2072,6 +2164,21 @@ describe("main.ts", () => {
     assert.match(body, /- \[ \] 4rtofl\/Gasho\.Hub#7：later/);
     assert.ok(!body.includes(before));
     assert.deepEqual((gh.posted(`${EPIC}/statuses/${NEW}`) as { state: string }[]).map((s) => s.state), ["pending"]);
+  });
+
+  it("condition 6: writes the body, the status and the labels of a pull request out of draft whose head it keeps (#1808)", async () => {
+    const statuses = (gh: ReturnType<typeof fake>) => (gh.posted(`${EPIC}/statuses/${NEW}`) as { state: string }[]).map((s) => s.state);
+    const body = (gh: ReturnType<typeof fake>) => (gh.patched("/pulls/9") as { body: string }[])[0].body;
+    const patch = half({ subs: [hubSub("CLOSED")], pull: { draft: false, body: `${MARKER}\n- [ ] 4rtofl/Gasho.Hub#5：hub` } });
+    assertKept(patch, await mainMoved(patch));
+    assert.match(body(patch), /- \[x\] 4rtofl\/Gasho\.Hub#5：hub/);
+    assert.deepEqual(statuses(patch), ["success"]);
+    // One that waits for the approval: its label too
+    const waits = half({ parents: [issue(73, ["bump:minor"], 1)], subs: [hubSub("CLOSED")], pull: { draft: false } });
+    assertKept(waits, await mainMoved(waits));
+    assert.match(body(waits), /- \[x\] 4rtofl\/Gasho\.Hub#5：hub/);
+    assert.deepEqual(statuses(waits), ["pending"]);
+    assert.deepEqual(waits.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
   });
 
   it("reads main's history once a run for all the drafts it keeps, and not when every head is on main as it is now (#1567)", async () => {
@@ -2090,6 +2197,17 @@ describe("main.ts", () => {
     assertKept(kept, r);
     assert.match(r.stdout, /parents: #73 #74 #75 \(all\)/);
     assert.equal(history(r), 1);
+    // Out of draft and raising the series: the history once, and versions.json at that commit once (#1808)
+    const raising = fake({ parents: numbers.map((n) => issue(n, ["bump:minor"], 1)), subs: [hubSub("OPEN")], pull: { draft: false }, seriesReleased: true });
+    const v = await run("workflow_dispatch", all, (req, path, body) => {
+      const n = numbers.find((n) => path.endsWith(`/epic/${n}`) || path.includes(shaOf(n)));
+      if (n && path === `${EPIC}/git/ref/heads/epic/${n}`) return { body: { object: { sha: shaOf(n) } } };
+      if (n && path === `${EPIC}/git/commits/${shaOf(n)}`) return { body: { sha: shaOf(n), tree: { sha: OLD_MOVED }, parents: [{ sha: OLD_MAIN }], message: commitMessage(issue(n), [], { from: "1.5", to: "1.6" }) } };
+      return raising.route(req, path.replaceAll(n ? shaOf(n) : NEW, NEW), body);
+    });
+    assertKept(raising, v);
+    assert.equal(history(v), 1);
+    assert.equal(v.asked.filter((a) => a.includes(`versions.json?ref=${OLD_MAIN}`)).length, 1);
     const current = half({ head: { ...built, parents: [MAIN], tree: "0".repeat(40) } });
     const c = await run("workflow_dispatch", all, current.route);
     assertKept(current, c);
@@ -2329,7 +2447,7 @@ describe("the runs that newer ones dropped (#1695)", () => {
     });
   });
 
-  it("main moved in a dropped run: the parents whose pull request is out of draft are worked out, the drafts keep their head (#1566)", async () => {
+  it("main moved in a dropped run: the parents whose pull request is out of draft are worked out, the drafts left to the next sweep (#1566)", async () => {
     const r = await run("workflow_run", ci(73), withRuns([dropped(101, "Epic main", 10, { event: "push" })], allRoute([], [74, 75], [76])), RUN_ENV);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(worked(r), [73, 76]);
