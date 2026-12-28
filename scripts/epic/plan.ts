@@ -542,9 +542,9 @@ export function prBody(
 const SAME_CONTENT =
   "中身は、main に入った sub PR と、それぞれのマージのコミットの組です。main が進んで bot が PR を作り直しても、中身が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します。";
 
-/** The same for a parent that waits for an approval (#897): the content is the sub PRs' diffs (content.ts diffKey). */
+/** The same for a parent that waits for an approval (#897): the content is the sub PRs' diffs (content.ts diffKey), and Chusai may change them (solved.ts, #1939). */
 const SAME_DIFF =
-  "中身は、sub PR ごとの差分（足した行と消した行）の組です。Chusai などが衝突せずに main を取り込んでも、sub PR が main に入っても、中身が同じなら、前のコミットへの Approve を数えます。衝突を解いて差分が変わったら、Approve し直します。";
+  "中身は、sub PR ごとの差分（足した行と消した行）の組です。Chusai などが衝突せずに main を取り込んでも、sub PR が main に入っても、中身が同じなら、前のコミットへの Approve を数えます。Approve のあとに sub PR へ push したのが Chusai だけなら、衝突を解いて差分が変わっても、前の Approve を数えます（解いたコミットは、この PR のコメントに並べます）。Chusai のほかの人や bot が push して差分が変わったら、Approve し直します。";
 
 /** What the bot does about auto-merge on its open pull request (#81, #180). */
 export type AutoMergeStep = { kind: "enable" } | { kind: "disable"; why: string } | { kind: "leave"; why: string };

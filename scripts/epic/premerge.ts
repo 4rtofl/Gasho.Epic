@@ -36,6 +36,7 @@
 import { closesIn } from "../lib/closing.ts";
 import { EPIC_APPROVED, isBot } from "../sub-pr/run.ts";
 import { CHUSAI_SKIP_LABEL, HOLD_LABEL, OWNER, classify, clip, heldRef, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
+import { isChusai } from "./solved.ts";
 
 export { EPIC_APPROVED };
 
@@ -349,7 +350,7 @@ const CHUSAI_MARKER = /<!-- chusai state=([\w-]+) head=([0-9a-f]+) main=([0-9a-f
 
 /** Whether Chusai asked a person about this head, from the pull request's comments (its login and body). */
 export function chusaiAsks(comments: { login: string; body: string }[], head: string): boolean {
-  const mine = comments.filter((c) => /^chusai(\[bot\])?$/i.test(c.login) && CHUSAI_MARKER.test(c.body));
+  const mine = comments.filter((c) => isChusai(c.login) && CHUSAI_MARKER.test(c.body));
   const last = mine.at(-1);
   if (!last) return false;
   const [, state, at] = CHUSAI_MARKER.exec(last.body)!;

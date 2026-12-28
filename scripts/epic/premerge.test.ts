@@ -287,12 +287,15 @@ describe("chusaiAsks", () => {
   const marker = (state: string, at: string) => `### Chusai\n\n<!-- chusai state=${state} head=${at} main=${"c".repeat(40)} -->`;
 
   it("is true when Chusai's last comment asks a person about this head", () => {
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", head) }], head), true);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", head) }], head), true);
   });
 
   it("is false for another head, a resolved one, someone else's comment, or none", () => {
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", "cd".repeat(20)) }], head), false);
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", head) }, { login: "chusai[bot]", body: marker("settled", head) }], head), false);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", "cd".repeat(20)) }], head), false);
+    // condition 10 (#1939): the App's name, as GraphQL gives it and as REST does; not what it was taken for before, nor another's
+    assert.equal(chusaiAsks([{ login: "chusai-bot[bot]", body: marker("needs-human", head) }], head), true);
+    for (const login of ["chusai", "chusai[bot]", "yu1sh", "not-chusai-bot"]) assert.equal(chusaiAsks([{ login, body: marker("needs-human", head) }], head), false, login);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", head) }, { login: "chusai-bot", body: marker("settled", head) }], head), false);
     assert.equal(chusaiAsks([{ login: "someone", body: marker("needs-human", head) }], head), false);
     assert.equal(chusaiAsks([], head), false);
   });

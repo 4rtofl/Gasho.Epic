@@ -67,7 +67,9 @@
 // off, and once that is mended the review is asked for again. Once approved, it stays as it is, and the body and
 // `epic-acceptance` say what each sub PR left waits for (premerge.ts heldUpBy). What it holds is the sub PRs' diffs then (content.ts diffKey), which Chusai taking main
 // in and the merge keep. A sub PR under the top of its stack that changes them does not move the submodule: the bot then
-// builds the commit again all the same, so that an approval of the one before does not count for it (#1781). Approved,
+// builds the commit again all the same, so that an approval of the one before does not count for it (#1781). When Chusai
+// alone pushed to the sub PRs that changed since the approval was counted, it still counts, and a comment on the pull
+// request lists the commits (solved.ts, #1939). Approved,
 // the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's token (SUB_PR_TOKEN;
 // scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main, from the bottom of each
 // stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
@@ -124,11 +126,13 @@ import {
   reviewKey,
   sameContent,
   withHead,
+  type ContentKeys,
   type DiffFile,
   type DiffPull,
   type DiffState,
   type HeldPull,
 } from "./content.ts";
+import { SOLVED_MARKER, approvedHeadsComment, chusaiPushes, parseApprovedHeads, solvedComment, solvedOf, type Activity, type ApprovedHead, type ApprovedHeads, type Pushes } from "./solved.ts";
 import {
   EPIC_APPROVED,
   brokenOf,
@@ -506,19 +510,51 @@ async function approval(pr: Pull, head: string, current: (commit: string) => boo
   return { approval: result, owners };
 }
 
+/** Whether a code owner's approval counts for what the sub PRs hold now, and by what (#1936, #1939). */
+interface Standing {
+  approved: boolean;
+  /** The commits whose approval counts. */
+  current: (commit: string) => boolean;
+  /** The sub PRs' heads when an approval was counted, with what Chusai solved since, for the body (solved.ts). */
+  heads: ApprovedHeads | undefined;
+}
+
 /**
- * Whether a code owner's approval stands for what the sub PRs hold now, while they are not ready (#1936): approved, main
- * taken into a sub PR runs its checks again, and the approval still counts once they pass. The body keeps no key of the
- * diffs meanwhile (content.ts headsSeen), so those of the sub PRs that moved are read here, and only when a code owner
- * approved at all. The same head with another content (a sub PR under the top one changed) is not what was approved (#1781).
+ * Every place that counts an approval of a parent that waits for one goes through here. It counts for the content the sub
+ * PRs hold now (keys, the diffs' first), as the table of the heads tells; then the heads now are kept, unless those of an
+ * approval of the same content are. Another content than was approved counts too when Chusai alone pushed to the sub PRs
+ * that changed since (#1939). Same: whether the head holds the content now; not when a sub PR changed under it (#1781).
  */
-async function approvalStands(pr: Pull, head: string, held: HeldPull[], last: DiffState | undefined): Promise<boolean> {
+async function standingOf(pr: Pull, head: string, now: ApprovedHead[], keys: string[], table: ContentKeys, same = true): Promise<Standing> {
+  const kept = parseApprovedHeads(pr.body);
+  const by = async (current: Standing["current"]) => (await approval(pr, head, current, false, true)).approval.kind === "approved";
+  const current = sameContent(same ? head : "", keys, table);
+  if (await by(current)) return { approved: true, current, heads: kept?.key === keys[0] ? kept : { key: keys[0], pulls: now } };
+  if (kept) {
+    const before = sameContent(same ? head : "", [...keys, kept.key], table);
+    const solved = (await by(before)) ? await solvedOf(kept, now, pushesOf) : undefined;
+    if (solved) return { approved: true, current: before, heads: solved };
+  }
+  return { approved: false, current, heads: kept };
+}
+
+/**
+ * The same while the sub PRs are not ready (#1936): approved, main taken into a sub PR runs its checks again, and the
+ * approval still counts once they pass. The body keeps no key of the diffs meanwhile (content.ts headsSeen), so those of
+ * the sub PRs that moved are read here, and only when a code owner approved at all.
+ */
+async function standingEarly(pr: Pull, head: string, held: HeldPull[], last: DiffState | undefined, open: OpenPull[]): Promise<Standing> {
   const { approval: any } = await approval(pr, head, () => true, false, true);
-  if (any.kind !== "approved") return false;
+  if (any.kind !== "approved") return { approved: false, current: () => false, heads: parseApprovedHeads(pr.body) };
   const diffs = await diffsOf(held, last);
-  if (last?.head === head && changedSince(last, diffs)) return false;
-  const { approval: got } = await approval(pr, head, sameContent(head, contentKeyOf(diffs), parseContentKeys(pr.body)), false, true);
-  return got.kind === "approved";
+  const same = !(last?.head === head && changedSince(last, diffs));
+  return standingOf(pr, head, headsOf(diffs, held, open), [contentKeyOf(diffs)], parseContentKeys(pr.body), same);
+}
+
+/** The sub PRs as an approval counted now sees them: the head (once merged, the one it went into main at) and the branch. */
+function headsOf(diffs: DiffPull[], held: HeldPull[], open: OpenPull[]): ApprovedHead[] {
+  const of = <T extends { repo: string; number: number }>(list: T[], d: DiffPull) => list.find((p) => p.repo === d.repo && p.number === d.number);
+  return diffs.map((d) => ({ repo: d.repo, number: d.number, ref: (d.open && of(open, d)?.headRef) || "", head: d.open ? d.sha : (of(held, d)?.head ?? ""), key: d.key }));
 }
 
 /** The sub PRs of the done sub-issues, each once, with the commit each merged as and when. */
@@ -863,6 +899,49 @@ async function diffsOf(pulls: HeldPull[], last: DiffState | undefined): Promise<
     got.push({ repo: p.repo, number: p.number, sha: p.sha, open: p.open, key: diffKey(files) });
   }
   return pulls.map((p) => got.find((g) => g.repo === p.repo && g.number === p.number) ?? kept.find((k) => k.repo === p.repo && k.number === p.number)!);
+}
+
+// ---- What Chusai solved since the approval (#1939; solved.ts) ----
+
+/**
+ * The pushes to a sub PR's branch from the head approved to the head now, when all are Chusai's: the last 100 changes of
+ * the branch, which GitHub lists after it is deleted too. A list that cannot be read counts for nothing.
+ */
+async function pushesOf(p: ApprovedHead, to: string): Promise<Pushes> {
+  const got = p.ref === "" ? { why: "Approve のときのブランチがわからない" } : await activityOf(p.repo, p.ref).then((list) => (Array.isArray(list) ? chusaiPushes(list, p.head, to) : list));
+  const name = `${OWNER}/${p.repo}#${p.number}`;
+  console.log("commits" in got ? `${name}: Chusai alone pushed since the approval (${got.commits.map((c) => c.slice(0, 7)).join(" ")})` : `${name}: the approval does not count for its new diff: ${got.why}`);
+  return got;
+}
+
+async function activityOf(repo: string, ref: string): Promise<Activity[] | { why: string }> {
+  try {
+    return await app.rest<Activity[]>("GET", `/repos/${OWNER}/${repo}/activity?ref=${encodeURIComponent(`refs/heads/${ref}`)}&per_page=100`);
+  } catch (e) {
+    if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+    return { why: `push の一覧を読めない（${e instanceof Error ? e.message.slice(0, 120) : e}）` };
+  }
+}
+
+/**
+ * Lists what Chusai solved in the bot's one comment on the pull request, written again when it changed. GitHub refusing
+ * it does not stop the run: the next one tries again.
+ */
+async function commentSolved(pr: Pull, solved: ApprovedHeads, dryRun: boolean) {
+  const body = solvedComment(solved);
+  if (!body) return;
+  if (dryRun) return console.log(`would comment on #${pr.number}:\n${body}`);
+  try {
+    const comments = await app.all<{ id: number; body?: string | null; user: { type: string } | null }>(`${REPO}/issues/${pr.number}/comments`);
+    const mine = comments.find((c) => c.user?.type === "Bot" && (c.body ?? "").startsWith(SOLVED_MARKER));
+    if (mine?.body === body) return;
+    if (mine) await app.rest("PATCH", `${REPO}/issues/comments/${mine.id}`, { body });
+    else await app.rest("POST", `${REPO}/issues/${pr.number}/comments`, { body });
+    console.log(`listed on #${pr.number} what Chusai solved since the approval`);
+  } catch (e) {
+    if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+    console.log(`::warning::#${pr.number} に Chusai が解いたコミットを並べられなかった（${e instanceof Error ? e.message.slice(0, 120) : e}）`);
+  }
 }
 
 /**
@@ -1337,13 +1416,19 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const contentKey = diffs ? contentKeyOf(diffs) : (knownKey(seen) ?? legacy);
   const accepted = diffs && !own.some((p) => p.open) ? [contentKey, legacy] : [contentKey];
   const contentKeys = headSha ? withHead(parseContentKeys(open?.body), headSha, contentKey) : parseContentKeys(open?.body);
-  const current = sameContent(headSha ?? "", accepted, contentKeys);
+  let current = sameContent(headSha ?? "", accepted, contentKeys);
+  /** The heads of the sub PRs when an approval was counted (solved.ts, #1939), for the body. */
+  let approvedHeads = pre && parseApprovedHeads(open?.body);
   // Approved with what it holds now, though its sub PRs may not be ready (#1936): what they wait for is told as such, and
   // a request for changes no longer counts. Not approved, one of them broken turns the pull request back into a draft
   const leaves = !!open && markReady({ draft: open.draft ?? false, hold: holdNow }, allReady);
-  const approvedNow =
-    !!pre && !!open && !!headSha && (!open.draft || leaves) &&
-    (ripe ? (await approval(open, headSha, current, false, true)).approval.kind === "approved" : await approvalStands(open, headSha, held, last));
+  let standing: Standing | undefined;
+  if (pre && open && headSha && (!open.draft || leaves)) {
+    standing = diffs ? await standingOf(open, headSha, headsOf(diffs, held, pre.pulls), accepted, contentKeys) : await standingEarly(open, headSha, held, last, pre.pulls);
+    if (diffs) current = standing.current;
+    approvedHeads = standing.heads;
+  }
+  const approvedNow = !!standing?.approved;
   if (pre && open && backToDraft({ draft: open.draft ?? false }, brokenOf(pre.pulls, pre.heads), approvedNow)) open = await unready(open, dryRun);
   const inOrder = approvedNow ? letIn : allReady;
   const heldUp = pre && approvedNow ? heldUpBy(subs, pre.heads, pre.required) : undefined;
@@ -1412,7 +1497,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     series,
     bump,
     {
-      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? "", chusaiText ?? ""].filter(Boolean).join("\n") || undefined,
+      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? "", approvedHeads ? approvedHeadsComment(approvedHeads) : "", chusaiText ?? ""].filter(Boolean).join("\n") || undefined,
       carry: carryText,
       shots: shots && { section: shotsSection(shots.state, shots.before) },
       premerge: pre && {
@@ -1446,6 +1531,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   await skipChusai(pr, dryRun);
   // The sub PRs on main, and of a parent that waits for an approval, the open ones it points at (not the drafts, #897)
   await assignSubPullPeople(pr, [...donePulls(subs), ...(pre?.pulls ?? []).filter((p) => !p.draft)], dryRun);
+
+  if (approvedNow && approvedHeads) await commentSolved(pr, approvedHeads, dryRun);
 
   // Out of draft once every sub-issue is on main (or ready, for a parent that waits for an approval, #897), unless held
   // (#180).
