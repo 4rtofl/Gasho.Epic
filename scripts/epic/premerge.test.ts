@@ -8,7 +8,10 @@ import { describe, it } from "node:test";
 import {
   chusaiAsks,
   checksOf,
+  goingIn,
   headsQuery,
+  heldUpBy,
+  brokenOf,
   mentionedOf,
   mentionedQuery,
   mergedGate,
@@ -205,11 +208,12 @@ describe("mergedGate", () => {
 
   it("names the sub PRs left that a person holds with the hold label (#1449)", () => {
     const heads = new Map<string, HeadState>([
-      ["Gasho.Daemon#10", { checks: [], chusai: false, hold: true }],
-      ["Gasho.Daemon#11", { checks: [], chusai: false }],
+      ["Gasho.Daemon#10", { ...green("ci"), hold: true }],
+      ["Gasho.Daemon#11", green("ci")],
     ]);
+    const subs = [open(1, [pull(10), pull(11)])];
     assert.equal(
-      mergedGate(ok, notYet, true, [pull(10), pull(11)], heads).description,
+      mergedGate(ok, notYet, true, [pull(10), pull(11)], heldUpBy(subs, heads, new Map([["Gasho.Daemon", ["ci"]]]))).description,
       "承認済み。sub PR を main に入れるのを待つ（残り：4rtofl/Gasho.Daemon#10（`hold` のラベルがある）・4rtofl/Gasho.Daemon#11）",
     );
   });
@@ -220,6 +224,61 @@ describe("mergedGate", () => {
     assert.deepEqual(mergedGate(waiting, notYet, true, [pull(10)]), waiting);
     const failed = { state: "failure" as const, description: "スクリーンショットが無い" };
     assert.deepEqual(mergedGate(failed, notYet, true, [pull(10)]), failed);
+  });
+});
+
+describe("what the sub PRs wait for (#1936)", () => {
+  const required = new Map([["Gasho.Daemon", ["ci", "lint"]]]);
+  const [a, b] = [pull(10), pull(11, "feat/10")];
+  const subs = [open(1, [a]), open(2, [b])];
+  const state = (x: Partial<HeadState>, y: Partial<HeadState> = {}) =>
+    new Map<string, HeadState>([["Gasho.Daemon#10", { ...green("ci", "lint"), ...x }], ["Gasho.Daemon#11", { ...green("ci", "lint"), ...y }]]);
+  const ready = (heads: Map<string, HeadState>, lenient = false) => {
+    const r = readinessOf(subs, stacksOf(subs), heads, required, lenient);
+    return { r, a: readiness(subs, r) };
+  };
+
+  it("a request for changes is not ready, whatever else passed, and shows beside what else is waited for", () => {
+    const one = ready(state({ changesRequested: true }));
+    assert.deepEqual(one.r.map((x) => x.kind), ["waiting", "ready"]);
+    assert.deepEqual(one.a, { state: "pending", description: "そろった sub-issue：1/2（変更依頼が残っている：4rtofl/Gasho.Daemon#10）" });
+    const both = ready(state({ checks: [] }, { changesRequested: true }));
+    assert.equal(both.a.description, "そろった sub-issue：0/2（変更依頼が残っている：4rtofl/Gasho.Daemon#11。4rtofl/Gasho.Daemon#10：必須のチェックを待つ：ci・lint）");
+    const same = ready(state({ changesRequested: true, checks: [] })).r[0];
+    assert.equal(same.kind === "waiting" && same.why, "4rtofl/Gasho.Daemon#10 に変更依頼が残っている。4rtofl/Gasho.Daemon#10：必須のチェックを待つ：ci・lint");
+  });
+
+  it("leaves the requests for changes out for one approved already (lenient), and never counts a conflict", () => {
+    assert.equal(ready(state({ changesRequested: true }), true).a.state, "success");
+    assert.equal(ready(state({ conflict: true })).a.state, "success");
+  });
+
+  it("brokenOf: a draft or a request for changes, not checks, a conflict or a head not read", () => {
+    assert.equal(brokenOf([a, b], state({ changesRequested: true })), true);
+    assert.equal(brokenOf([{ ...a, draft: true }, b], state({})), true);
+    assert.equal(brokenOf([a, b], state({ checks: [], conflict: true, chusai: true })), false);
+    assert.equal(brokenOf([a, b], new Map()), false);
+  });
+
+  it("goingIn: too long for a status, it leaves the owner out and names the sub PRs held up first", () => {
+    const left = [pull(430), pull(434), pull(821), pull(824)];
+    const why = new Map([["Gasho.Daemon#434", ["main と衝突している"]], ["Gasho.Daemon#821", ["変更依頼が残っている"]], ["Gasho.Daemon#824", ["変更依頼が残っている"]]]);
+    const { state, description } = goingIn(left, why);
+    assert.equal(state, "pending");
+    assert.equal(description, "承認済み。sub PR を main に入れるのを待つ（残り：Gasho.Daemon#434（main と衝突している）・Gasho.Daemon#821（変更依頼が残っている）・Gasho.Daemon#824（変更依頼が残っている）・Gasho.Daemon#430）");
+    assert.ok(description.length <= 140);
+    assert.match(goingIn(left.slice(0, 2), why).description, /残り：4rtofl\/Gasho\.Daemon#430・4rtofl\/Gasho\.Daemon#434（main と衝突している）/);
+  });
+
+  it("heldUpBy: every reason of each sub PR, short for the status and with the checks' names for the body", () => {
+    const heads = state({ conflict: true, changesRequested: true, checks: [{ name: "ci", state: "success" }] }, { conflict: true, checks: [{ name: "ci", state: "failure" }] });
+    assert.deepEqual([...heldUpBy(subs, heads, required)], [
+      ["Gasho.Daemon#10", ["main と衝突している", "変更依頼が残っている", "必須のチェックを待っている"]],
+      ["Gasho.Daemon#11", ["下の sub PR と衝突している", "必須のチェックが落ちた"]],
+    ]);
+    assert.deepEqual(heldUpBy(subs, heads, required, true).get("Gasho.Daemon#10")?.at(-1), "必須のチェックを待つ：lint");
+    assert.deepEqual([...heldUpBy(subs, state({}), required)], []);
+    assert.deepEqual([...heldUpBy([open(1, [{ ...a, draft: true }])], state({ chusai: true }), required)], [["Gasho.Daemon#10", ["Draft", "Chusai が人の判断を求めている"]]]);
   });
 });
 
@@ -276,6 +335,18 @@ describe("headsQuery and parseHeads", () => {
     const heads = parseHeads({ r0: { p10: node(a.head, ["hold"]), p11: node(b.head, ["docs"]) } }, [a, b]);
     assert.equal(heads.get("Gasho.Daemon#10")?.hold, true);
     assert.ok(!heads.get("Gasho.Daemon#11")?.hold);
+  });
+});
+
+describe("headsQuery and parseHeads: the reviews and the conflicts (#1936)", () => {
+  it("reads whether changes are requested on a sub PR, and whether it conflicts with its base", () => {
+    const [a, b, c] = [pull(10), pull(11), pull(12)];
+    assert.match(headsQuery([a]), /\breviewDecision\b[\s\S]*\bmergeable\b/);
+    const node = (head: string, reviewDecision: string | null, mergeable: string) => ({ headRefOid: head, reviewDecision, mergeable, commits: { nodes: [{ commit: { oid: head, statusCheckRollup: null } }] }, comments: { nodes: [] } });
+    const heads = parseHeads({ r0: { p10: node(a.head, "CHANGES_REQUESTED", "CONFLICTING"), p11: node(b.head, "APPROVED", "MERGEABLE"), p12: node(c.head, null, "UNKNOWN") } }, [a, b, c]);
+    assert.deepEqual(heads.get("Gasho.Daemon#10"), { checks: [], approved: undefined, chusai: false, changesRequested: true, conflict: true });
+    assert.deepEqual(heads.get("Gasho.Daemon#11"), { checks: [], approved: undefined, chusai: false });
+    assert.deepEqual(heads.get("Gasho.Daemon#12"), { checks: [], approved: undefined, chusai: false });
   });
 });
 
