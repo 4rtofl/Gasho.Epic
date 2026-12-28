@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment, parseApprovedState } from "./approved.ts";
+import { CHUSAI_LOGIN, parseApprovedHeads, type Activity } from "./chusai.ts";
 import { ABSORBED_STEP, MAIN_STEP } from "./dropped.ts";
 import { contentComment, contentKeyOf, diffKey, parseContentKeys, reviewKey } from "./content.ts";
 import { CHUSAI_SKIP_LABEL, HOLD_LABEL, MARKER, commitMessage } from "./plan.ts";
@@ -1593,6 +1594,11 @@ describe("main.ts", () => {
       labels: ["bump:minor"],
       /** The body cannot be written: the run fails after it moved the head. */
       bodyFails: false,
+      /** What GitHub lists of each branch of Gasho.Hub (#1939), newest first; its answer instead, when it refuses. */
+      activity: {} as Record<string, Activity[]>,
+      activityFails: undefined as Reply | undefined,
+      /** The comments on the Epic pull request (#1939). */
+      comments: [{ id: 1, body: "<!-- gasho-epic-chusai -->\na person's copy", user: { login: "yu1sh", type: "User" } }] as { id: number; body: string; user: { login: string; type: string } }[],
       commits,
       files: (number: number) => {
         const { line, under, big, merged } = w.pulls[number];
@@ -1609,9 +1615,10 @@ describe("main.ts", () => {
         w.moveMain();
         w.hub = sha(`Gasho.Hub at ${w.main}`);
       },
-      /** A push to a sub PR: a new head, and its checks run; with a line, what it changes is another. */
-      push(number: number, line?: string) {
+      /** A push to a sub PR: a new head, and its checks run; with a line, what it changes is another. By a person, or by. */
+      push(number: number, line?: string, by = "yu1sh") {
         const p = w.pulls[number];
+        (w.activity[`feat/${number}`] ??= []).unshift({ before: p.head, after: sha(`${p.head} pushed`), activity_type: "push", actor: { login: by } });
         Object.assign(p, { head: sha(`${p.head} pushed`), ci: "PENDING", approved: undefined, under: undefined, line: line ?? p.line });
       },
       pass: () => void Object.values(w.pulls).forEach((p) => (p.ci = "SUCCESS")),
@@ -1621,6 +1628,7 @@ describe("main.ts", () => {
        */
       merge(number: number) {
         w.pulls[number].merged = sha(`merge of #${number}`);
+        (w.activity[`feat/${number}`] ??= []).unshift({ before: w.pulls[number].head, after: "0".repeat(40), activity_type: "branch_deletion", actor: { login: "gasho-triage[bot]" } });
         for (const p of Object.values(w.pulls)) if (p.base === `feat/${number}`) Object.assign(p, { base: "main", under: w.pulls[number].line });
       },
       rows: () => Object.fromEntries(parseContentKeys(w.body).map((k) => [k.commit, k.key])),
@@ -1653,6 +1661,14 @@ describe("main.ts", () => {
           const files = /\/pulls\/(\d+)\/files/.exec(path);
           if (files) return { body: w.files(Number(files[1])) };
           if (path.startsWith(`${HUB_REPO}/rules/branches/feat`)) return { body: [] };
+          const branch = /\/activity\?ref=([^&]+)&per_page=100$/.exec(path);
+          if (branch) return w.activityFails ?? { body: w.activity[decodeURIComponent(branch[1]).replace("refs/heads/", "")] ?? [] };
+          if (path.startsWith(`${EPIC}/issues/9/comments`)) {
+            if (req.method === "POST") w.comments.push({ id: w.comments.length + 1, body: json.body, user: { login: "gasho-epic[bot]", type: "Bot" } });
+            return { body: w.comments };
+          }
+          const comment = w.comments.find((c) => path === `${EPIC}/issues/comments/${c.id}`);
+          if (comment && req.method === "PATCH") return (comment.body = json.body), { body: {} };
           if (path.startsWith(`${HUB_REPO}/compare/`) && path.endsWith("...1111111")) return { body: { status: "identical" } };
           const asked = all.find((p) => path === `${HUB_REPO}/commits/${p.head}/status`);
           if (asked) {
@@ -2010,6 +2026,189 @@ describe("main.ts", () => {
     assert.match(r.status!.description, /Approve を待つ/);
     w.moveMain();
     assert.equal((await w.step()).rebuilt, false, "once");
+  });
+
+  // ---- Chusai alone pushed since the approval (#1932, #1939) ----
+
+  /** The bot's comments on the Epic pull request. */
+  const botComments = (w: ReturnType<typeof stack>) => w.comments.filter((c) => c.user.type === "Bot").map((c) => c.body);
+  const commitLink = (sha: string) => `[\`${sha.slice(0, 7)}\`](https://github.com/4rtofl/Gasho.Hub/commit/${sha})`;
+
+  it("conditions 1, 2 and 8: counts the approval when Chusai alone pushed and the diff changed, lets the new heads go, and lists the commits (#1939)", async () => {
+    // The top of the stack, or one under it
+    for (const n of [8, 6]) {
+      const { w, at, key } = await approvedStack();
+      const approvedHead = w.pulls[n].head;
+      w.push(n, "solved another way", CHUSAI_LOGIN);
+      assert.match((await w.step()).status!.description, /必須のチェックを待つ：ci/);
+      w.pass();
+      const r = await w.step();
+      assert.match(r.status!.description, /^承認済み。/);
+      assert.equal(r.asked4rna, false);
+      assert.notEqual(w.head, at);
+      assert.notEqual(w.rows()[w.head], key, "it holds something else");
+      assert.deepEqual(w.free(), [6, 7, 8], "epic-approved on the head Chusai pushed too");
+      const first = w.pulls[n].head;
+      assert.equal(botComments(w).length, 1);
+      assert.ok(botComments(w)[0].includes(`- 4rtofl/Gasho.Hub#${n}：${commitLink(first)}（Approve のときの先頭は ${commitLink(approvedHead)}）`), botComments(w)[0]);
+
+      // The next run goes by the body: it reads the pushes no more, and writes nothing on the comment
+      const again = await w.step();
+      assert.match(again.status!.description, /^承認済み。/);
+      assert.ok(!again.asked.some((a) => a.includes("/activity?")));
+      assert.ok(!again.asked.some((a) => /^(POST|PATCH) .*comments/.test(a)));
+
+      // Chusai solves another conflict in it: counted from the approval on, in the same comment
+      w.push(n, "solved once more", CHUSAI_LOGIN);
+      w.pass();
+      assert.match((await w.step()).status!.description, /^承認済み。/);
+      assert.deepEqual(w.free(), [6, 7, 8]);
+      assert.equal(botComments(w).length, 1);
+      assert.ok(botComments(w)[0].includes(`${commitLink(first)}・${commitLink(w.pulls[n].head)}`));
+      assert.match(w.comments[0].body, /a person's copy/);
+    }
+  });
+
+  it("condition 1: plan says so and writes nothing (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.push(8, "solved another way", CHUSAI_LOGIN);
+    w.pass();
+    const r = await w.step(["plan", "73"]);
+    assert.match(r.stdout, /承認済み/);
+    assert.match(r.stdout, /would comment on #9/);
+    assert.deepEqual(botComments(w), []);
+  });
+
+  it("condition 3: does not count it when a person pushed (#1939)", async () => {
+    for (const n of [8, 6]) {
+      const { w } = await approvedStack();
+      w.push(n, "another line");
+      w.pass();
+      const r = await w.step();
+      assert.match(r.status!.description, /Approve を待つ/);
+      assert.equal(r.asked4rna, true);
+      assert.deepEqual(w.free(), []);
+      assert.deepEqual(botComments(w), []);
+    }
+  });
+
+  it("condition 4: does not count it when both pushed, in either order, though a person's push changed no line (#1939)", async () => {
+    for (const who of [["yu1sh", CHUSAI_LOGIN], [CHUSAI_LOGIN, "yu1sh"]]) {
+      // Seen in between, or only once both had pushed
+      for (const seen of [true, false]) {
+        const { w } = await approvedStack();
+        for (const by of who) {
+          w.push(8, by === CHUSAI_LOGIN ? "solved another way" : undefined, by);
+          w.pass();
+          if (seen) await w.step();
+        }
+        const r = await w.step();
+        assert.match(r.status!.description, /Approve を待つ/, `${who} ${seen}`);
+        assert.deepEqual(w.free(), []);
+      }
+    }
+  });
+
+  it("condition 4: nor when Chusai pushed to one sub PR and a person changed another (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.push(6, "solved another way", CHUSAI_LOGIN);
+    w.push(8, "another line");
+    w.pass();
+    assert.match((await w.step()).status!.description, /Approve を待つ/);
+    assert.deepEqual(w.free(), []);
+  });
+
+  it("condition 5: goes by who pushed, never by the commit's author (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.push(8, "another line");
+    w.commits.set(w.pulls[8].head, { message: "x", tree: TREE, parents: [], author: { name: CHUSAI_LOGIN } } as never);
+    w.pass();
+    const r = await w.step();
+    assert.match(r.status!.description, /Approve を待つ/);
+    assert.deepEqual(w.free(), []);
+    assert.ok(r.asked.some((a) => a.includes("/Gasho.Hub/activity?ref=refs%2Fheads%2Ffeat%2F8&")), "GitHub's list of the pushes");
+    assert.ok(!r.asked.some((a) => a.endsWith(`/commits/${w.pulls[8].head}`)), "the commit is not asked for");
+  });
+
+  it("condition 6: waits for an approval of what it holds when the push came before the approval was counted, whoever pushed (#1939)", async () => {
+    for (const by of [CHUSAI_LOGIN, "yu1sh"]) {
+      // Nothing was approved yet
+      const w = stack();
+      await w.step();
+      w.push(8, "another line", by);
+      w.pass();
+      assert.match((await w.step()).status!.description, /Approve を待つ/, by);
+      // 4rna-y approves the head from before the push, which the bot had not seen
+      const late = stack();
+      await late.step();
+      late.push(8, "another line", by);
+      late.pass();
+      late.approve();
+      assert.match((await late.step()).status!.description, /Approve を待つ/, by);
+      assert.deepEqual(late.free(), []);
+      // Once approved as it is, it counts from there
+      late.approve();
+      assert.match((await late.step()).status!.description, /^承認済み。/);
+      assert.equal(parseApprovedHeads(late.body)!.pulls.find((p) => p.number === 8)!.head, late.pulls[8].head);
+      late.push(8, "solved", CHUSAI_LOGIN);
+      late.pass();
+      assert.match((await late.step()).status!.description, /^承認済み。/);
+    }
+  });
+
+  it("condition 7: goes on from the approval to the merge when Chusai solves the next sub PR once the one under it is on main (#1939)", async () => {
+    const { w, at } = await approvedStack();
+    for (const [bottom, next, left] of [[6, 7, [7, 8]], [7, 8, [8]]] as const) {
+      w.merge(bottom);
+      w.push(next, `line of ${next}, solved`, CHUSAI_LOGIN);
+      await w.step();
+      w.moveHub();
+      await w.step();
+      w.pass();
+      const r = await w.step();
+      assert.match(r.status!.description, /^承認済み。/, `left: ${left}`);
+      assert.equal(r.asked4rna, false);
+      assert.deepEqual(w.free(), [...left]);
+    }
+    w.merge(8);
+    const done = await w.step();
+    assert.equal(done.status!.state, "success");
+    assert.match(done.status!.description, /@4rna-y が Approve した/);
+    assert.deepEqual(w.reviews.map((r) => r.commit_id), [at], "approved once");
+    assert.equal(botComments(w).length, 1);
+    for (const n of [7, 8]) assert.ok(botComments(w)[0].includes(`- 4rtofl/Gasho.Hub#${n}：${commitLink(w.pulls[n].head)}`));
+  });
+
+  it("condition 7: one Chusai solved that went into main before the bot read it counts too (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.push(6, "solved another way", CHUSAI_LOGIN);
+    w.pass();
+    w.merge(6);
+    assert.match((await w.step()).status!.description, /^承認済み。/);
+    assert.deepEqual(w.free(), [7, 8]);
+  });
+
+  it("does not count it when the pushes cannot be read, or do not lead back to the approved head, and does once they do (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.push(8, "solved another way", CHUSAI_LOGIN);
+    w.pass();
+    w.activityFails = { status: 403, body: { message: "Resource not accessible by integration" } };
+    assert.match((await w.step()).status!.description, /Approve を待つ/);
+    assert.deepEqual(w.free(), []);
+    w.activityFails = { body: [] };
+    assert.match((await w.step()).status!.description, /Approve を待つ/);
+    w.activityFails = undefined;
+    assert.match((await w.step()).status!.description, /^承認済み。/);
+    assert.deepEqual(w.free(), [6, 7, 8]);
+  });
+
+  it("a request for changes stands, though Chusai alone pushed (#1939)", async () => {
+    const { w } = await approvedStack();
+    w.reviews.push(review("4rna-y", "CHANGES_REQUESTED", w.head));
+    w.push(8, "solved another way", CHUSAI_LOGIN);
+    w.pass();
+    assert.match((await w.step()).status!.description, /変更を求めた/);
+    assert.deepEqual(w.free(), []);
   });
 
   // ---- A pull request that moves the same things stays on the commit of main it was built on (#1566, #1567), out of
