@@ -336,7 +336,7 @@ main が進んでも、進めるもの（submodule の from・to と、系列の
 - Approve を待つかを変えるときは、親の Issue の `bump:*` を付け替えます。`review:human` は bot が付け外しする印で、手で付け替えても変わりません
 - #1741 より前に開いた Epic の PR に残っている `review:ui-ux`・`review:auto` と、bot がほかの人に出したレビューの依頼は、bot が次に見たときに外します（[#1741](https://github.com/4rtofl/Gasho.Epic/issues/1741)）
 - 止めたいときは、PR に `hold` のラベルを付けます。bot は Draft を外さず、自動マージを有効にしません。やめるときは、PR を閉じます
-- エージェントが取りかかった親で `review:human` が付いたときは、エージェントが、Approve が付いて Epic の PR がマージされるまで見張り、止まったら利用者に知らせます（[#748](https://github.com/4rtofl/Gasho.Epic/issues/748)。決まりは各リポジトリの `AGENTS.md` の「承認を待つ Epic の PR を見張る」）
+- エージェントが取りかかった親で `review:human` が付いたときは、エージェントが、Approve が付いて Epic の PR がマージされるまで見張り、止まったら利用者に知らせます（[#748](https://github.com/4rtofl/Gasho.Epic/issues/748)。決まりは各リポジトリの `AGENTS.md` の「承認を待つ Epic の PR を見張る」）。待つのには、使えるなら `gh event listen` を使います（[#1919](https://github.com/4rtofl/Gasho.Epic/issues/1919)）
 
 承認の要る Epic の PR は、マージ前の sub PR を指して検証・レビューし、承認のあとに sub PR を main に入れてからマージします（[#897](https://github.com/4rtofl/Gasho.Epic/issues/897)）。
 
