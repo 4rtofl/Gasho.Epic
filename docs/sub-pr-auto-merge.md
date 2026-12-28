@@ -34,6 +34,7 @@ GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジト�
   - それ以外の PR：すぐ success（「Epic の PR の承認は要らない」）
   - Gasho.Epic の PR には付けません
 - success にするのは Epic の bot だけです。Epic の PR が今の中身で承認されると success に、承認が外れると pending に戻します（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
+- `epic-approved` が pending のあいだ、Epic の bot が sub PR にラベル `chusai:skip` を付け、Chusai は動きません。承認で success にするとき、bot が自分で付けたものを外し、main と衝突している sub PR に Chusai を呼びます。承認のあとに push したのが Chusai だけなら、新しい head にも success を付けます（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
 - 積んだ sub PR（base が前の sub PR のブランチのもの）にも同じステータスを付けますが、base が main になるまでは自動マージを有効にしません
 - base が既定のブランチでない PR は、GitHub が本文の `Closes #N` を Issue に結び付けないので、bot は本文の閉じるキーワード（GitHub と同じ語。同じリポジトリの `#N` と `4rtofl/<同じリポジトリ>#N`。コードの中は読まない）も読みます（[`scripts/lib/closing.ts`](../scripts/lib/closing.ts)）
 - Gasho Triage の App に Commit statuses（Read and write）の権限が無いあいだは、`epic-approved` を付けず、承認の要る Epic の sub PR は自動マージを有効にしません

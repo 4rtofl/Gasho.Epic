@@ -22,7 +22,7 @@ SPDX-License-Identifier: MPL-2.0
   - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」と同じに扱い、CODEOWNERS の人の Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼し、その人の Approve でマージされる（[Epic の PR のレビュー](epic-review.md)）
 - どの親でも、[完了の条件と試験](#sub-pr-の完了の条件と試験)がそろうまで、`epic-acceptance` は通りません。[スクリーンショット](#sub-pr-のスクリーンショット)は並べるだけで、止めません
-- 中身（sub PR ごとの差分の組）が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます。中身が変わったら Approve し直します。Changes requested を付けた人がいると、その人が Approve し直すまで通りません
+- 中身（sub PR ごとの差分の組）が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます。中身が変わったら Approve し直します。ただし、承認のあとに Chusai だけが push したなら、差分が変わっても数えます（下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」）。Changes requested を付けた人がいると、その人が Approve し直すまで通りません
 - Draft を外したあと、bot が自動マージ（squash）を有効にします。bot が人を通さずにマージするのは、`epic/` のブランチの PR だけです
 - CODEOWNERS では、Epic の PR が変えるファイル（gitlink と `versions.json`）に owner を置かず、GitHub の自動のレビューの依頼を止めています。変えるファイルが増えたら、その行も足します
 - 止めたいときは、PR に `hold` を付けます。bot は Draft を外さず、自動マージを外します。Draft に戻す・自動マージを外すだけでは、次に bot が動くと元に戻ります。やめるときは PR を閉じます
@@ -39,11 +39,15 @@ GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>
 [承認の要る Epic](sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved) の sub PR は、承認まで main に入りません。そこで Epic の PR は、マージ前の sub PR を指して検証・レビューし、承認のあとに sub PR を main に入れてからマージします（[`scripts/epic/premerge.ts`](../scripts/epic/premerge.ts)）。
 
 1. **作業中**：submodule はマージ前の sub PR の head を指します。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。積まずに base が main の sub PR が 2 つ以上あると、本文に「積んでください」と出して待ちます。Draft の sub PR は指しません
-2. **そろった**：すべての sub-issue が、main に入ったか、マージ前の sub PR がそろう（Draft でない・積みが正しい・`epic-approved` のほかの必須のチェックが通った・Chusai が人の判断を求めていない）と、bot が Draft を外してレビューに進みます。待っているものは、本文のチェックリストに出ます
-3. **承認された**：今の中身に Approve が付くと、bot が sub PR の `epic-approved` を success にし、sub PR は自動マージで積みの下から順に main に入ります。`hold` のラベルがある sub PR は、success になっても、`hold` を外すまで main に入りません（[sub PR の自動マージ](sub-pr-auto-merge.md)）。待っているあいだ、`epic-acceptance` の説明に、`hold` のある sub PR を出します
+2. **そろった**：すべての sub-issue が、main に入ったか、マージ前の sub PR がそろう（Draft でない・積みが正しい・`epic-approved` のほかの必須のチェックが通った・Chusai が人の判断を求めていない・変更依頼が残っていない）と、bot が Draft を外してレビューに進みます。main との衝突は、承認のあとに Chusai が解くので、条件にしません。待っているものは、本文のチェックリストと `epic-acceptance` に出ます。頼んだあとも見続け、Approve の前に sub PR が Draft に戻るか変更依頼が付くと、Epic の PR を Draft に戻し、直るとまた頼みます
+3. **承認された**：今の中身に Approve が付くと、bot が sub PR の `epic-approved` を success にし、sub PR は自動マージで積みの下から順に main に入ります。main と衝突した sub PR は、Chusai が解いてから入ります（下の「承認のあとの衝突」）。`hold` のラベルがある sub PR は、success になっても、`hold` を外すまで main に入りません（[sub PR の自動マージ](sub-pr-auto-merge.md)）。待っているあいだ、本文と `epic-acceptance` の説明に、sub PR ごとの理由（`hold` がある・main と衝突している・変更依頼が残っている・必須のチェックを待っている）を出します
 4. **すべて main に入った**：bot が submodule を main のマージのコミットに進めます。中身が同じなので Approve を数え、マージされます
 
-- 中身のキーは、sub PR ごとの差分の足した行と消した行です（[`scripts/epic/content.ts`](../scripts/epic/content.ts)）。Chusai が衝突せずに main を取り込んだだけなら変わりません
+- 中身のキーは、sub PR ごとの差分の足した行と消した行です（[`scripts/epic/content.ts`](../scripts/epic/content.ts)）。衝突せずに main を取り込んだだけなら変わりません
+- 承認のあとに push したのが Chusai だけなら、差分が変わっても、前の Approve を数えます（[#1932](https://github.com/4rtofl/Gasho.Epic/issues/1932)）。bot は、承認が数えられた時点の sub PR ごとの先頭を本文の隠しコメントに残し、差分のキーが変わると、そのあとブランチに push した主を GitHub から読みます。コミットの作り手の名前は偽れるので、見分けに使いません。ほかの主の push が 1 つでもあれば、Approve し直しです。承認より前の push で変わったときは、push した主が誰でも、今の中身への Approve を待ちます
+- 承認のあとの衝突：承認を待つあいだ、bot は sub PR にラベル `chusai:skip` を付けて Chusai を止めます。承認されると、自分が付けたラベルを外し（人が付けたものは残す）、main と衝突している、base が main の sub PR に Chusai を呼びます。積んだ上の sub PR と、承認のあとに main が進んで生まれた衝突は、各リポジトリの `chusai.yml` が動かします。Epic の PR に `hold` があるあいだは呼びません
+- Chusai が衝突を解くと、bot は Epic の PR のコメントに、その sub PR と解いたコミットを並べます。Approve した差分と main に入る差分の違いを、あとから読めるようにするためです
+- Chusai が直せないときは、sub PR に Request changes が付きます。担当が直して push すると、Approve し直しになります。衝突が無くなると、Chusai が次に動いたときに Request changes を取り下げます
 - 承認が外れたとき（中身が変わった、Request changes、`hold`）は、bot が sub PR の `epic-approved` を pending に戻します
 - sub PR を main に入れるトークン（`SUB_PR_TOKEN`）が作れない・書き込みが断られたときは、本文の「マージ」の節と `epic-acceptance` に、何を待っているかを出して待ちます
 - 承認の要らない Epic（`bump:patch`）は、sub PR が main に入ってから進めます。開いた sub PR が `.ael/` の下を変えるときだけは、承認の要る Epic と同じに、マージ前の sub PR を指して CODEOWNERS の人の Approve を待ちます（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot は、`bump:patch` の親の開いた sub PR の変えたファイルを、動くたびに読みます。承認で `epic-approved` を success にし、承認が外れると pending に戻すのは、`.ael/` を変える sub PR だけです。同じ親のほかの sub PR は、sub PR の bot がすぐ success を付け、チェックが通ると main に入ります。`.ael/` を変える sub PR がすべて main に入ると、親は `bump:patch` の扱いに戻り、マージされます

@@ -19,7 +19,7 @@ SPDX-License-Identifier: MPL-2.0
 | main の macOS の確かめの見張り（落ちたら Discord に知らせる） | [`macos-main.yml`](../.github/workflows/macos-main.yml) | なし（`GITHUB_TOKEN`） | `STAGING_DISCORD_WEBHOOK_URL` |
 | ステータス `epic-acceptance` | [`epic.yml`](../.github/workflows/epic.yml) の `epic` と `other-pull-request` | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | `stable.json` の確かめ（必須のチェック `scripts` の中。読むだけ。重い手順を省く PR では動かない） | [`ci.yml`](../.github/workflows/ci.yml) の `scripts` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
-| PR に main を取り込み、衝突を直す（Chusai。`epic/` のブランチの PR は扱わない） | [`chusai.yml`](../.github/workflows/chusai.yml)（[4rtofl/Chusai](https://github.com/4rtofl/Chusai) を呼ぶ。検証のコマンドは [`.github/chusai.json`](../.github/chusai.json)） | chusai-bot | `CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`（Org のもの） |
+| Draft でなく、main と衝突した PR に main を取り込み、衝突を解く（Chusai。`epic/` のブランチの PR と、承認を待つ sub PR は扱わない） | [`chusai.yml`](../.github/workflows/chusai.yml)（[4rtofl/Chusai](https://github.com/4rtofl/Chusai) を呼ぶ。検証のコマンドは [`.github/chusai.json`](../.github/chusai.json)） | chusai-bot | `CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`（Org のもの） |
 
 - GitHub の API は、なるべく App のトークンで呼びます。`GITHUB_TOKEN` の上限は、このリポジトリのすべてのワークフローで分け合うためです
 - ステータスを書く所は Commit statuses の権限がある Gasho Triage に、読むだけの所は Gasho Epic にします。トークンは、要る権限とリポジトリだけに絞ります
