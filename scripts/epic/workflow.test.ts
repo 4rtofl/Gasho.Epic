@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ABSORBED_STEP, MAIN_STEP, SWEPT_STEP, knownRepos, parseRunName, type Target } from "./dropped.ts";
+import { CHUSAI_WORKFLOW } from "./chusai.ts";
 import { scopeOf } from "./plan.ts";
 
 const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -81,7 +82,7 @@ describe("what dropped.ts reads of a run (#1695)", () => {
     }
   });
   it("the job may read the runs, with a token of its own, and still runs one at a time", () => {
-    assert.match(job, /^      actions: read/m);
+    assert.match(job, /^      actions: write/m); // write reads too; it starts chusai-approved.yml (#1938)
     assert.match(job, /^          RUNS_TOKEN: \$\{\{ github\.token \}\}/m);
     assert.match(job, /concurrency:\n      group: epic\n      cancel-in-progress: false\n/);
   });
@@ -126,5 +127,30 @@ describe("the labels of an issue that start the job epic", () => {
       for (const name of ["bump:patch", "site"]) assert.equal(starts(action, name), true, `${action} ${name}`);
       for (const name of ["beta", "board"]) assert.equal(starts(action, name), false, `${action} ${name}`);
     }
+  });
+});
+
+describe("the workflow that calls Chusai after the approval (#1938)", () => {
+  const path = `.github/workflows/${CHUSAI_WORKFLOW}`;
+  const own = file(".github/workflows/chusai.yml");
+  const setting = (text: string, name: string) => new RegExp(`^ +${name}: (.+)$`, "m").exec(text)?.[1];
+
+  it("condition 4: hands the repository and the number to Chusai, with the model and the gateway of chusai.yml", () => {
+    const text = file(path);
+    assert.match(text, /^on:\n  workflow_dispatch:\n    inputs:\n/m);
+    for (const input of ["repository", "pull-request"]) assert.match(text, new RegExp(`^      ${input}:\\n        description: .+\\n        required: true\\n`, "m"));
+    assert.match(text, /^      repository: \$\{\{ inputs\.repository \}\}$/m);
+    assert.match(text, /^      pull-request: \$\{\{ fromJSON\(inputs\.pull-request\) \}\}$/m);
+    for (const name of ["uses", "model", "anthropic-base-url", "anthropic-api-key", "app-id", "app-private-key"]) {
+      assert.ok(setting(own, name), name);
+      assert.equal(setting(text, name), setting(own, name), name);
+    }
+  });
+  it("condition 7: is a file of its own: epic.yml does not name Chusai's workflow, and hands main.ts the token to start this one", () => {
+    assert.doesNotMatch(yaml, /uses: 4rtofl\/Chusai/);
+    assert.match(yaml, /^          CHUSAI_TOKEN: \$\{\{ github\.token \}\}/m);
+  });
+  it("does not run two at a time for one pull request, nor stop the one that runs", () => {
+    assert.match(file(path), /concurrency:\n  group: chusai-approved-\$\{\{ inputs\.repository \}\}-\$\{\{ inputs\.pull-request \}\}\n  cancel-in-progress: false\n/);
   });
 });

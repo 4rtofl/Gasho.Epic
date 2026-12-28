@@ -82,6 +82,9 @@
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
 // the description of `epic-acceptance` (approved.ts, #1049): scripts/notify/ tells Discord of one stalled an hour.
+// While the approval does not count, the bot keeps the label chusai:skip on those sub PRs, so that Chusai leaves them
+// alone; once it does, it takes its labels off and starts chusai-approved.yml for the ones on main that conflict (chusai.ts,
+// #1938).
 // A bump:patch parent whose open sub PR changes `.ael/` (AEL, #1200, #1202:
 // scripts/lib/epic-approval.ts changesAel) goes the same way: the sub PR bot holds that sub PR (`epic-approved`
 // pending), and the bot points at the open sub PRs' heads, waits for a code owner's approval of what it holds
@@ -108,9 +111,10 @@
 // token, #965, or the workflow's GITHUB_TOKEN while that cannot be made; not for plan), STATUS_TOKEN_NAME (which of them,
 // for the usage in the summary; GITHUB_TOKEN when missing), RUNS_TOKEN (the workflow's GITHUB_TOKEN with actions: read,
 // for the dropped runs, #1695; missing, they are not looked at), GITHUB_RUN_ID and GITHUB_RUN_NUMBER (this run),
-// EPIC_ABSORB_MS (instead of ABSORB_MS, for the tests), SUB_PR_TOKEN (the Gasho
+// CHUSAI_TOKEN (the workflow's GITHUB_TOKEN with actions: write, to start chusai-approved.yml, #1938; missing, Chusai is
+// not called), EPIC_ABSORB_MS (instead of ABSORB_MS, for the tests), SUB_PR_TOKEN (the Gasho
 // Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
-// `epic-approved`; missing, the bot does not touch the sub PRs and says so), GITHUB_OUTPUT (where `absorbed`, `swept`
+// `epic-approved` and chusai:skip; missing, the bot does not touch the sub PRs and says so), GITHUB_OUTPUT (where `absorbed`, `swept`
 // and `notify` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -177,6 +181,7 @@ import {
   type OwnPull,
   type Range,
 } from "./carry.ts";
+import { CHUSAI_WORKFLOW, callStep, chusaiComment, parseChusaiState, same, skipSteps, type ChusaiState, type Released } from "./chusai.ts";
 import { approvedComment, approvedStateOf, parseApprovedState } from "./approved.ts";
 import { FORMER_LABELS, formerReviewer, hadUiUx } from "./former.ts";
 import { SWEEP_MS, knownRepos, readDropped, rotate, type Dropped } from "./dropped.ts";
@@ -250,6 +255,9 @@ const statuses = () => (statusClient ??= github(env("STATUS_TOKEN")));
 let runsClient: GitHub | undefined;
 const runsApi = () => (process.env.RUNS_TOKEN ? (runsClient ??= github(process.env.RUNS_TOKEN)) : undefined);
 const REPO = `/repos/${OWNER}/${EPIC}`;
+// The token that starts chusai-approved.yml (#1938): GITHUB_TOKEN too, for the same reason.
+let chusaiClient: GitHub | undefined;
+const chusaiApi = () => (process.env.CHUSAI_TOKEN ? (chusaiClient ??= github(process.env.CHUSAI_TOKEN)) : undefined);
 // The token for the sub PRs' `epic-approved` and their auto-merge (#897): the Gasho Triage App's, whose auto-merge the sub
 // PR bot knows as its own (scripts/sub-pr). Missing: the bot leaves the sub PRs alone, and the body says why.
 let subPrClient: GitHub | undefined;
@@ -1004,6 +1012,79 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
   return blocked;
 }
 
+// ---- Chusai on the sub PRs, before and after the approval (#1938; chusai.ts) ----
+
+/** As CHUSAI_SKIP_LABEL, for the sub PRs' repositories. */
+const SUB_PR_SKIP_LABEL = { ...CHUSAI_SKIP_LABEL, description: "Chusai がこの PR に main を取り込まない（bot は、Epic の PR の承認まで付ける。Gasho.Epic#1938）" };
+
+/** The repositories this run made sure have SUB_PR_SKIP_LABEL. */
+const skipLabelIn = new Set<string>();
+/** Puts chusai:skip on a sub PR, or takes it off. False when GitHub refuses: that stops nothing, the next run tries again. */
+async function setSkip(p: OpenPull, to: "on" | "off", dryRun: boolean): Promise<boolean> {
+  const { name } = SUB_PR_SKIP_LABEL;
+  const what = `${OWNER}/${p.repo}#${p.number}`;
+  if (dryRun) return console.log(to === "on" ? `would label ${what} ${name}` : `would take ${name} off ${what}`), true;
+  const api = subPrApi();
+  if (!api) return console.log(`no SUB_PR_TOKEN to ${to === "on" ? `label ${what} ${name}` : `take ${name} off ${what}`}`), false;
+  const repo = `/repos/${OWNER}/${p.repo}`;
+  try {
+    if (to === "on") {
+      if (!skipLabelIn.has(p.repo)) {
+        await api.rest("POST", `${repo}/labels`, SUB_PR_SKIP_LABEL).catch((e) => {
+          if (!isStatus(e, 422)) throw e; // it has the label
+        });
+        skipLabelIn.add(p.repo);
+      }
+      await api.rest("POST", `${repo}/issues/${p.number}/labels`, { labels: [name] });
+    } else {
+      await api.rest("DELETE", `${repo}/issues/${p.number}/labels/${encodeURIComponent(name)}`).catch((e) => {
+        if (!isStatus(e, 404)) throw e; // taken off meanwhile
+      });
+    }
+    console.log(to === "on" ? `labeled ${what} ${name}` : `took ${name} off ${what}`);
+    return true;
+  } catch (e) {
+    if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
+    console.log(`::warning::could not ${to === "on" ? `label ${what} ${name}` : `take ${name} off ${what}`} (${e instanceof Error ? e.message.slice(0, 120) : e})`);
+    return false;
+  }
+}
+
+/** Starts chusai-approved.yml for a sub PR. Whatever goes wrong only warns, the rate limit too: the bot goes on without Chusai. */
+async function callChusai(p: OpenPull, dryRun: boolean): Promise<boolean> {
+  const what = `${OWNER}/${p.repo}#${p.number}`;
+  if (dryRun) return console.log(`would call Chusai on ${what}: it conflicts with ${p.base}`), true;
+  const api = chusaiApi();
+  if (!api) return console.log(`no CHUSAI_TOKEN to call Chusai on ${what}`), false;
+  try {
+    await api.rest("POST", `${REPO}/actions/workflows/${CHUSAI_WORKFLOW}/dispatches`, { ref: "main", inputs: { repository: `${OWNER}/${p.repo}`, "pull-request": String(p.number) } });
+    console.log(`called Chusai on ${what}: it conflicts with ${p.base}`);
+    return true;
+  } catch (e) {
+    console.log(`::warning::${what} に Chusai を呼べなかった。次の実行でまた呼ぶ（${String(e instanceof Error ? e.message : e).replace(/\s+/g, " ").slice(0, 200)}）`);
+    return false;
+  }
+}
+
+/**
+ * Keeps chusai:skip on the sub PRs that wait for the approval (waiting) and off the others, and calls Chusai on those the
+ * approval counts for (released) that conflict with main. What the body keeps of it.
+ */
+async function settleChusai(subs: SubIssue[], o: { waiting: OpenPull[]; released: OpenPull[]; others: OpenPull[]; heads: Map<string, HeadState> }, was: ChusaiState, dryRun: boolean): Promise<ChusaiState> {
+  const pulls = [...o.waiting, ...o.released, ...o.others];
+  const heads = new Map(o.heads);
+  for (const { p, to } of skipSteps(pulls, heads, (p) => o.waiting.includes(p))) {
+    const k = `${p.repo}#${p.number}`;
+    if (await setSkip(p, to, dryRun)) heads.set(k, { ...heads.get(k)!, skip: to === "on" ? "bot" : undefined });
+  }
+  const released: Released[] = [];
+  for (const p of o.released) {
+    const step = callStep(p, heads.get(`${p.repo}#${p.number}`), subs.find((s) => s.repo === p.repo)?.defaultBranch ?? "main", was.released.find((w) => same(w, p)));
+    released.push({ repo: p.repo, number: p.number, looked: step === "done" || (step === "call" && (await callChusai(p, dryRun))) });
+  }
+  return { skip: pulls.filter((p) => heads.get(`${p.repo}#${p.number}`)?.skip === "bot"), released };
+}
+
 // ---- The screenshots of the sub PRs (#811; shots.ts) ----
 
 /** `plan N --shots-since=<ISO time>`: when the rule came in, for a look before it is on main. */
@@ -1220,9 +1301,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const waits = approvalNeeded({ labels });
   let pre: Premerge | undefined;
   let ael: OpenPull[] = [];
+  // The open sub PRs of a parent that waits for nothing, for the chusai:skip left on them (#1938)
+  let freed: OpenPull[] = [];
+  const chusaiWas = parseChusaiState(open?.body);
   if (waits) pre = await premergeOf(subs);
   else {
     const open = await openSubPullsOf(subs);
+    freed = open;
     ael = open.length > 0 ? await aelPullsOf(open) : [];
     if (ael.length > 0) {
       pre = await premergeOf(subs, open);
@@ -1402,6 +1487,8 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   };
   // Approved with what it holds now: when the bot first saw it, and why it has not merged yet (approved.ts, #1049)
   let approvedText: string | undefined;
+  // The sub PRs held back until the approval: Gasho.Epic's own are not (scripts/sub-pr gateOf)
+  const heldBack = pre ? (waits ? pre.pulls : ael).filter((p) => p.repo !== EPIC) : [];
   if (pre && open && headSha) {
     let g: Acceptance = inOrder;
     if (need && inOrder.state === "success") {
@@ -1417,6 +1504,13 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     approvedText = kept && approvedComment(kept);
   }
 
+  // Before the approval Chusai leaves the sub PRs alone; once it counts, it is called on those that conflict (#1938). By
+  // approvedNow, not by release.approved, which goes back while a sub PR's checks run again
+  const counts = approvedNow && !holdNow;
+  const others = (pre ? pre.pulls : freed.filter((p) => chusaiWas.skip.some((s) => same(s, p)))).filter((p) => !heldBack.includes(p));
+  const chusaiHeads = pre?.heads ?? (others.length > 0 ? parseHeads(await app.graphql<any>(headsQuery(others)), others) : new Map<string, HeadState>());
+  const chusaiText = chusaiComment(await settleChusai(subs, { waiting: counts ? [] : heldBack, released: counts ? heldBack : [], others, heads: chusaiHeads }, chusaiWas, dryRun));
+
   const title = prTitle(parent);
   const carryText = carry && {
     section: changes.length > 0 ? carrySection(carry, revertSection(reverts)) : carryComment(carry),
@@ -1431,7 +1525,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     series,
     bump,
     {
-      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? "", approvedHeads ? approvedHeadsComment(approvedHeads) : ""].filter(Boolean).join("\n") || undefined,
+      content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? "", approvedHeads ? approvedHeadsComment(approvedHeads) : "", chusaiText ?? ""].filter(Boolean).join("\n") || undefined,
       carry: carryText,
       shots: shots && { section: shotsSection(shots.state, shots.before) },
       premerge: pre && {

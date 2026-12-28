@@ -24,6 +24,7 @@ type Reply = { status?: number; headers?: Record<string, string>; body?: unknown
 type Route = (req: IncomingMessage, path: string, body: string) => Reply | undefined;
 
 const EPIC = "/repos/4rtofl/Gasho.Epic";
+const CHUSAI_DISPATCH = `${EPIC}/actions/workflows/chusai-approved.yml/dispatches`;
 const LIMIT = { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "4321", "x-ratelimit-reset": "1796634000", "x-ratelimit-resource": "core" };
 const issue = (
   number: number,
@@ -292,6 +293,9 @@ function fake(o: {
     }
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/rules/branches/main?")) return o.premerge?.rules ?? { body: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }, { context: "epic-approved" }] } }] };
     if (/^\/repos\/4rtofl\/Gasho\.Hub\/statuses\/[0-9a-f]{40}$/.test(path)) return { body: {} };
+    // The labels of the sub PRs, and the workflow that calls Chusai (#1938)
+    if (path === "/repos/4rtofl/Gasho.Hub/labels" || /^\/repos\/4rtofl\/Gasho\.Hub\/issues\/\d+\/labels/.test(path)) return { body: [] };
+    if (path === CHUSAI_DISPATCH) return { status: 204 };
     if (path === `${EPIC}/commits?sha=${MAIN}&path=Gasho.Hub&per_page=100`) {
       const message = "submodule を更新する: Gasho.Hub（#232） (#233)\n\n- Gasho.Hub: aaaaaaa → 1111111（4rtofl/Gasho.Hub#6）\n";
       return { body: [{ sha: "c".repeat(40), commit: { message, committer: { date: "2026-12-09T00:05:00Z" } } }] };
@@ -1352,14 +1356,23 @@ describe("main.ts", () => {
   /** An open sub-issue of Gasho.Hub with the open pull requests that close it. */
   const hubOpen = (prs: ReturnType<typeof openPull>[], number = 5) => ({ ...hubSub("OPEN"), number, closedByPullRequestsReferences: { nodes: prs } });
   /** The heads query's answer: each sub PR's checks (`ci`), epic-approved, Chusai's comment, its reviews and its conflict. */
-  const heads = (prs: { number: number; head: string; ci?: string; approved?: { state: string; description: string }; chusai?: boolean; changes?: boolean; conflict?: boolean }[]) => ({
+  const heads = (prs: { number: number; head: string; ci?: string; approved?: { state: string; description: string }; chusai?: boolean; changes?: boolean; stuck?: "failed" | "needs-human"; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string }[]) => ({
     r0: Object.fromEntries(
       prs.map((p) => [
         `p${p.number}`,
         {
           headRefOid: p.head,
-          reviewDecision: p.changes ? "CHANGES_REQUESTED" : null,
-          mergeable: p.conflict ? "CONFLICTING" : "MERGEABLE",
+          labels: { nodes: p.skipBy ? [{ name: CHUSAI_SKIP_LABEL.name }] : [] },
+          labeled: { nodes: p.skipBy ? [{ actor: { __typename: p.skipBy === "gasho-triage" ? "Bot" : "User", login: p.skipBy }, label: { name: CHUSAI_SKIP_LABEL.name } }] : [] },
+          // A person's request for changes (changes) and Chusai's (stuck, #1962)
+          reviewDecision: p.changes || p.stuck ? "CHANGES_REQUESTED" : null,
+          latestOpinionatedReviews: {
+            nodes: [
+              ...(p.changes ? [{ state: "CHANGES_REQUESTED", author: { login: "yu1sh" }, body: "直してください" }] : []),
+              ...(p.stuck ? [{ state: "CHANGES_REQUESTED", author: { login: "chusai-bot" }, body: `<!-- chusai review state=${p.stuck} head=${p.head} main=${"c".repeat(40)} -->\n### Chusai` }] : []),
+            ],
+          },
+          mergeable: p.conflict ? "CONFLICTING" : p.conflictUnknown ? "UNKNOWN" : "MERGEABLE",
           commits: {
             nodes: [
               {
@@ -1733,7 +1746,7 @@ describe("main.ts", () => {
   // ---- The approvals of a parent whose sub PRs are stacked, run after run (#1780, #1781) ----
 
   /** A sub PR of Gasho.Hub in the stack below: its files are what counts of it (content.ts diffKey). */
-  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; changes?: boolean; conflict?: boolean };
+  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; changes?: boolean; stuck?: "failed" | "needs-human"; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string };
   /**
    * Gasho.Epic with #73 (bump:minor) and its stack in Gasho.Hub (#6, #7 on it, #8 on top), whose state stays from one run
    * to the next: main, the commits and the head of epic/73, the pull request's body, the reviews, and the sub PRs'
@@ -1754,6 +1767,11 @@ describe("main.ts", () => {
       reviews: [] as ReturnType<typeof review>[],
       pulls: { 6: pr(6, 5, "main"), 7: pr(7, 15, "feat/6"), 8: pr(8, 25, "feat/7") } as Record<number, StackPull>,
       labels: ["bump:minor"],
+      /** How the workflow that calls Chusai answers, and what it was asked (#1938). */
+      dispatch: { status: 204 } as Reply,
+      calls: [] as unknown[],
+      /** The sub PRs with chusai:skip on. */
+      skipped: () => Object.entries(w.pulls).filter(([, p]) => !p.merged && p.skipBy).map(([n]) => Number(n)),
       /** The Epic pull request is a draft, its labels, and whom the bot asked for a review and has no answer of (#1936). */
       draft: false,
       on: [] as string[],
@@ -1816,7 +1834,7 @@ describe("main.ts", () => {
           subs,
           pull: { draft: w.draft, labels: w.on.map((name) => ({ name })), requested_reviewers: w.requested.map((login) => ({ login })), body: w.body, head: { sha: w.head, ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } },
           reviews: w.reviews,
-          premerge: { heads: heads(open.map((p) => ({ number: p.number, head: p.head, ci: p.ci, approved: approved(p), changes: p.changes, conflict: p.conflict }))) },
+          premerge: { heads: heads(open.map((p) => ({ number: p.number, head: p.head, ci: p.ci, approved: approved(p), changes: p.changes, stuck: p.stuck, conflict: p.conflict, conflictUnknown: p.conflictUnknown, skipBy: p.skipBy }))) },
         });
         const statuses: { state: string; description: string }[] = [];
         const from = w.head;
@@ -1826,6 +1844,19 @@ describe("main.ts", () => {
           // What the sub PR bot (scripts/sub-pr/run.ts) asks of a sub PR, and writes
           const at = all.find((p) => path === `${HUB_REPO}/statuses/${p.head}`);
           if (at && req.method === "POST") return (w.pulls[at.number].approved = json.state), { body: {} };
+          // chusai:skip on the sub PRs, and the calls of Chusai (#1938)
+          const labels = /^\/repos\/4rtofl\/Gasho\.Hub\/issues\/(\d+)\/labels/.exec(path);
+          if (labels && req.headers.authorization?.includes("triage")) {
+            if (req.method === "POST") assert.deepEqual(json, { labels: ["chusai:skip"] });
+            else assert.ok(req.method === "DELETE" && path.endsWith("/labels/chusai%3Askip"), path);
+            w.pulls[Number(labels[1])].skipBy = req.method === "POST" ? "gasho-triage" : undefined;
+            return { body: [] };
+          }
+          if (path === CHUSAI_DISPATCH) {
+            assert.match(req.headers.authorization ?? "", /actions/);
+            w.calls.push(json);
+            return w.dispatch;
+          }
           const files = /\/pulls\/(\d+)\/files/.exec(path);
           if (files) return { body: w.files(Number(files[1])) };
           if (path.startsWith(`${HUB_REPO}/rules/branches/feat`)) return { body: [] };
@@ -1878,7 +1909,7 @@ describe("main.ts", () => {
           if (path.startsWith(`${EPIC}/commits/${w.head}/statuses`)) return { body: [] };
           if (path === `${EPIC}/statuses/${w.head}`) return statuses.push(json), { body: {} };
           return gh.route(req, path.replaceAll(w.main, MAIN), body);
-        }, { SUB_PR_TOKEN: "triage" }, args);
+        }, { SUB_PR_TOKEN: "triage", CHUSAI_TOKEN: "actions" }, args);
         if (!w.bodyFails) assert.equal(r.code, 0, r.stderr);
         const asked4rna = gh.posted("/requested_reviewers").length > 0;
         const turned = gh.mutations.flatMap((m) => /markPullRequestReadyForReview|convertPullRequestToDraft/.exec(m)?.[0] ?? []);
@@ -2273,6 +2304,53 @@ describe("main.ts", () => {
       assert.match((await w.step()).status!.description, /4rtofl\/Gasho\.Hub#7（下の sub PR と衝突している）/);
     });
 
+    // Chusai failing on its own side (Gasho.GPUI#792 and #942, 2026-12-28) turned two Epic pull requests back into drafts
+    it("condition 1: Chusai's own failure on a sub PR in conflict does not hold the review back (#1962)", async () => {
+      const w = draftStack();
+      Object.assign(w.pulls[6], { stuck: "failed", conflict: true });
+      const r = await w.step();
+      assert.deepEqual([r.turned, r.asked4rna, w.draft, w.on], [[READY], true, false, ["review:human"]]);
+      assert.match(r.status!.description, /Approve を待つ/);
+      assert.doesNotMatch(w.body, /に変更依頼が残っている/);
+    });
+
+    it("condition 2: nor turns it back into a draft when it comes after the review was asked for (#1962)", async () => {
+      const w = await askedStack();
+      Object.assign(w.pulls[6], { stuck: "failed", conflict: true });
+      const r = await w.step();
+      assert.deepEqual([r.turned, w.draft, w.requested, w.on], [[], false, ["4rna-y"], ["review:human"]]);
+    });
+
+    for (const [what, o] of [
+      ["condition 3: a person's request for changes", { changes: true }],
+      ["condition 4: Chusai asking a person", { stuck: "needs-human" }],
+      ["condition 5: a person's request for changes beside Chusai's own failure", { changes: true, stuck: "failed" }],
+    ] as const) {
+      it(`${what} holds the review back, and turns it back into a draft, as before (#1962)`, async () => {
+        const w = draftStack();
+        Object.assign(w.pulls[6], o);
+        const r = await w.step();
+        assert.deepEqual([r.turned, r.asked4rna], [[], false]);
+        assert.match(r.status!.description, /変更依頼が残っている：4rtofl\/Gasho\.Hub#6/);
+        const asked = await askedStack();
+        Object.assign(asked.pulls[6], o);
+        assert.deepEqual((await asked.step()).turned, [BACK]);
+      });
+    }
+
+    it("conditions 6 and 7: once approved, it says that Chusai failed on its side, and calls Chusai on the sub PR that conflicts (#1962)", async () => {
+      const w = await askedStack();
+      Object.assign(w.pulls[6], { stuck: "failed", conflict: true });
+      await w.step();
+      assert.deepEqual(w.calls, [], "not before the approval");
+      w.approve();
+      const r = await w.step();
+      assert.match(r.status!.description, /^承認済み。.*Gasho\.Hub#6（main と衝突している、Chusai が衝突を解けなかった（Chusai の側の失敗））/);
+      assert.match(w.body, /4rtofl\/Gasho\.Hub#6（main と衝突している、Chusai が衝突を解けなかった（Chusai の側の失敗））/);
+      assert.doesNotMatch(r.status!.description, /変更依頼/);
+      assert.deepEqual(w.calls, [{ ref: "main", inputs: { repository: "4rtofl/Gasho.Hub", "pull-request": "6" } }]);
+    });
+
     it("an approval given while a sub PR waits for changes and the pull request is a draft lets no sub PR go", async () => {
       const w = draftStack();
       w.pulls[7].changes = true;
@@ -2313,6 +2391,174 @@ describe("main.ts", () => {
     assert.equal(done.status!.state, "success");
     assert.match(done.status!.description, /@4rna-y が Approve した/);
     assert.deepEqual(w.reviews.map((r) => r.commit_id), [at], "approved once");
+  });
+
+  // ---- Chusai waits for the approval, and is called on the sub PRs that conflict then (#1938) ----
+
+  const call = (number: number) => ({ ref: "main", inputs: { repository: "4rtofl/Gasho.Hub", "pull-request": String(number) } });
+
+  it("condition 1: puts chusai:skip on the sub PRs that wait for the approval, a draft too, and once (#1938)", async () => {
+    const w = stack();
+    w.pulls[8].draft = true;
+    await w.step();
+    assert.deepEqual(w.skipped(), [6, 7, 8]);
+    const again = await w.step();
+    assert.ok(!again.asked.some((a) => /Gasho\.Hub\/(issues\/\d+\/)?labels/.test(a)), "on already");
+    assert.deepEqual(w.calls, []);
+  });
+
+  it("condition 1: puts none on a sub PR of a bump:patch parent that waits for nothing, and on the one that changes .ael/ (#1938)", async () => {
+    const free = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true }, files: SMALL, premerge: { heads: heads([{ number: 6, head: H }]) } });
+    assert.equal((await run("workflow_run", ciDone, free.route, { SUB_PR_TOKEN: "triage" })).code, 0);
+    assert.deepEqual(free.posted("/repos/4rtofl/Gasho.Hub/issues/6/labels"), []);
+    const ael = patchAel();
+    assert.equal((await run("workflow_run", ciDone, ael.route, { SUB_PR_TOKEN: "triage" })).code, 0);
+    assert.deepEqual(ael.posted("/repos/4rtofl/Gasho.Hub/issues/6/labels"), [{ labels: ["chusai:skip"] }]);
+  });
+
+  it("condition 2: once approved, takes it off every sub PR of the Epic, the stacked ones too (#1938)", async () => {
+    const { w } = await approvedStack();
+    assert.deepEqual(w.skipped(), []);
+  });
+
+  it("condition 2: also off a sub PR whose parent no longer waits for an approval (#1938)", async () => {
+    const w = stack();
+    await w.step();
+    assert.deepEqual(w.skipped(), [6, 7, 8]);
+    w.labels = ["bump:patch"];
+    w.pulls[7].skipBy = "a-person";
+    await w.step();
+    assert.deepEqual(w.skipped(), [7]);
+    const r = await w.step();
+    assert.equal(r.asked.filter((a) => a.includes("/labels/chusai")).length, 0, "nothing of the bot's left");
+  });
+
+  it("condition 3: leaves a chusai:skip a person put, and does not call Chusai there (#1938)", async () => {
+    const w = stack();
+    Object.assign(w.pulls[6], { skipBy: "a-person", conflict: true });
+    await w.step();
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.skipped(), [6]);
+    assert.deepEqual(w.calls, []);
+  });
+
+  it("condition 4: calls Chusai on the sub PR on main that conflicts when it is approved, once (#1938)", async () => {
+    const w = stack();
+    for (const n of [6, 7]) w.pulls[n].conflict = true; // #7 is stacked on #6: not called
+    await w.step();
+    assert.deepEqual(w.calls, []);
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.calls, [call(6)]);
+    await w.step();
+    await w.step();
+    assert.equal(w.calls.length, 1, "the same head is not called again");
+  });
+
+  it("condition 4: looks again while GitHub has not worked out whether it conflicts (#1938)", async () => {
+    const w = stack();
+    w.pulls[6].conflictUnknown = true;
+    await w.step();
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.calls, []);
+    Object.assign(w.pulls[6], { conflict: true, conflictUnknown: false });
+    await w.step();
+    assert.deepEqual(w.calls, [call(6)]);
+  });
+
+  it("condition 5: does not call Chusai when no sub PR conflicts, nor for a conflict that comes after (#1938)", async () => {
+    const { w } = await approvedStack();
+    w.pulls[6].conflict = true; // main moved: the repository's chusai.yml resolves it
+    await w.step();
+    assert.deepEqual(w.calls, []);
+  });
+
+  it("condition 6: does not call Chusai while the Epic pull request has hold, and does once it is off (#1938)", async () => {
+    const w = stack();
+    w.pulls[6].conflict = true;
+    await w.step();
+    w.on.push(HOLD_LABEL);
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.calls, []);
+    assert.deepEqual(w.skipped(), [6, 7, 8]);
+    w.on = [];
+    await w.step();
+    assert.deepEqual(w.calls, [call(6)]);
+    assert.deepEqual(w.skipped(), []);
+  });
+
+  it("condition 7: goes on to the end when the workflow that calls Chusai cannot be started, and tries again the next run (#1938)", async () => {
+    const w = stack();
+    w.pulls[6].conflict = true;
+    await w.step();
+    w.approve();
+    for (const dispatch of [{ status: 404, body: { message: "Not Found" } }, { status: 422, body: { message: "Workflow does not have 'workflow_dispatch' trigger" } }, { status: 403, body: { message: "API rate limit exceeded" }, headers: { "x-ratelimit-remaining": "0" } }]) {
+      w.dispatch = dispatch;
+      const r = await w.step();
+      assert.match(r.stdout, /::warning::[^\n]*4rtofl\/Gasho\.Hub#6[^\n]*Chusai/);
+      assert.match(r.status!.description, /^承認済み。/);
+      assert.deepEqual(w.free(), [6, 7, 8]);
+    }
+    w.dispatch = { status: 204 };
+    await w.step();
+    assert.equal(w.calls.length, 4);
+    await w.step();
+    assert.equal(w.calls.length, 4);
+  });
+
+  it("keeps chusai:skip off while the approval stands and only checks are waited for, though epic-approved is pending (#1938)", async () => {
+    const { w } = await approvedStack();
+    w.pulls[7].ci = "PENDING"; // its checks run again
+    await w.step();
+    assert.deepEqual(w.free(), []);
+    assert.deepEqual(w.skipped(), []);
+  });
+
+  it("condition 1: keeps chusai:skip off while the checks run on what Chusai pushed, and does not call it again; a person's push puts it on (#1938)", async () => {
+    const w = stack();
+    w.pulls[6].conflict = true;
+    await w.step();
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.calls, [call(6)]);
+    w.push(6, "solved by Chusai", "chusai-bot[bot]");
+    w.pulls[6].conflict = false;
+    for (let i = 0; i < 2; i++) {
+      await w.step();
+      assert.deepEqual([w.free(), w.skipped()], [[], []], "epic-approved waits for the checks, chusai:skip does not");
+    }
+    w.pass();
+    await w.step();
+    assert.deepEqual([w.free(), w.skipped(), w.calls.length], [[6, 7, 8], [], 1]);
+    w.push(6, "another line", "a-person");
+    await w.step();
+    assert.deepEqual(w.skipped(), [6, 7, 8]);
+  });
+
+  it("puts chusai:skip back on every sub PR once the approval no longer counts: a push, a request for changes (#1938)", async () => {
+    for (const undo of ["push", "changes", "changes while checks run"]) {
+      const { w } = await approvedStack();
+      if (undo === "push") w.push(8, "another line");
+      else w.reviews.push(review("4rna-y", "CHANGES_REQUESTED", w.head));
+      if (undo === "changes while checks run") w.pulls[7].ci = "PENDING";
+      await w.step();
+      assert.deepEqual(w.skipped(), [6, 7, 8], undo);
+    }
+  });
+
+  it("plan says what it would do with chusai:skip and Chusai, and writes nothing (#1938)", async () => {
+    const w = stack();
+    assert.match((await w.step(["plan", "73"])).stdout, /would label 4rtofl\/Gasho\.Hub#6 chusai:skip/);
+    w.pulls[6].conflict = true;
+    await w.step();
+    w.approve();
+    const { stdout } = await w.step(["plan", "73"]);
+    assert.match(stdout, /would take chusai:skip off 4rtofl\/Gasho\.Hub#6/);
+    assert.match(stdout, /would call Chusai on 4rtofl\/Gasho\.Hub#6/);
+    assert.deepEqual([w.skipped(), w.calls], [[6, 7, 8], []]);
   });
 
   it("condition 1: the head stays when main moves, and the approval of it counts, then and once it is built again (#1808)", async () => {
