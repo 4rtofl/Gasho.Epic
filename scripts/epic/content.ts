@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // What an Epic pull request holds, apart from its commit (#743, #745). The bot builds the pull request again on top of
-// main whenever main moves (main.ts; a draft that moves the same things stays, #1566), so the head changes even when the
+// main when main has moved on in what it moves (main.ts; it stays otherwise, #1566, #1806), so the head changes even when the
 // parent's work in it is the same: an approval of
 // the earlier commit would no longer count. The key of the content is the sub PRs that are on main and the commits they
 // merged as (reviewKey): building it again on a newer main, raising the series in versions.json too, keeps it;
@@ -70,7 +70,7 @@ export function sameContent(head: string, key: string | readonly string[], keys:
 // file, its name and status, and the lines it adds and removes, sorted (no context lines, no line numbers). Before the
 // merge it is read from the pull request's files; one that merges at the head it was read at keeps it, and another is read
 // from the squash merge commit's diff against main (knownOf, #1781). Taking main in without a conflict, or merging, keeps
-// it; resolving a conflict that changes the lines changes it.
+// it; resolving a conflict that changes the lines changes it (the approval still counts when Chusai alone did: solved.ts).
 //
 // The diffs are read only once every sub PR is ready. Until then the head keeps the key it was seen with (lastDiffs), so
 // that the commit approved does not lose it (#1781). The other way round, the head points at the top of a stack only, and

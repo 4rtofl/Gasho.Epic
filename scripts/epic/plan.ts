@@ -307,8 +307,20 @@ export interface Change {
 const short = (sha: string) => sha.slice(0, 7);
 const issueLink = (repo: string, n: number) => (repo === EPIC ? `#${n}` : `${OWNER}/${repo}#${n}`);
 
-/** The note on an open sub-issue in the checklist of a parent that waits for an approval (#897). */
-function readinessNote(r: Readiness): string | undefined {
+/** A sub PR, with why it is not in main yet when that is known (premerge.ts heldUpBy, #1936). */
+export function heldRef(p: OpenPull, heldUp: Map<string, string[]> | undefined): string {
+  const why = heldUp?.get(`${p.repo}#${p.number}`);
+  return `${OWNER}/${p.repo}#${p.number}${why ? `（${why.join("、")}）` : ""}`;
+}
+
+/**
+ * The note on an open sub-issue in the checklist of a parent that waits for an approval (#897). Approved, what holds its
+ * sub PRs up (heldUp, #1936).
+ */
+function readinessNote(r: Readiness, heldUp?: Map<string, string[]>): string | undefined {
+  if (heldUp && (r.kind === "ready" || r.kind === "waiting") && r.pulls.some((p) => heldUp.has(`${p.repo}#${p.number}`))) {
+    return `承認済み。main に入るのを待つ：${r.pulls.map((p) => heldRef(p, heldUp)).join("・")}`;
+  }
   if (r.kind === "ready") return `マージ前の ${r.pulls.map((p) => `${OWNER}/${p.repo}#${p.number}`).join("・")}。必須のチェックが通った`;
   if (r.kind === "waiting") return r.why;
   return undefined;
@@ -327,7 +339,7 @@ export function prTitle(parent: { number: number; title: string }): string {
 
 /**
  * The commit on top of main. Its text depends only on the changes, so the same state makes the same message, and names
- * everything the pull request moves: a draft's head stays while the message is the same (keptBase, #1566). With no
+ * everything the pull request moves: the head stays while the message is the same (keptBase, #1566, #1806). With no
  * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
  */
 export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
@@ -367,15 +379,17 @@ export interface Head {
 }
 
 /**
- * The commit of main the head of a draft may stay on (#1566): the one it is on, however far main has moved since, as
- * long as the pull request moves the same things. commitMessage names them all (each submodule's from and to, and the
- * series'), so the message tells. Undefined when the bot builds the head on main as it is now: out of draft, in the run
- * that marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether
- * the bot wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when
- * the commit is on main and isHead says it is what the bot writes on it.
+ * The commit of main the head of an open pull request may stay on, draft (#1566) or not (#1806): the one it is on,
+ * however far main has moved since, as long as the pull request moves the same things. The ruleset does not ask for a
+ * branch up to date with main, so it merges from there. commitMessage names all it moves (each submodule's from and to,
+ * and the series'), so the message tells. Undefined when the bot builds the head on main as it is now: in the run that
+ * marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether the bot
+ * wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when the
+ * commit is on main and isHead says it is what the bot writes on it. Nor does the message tell of the rest of
+ * versions.json: main.ts compares that for a pull request that raises the series.
  */
-export function keptBase(pr: { draft: boolean; leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
-  if (!pr?.draft || pr.leavesDraft || !head) return undefined;
+export function keptBase(pr: { leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
+  if (!pr || pr.leavesDraft || !head) return undefined;
   return head.parents.length === 1 && head.message === message ? head.parents[0] : undefined;
 }
 
@@ -410,6 +424,8 @@ export interface PremergeText {
    * for a parent that waits by its labels.
    */
   ael?: string[];
+  /** Approved with what it holds now (#1936): why each sub PR is not in main yet (premerge.ts heldUpBy). */
+  heldUp?: Map<string, string[]>;
 }
 
 /** The parts of the body that are there only for some pull requests, or only some of the time. */
@@ -451,7 +467,7 @@ export function prBody(
       "",
       "## 受け入れの条件",
       "",
-      `sub-issue のすべてに、必須のチェックが通った sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
+      `sub-issue のすべてに、必須のチェックが通り、変更依頼の残っていない sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
       "",
     );
   } else if (premerge) {
@@ -462,7 +478,7 @@ export function prBody(
       "",
       "## 受け入れの条件",
       "",
-      `sub-issue のすべてに、必須のチェックが通った sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
+      `sub-issue のすべてに、必須のチェックが通り、変更依頼の残っていない sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
       "",
     );
   } else {
@@ -473,7 +489,7 @@ export function prBody(
   for (const [i, s] of subs.entries()) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
-    const note = premerge && v.kind === "open" ? premerge.readiness[i] && readinessNote(premerge.readiness[i]) : undefined;
+    const note = premerge && v.kind === "open" ? premerge.readiness[i] && readinessNote(premerge.readiness[i], premerge.heldUp) : undefined;
     if (v.kind === "done") {
       const by = carry?.earlier.find((e) => e.repo === s.repo && e.pr === v.pr)?.by;
       lines.push(`- [x] ${link}：${s.title}（${OWNER}/${s.repo}#${v.pr} で main に入った${by ? `。#${by} で先に main の gitlink に入った` : ""}）`);
@@ -507,7 +523,7 @@ export function prBody(
   lines.push("", "## マージ", "");
   if (premerge) {
     lines.push(
-      "この PR は Draft で開き、sub-issue のすべてに必須のチェック（`epic-approved` を除く）が通った sub PR がそろうと、bot が Draft を外してレビューに進めます。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
+      "この PR は Draft で開き、sub-issue のすべてに、必須のチェック（`epic-approved` を除く）が通り、変更依頼（Request changes）の残っていない sub PR がそろうと、bot が Draft を外してレビューに進めます。Approve の前に、sub PR が Draft に戻るか変更依頼が付くと、この PR も Draft に戻し、直るとまたレビューを依頼します。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
       `承認されると、bot が${ael ? " `.ael/` を変えた" : ""} sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
     );
     if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
@@ -540,9 +556,9 @@ export function prBody(
 const SAME_CONTENT =
   "中身は、main に入った sub PR と、それぞれのマージのコミットの組です。main が進んで bot が PR を作り直しても、中身が同じなら、前のコミットへの Approve を数えます。中身が変わったら、Approve し直します。";
 
-/** The same for a parent that waits for an approval (#897): the content is the sub PRs' diffs (content.ts diffKey). */
+/** The same for a parent that waits for an approval (#897): the content is the sub PRs' diffs (content.ts diffKey), and Chusai may change them (solved.ts, #1939). */
 const SAME_DIFF =
-  "中身は、sub PR ごとの差分（足した行と消した行）の組です。Chusai などが衝突せずに main を取り込んでも、sub PR が main に入っても、中身が同じなら、前のコミットへの Approve を数えます。衝突を解いて差分が変わったら、Approve し直します。";
+  "中身は、sub PR ごとの差分（足した行と消した行）の組です。Chusai などが衝突せずに main を取り込んでも、sub PR が main に入っても、中身が同じなら、前のコミットへの Approve を数えます。Approve のあとに sub PR へ push したのが Chusai だけなら、衝突を解いて差分が変わっても、前の Approve を数えます（解いたコミットは、この PR のコメントに並べます）。Chusai のほかの人や bot が push して差分が変わったら、Approve し直します。";
 
 /** What the bot does about auto-merge on its open pull request (#81, #180). */
 export type AutoMergeStep = { kind: "enable" } | { kind: "disable"; why: string } | { kind: "leave"; why: string };
@@ -565,6 +581,13 @@ export function autoMergeStep(pr: { draft: boolean; hold?: boolean; headSha: str
 
 /** Whether the bot marks its draft ready for review (#180): every sub-issue that counts is on main, and no `hold`. */
 export const markReady = (pr: { draft: boolean; hold: boolean }, subs: Acceptance) => pr.draft && !pr.hold && subs.state === "success";
+
+/**
+ * Whether the bot turns its pull request back into a draft (#1936): it asked for the review, no approval stands, and a
+ * sub PR went back to draft or got a request for changes (premerge.ts brokenOf). With `hold` too: markReady waits for the
+ * label to go.
+ */
+export const backToDraft = (pr: { draft: boolean }, broken: boolean, approved: boolean) => !pr.draft && broken && !approved;
 
 /** The users the CODEOWNERS on main gives every file: the last rule for `*`. Teams are left out. */
 export function parseCodeowners(text: string): string[] {
@@ -663,7 +686,7 @@ export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) st
  * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from the Worker
  * infra/github-events, and from a repository's epic-notify.yml until #1800 removes it, which carries only the repository
  * and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
- * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (a draft that moves the
+ * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (one that moves the
  * same things keeps its head, keptBase). Only the
  * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also
  * picks up what the others left (a run cancelled while waiting, a run that hit the rate limit, a sub-issue linked by hand).
