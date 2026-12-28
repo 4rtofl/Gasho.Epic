@@ -29,8 +29,8 @@
 // No GitHub here: main.ts does the reading and writing. Tested in premerge.test.ts.
 
 import { closesIn } from "../lib/closing.ts";
-import { EPIC_APPROVED } from "../sub-pr/run.ts";
-import { HOLD_LABEL, OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
+import { EPIC_APPROVED, isBot } from "../sub-pr/run.ts";
+import { CHUSAI_SKIP_LABEL, HOLD_LABEL, OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
 
 export { EPIC_APPROVED };
 
@@ -57,6 +57,10 @@ export interface HeadState {
   chusai: boolean;
   /** The sub PR has the `hold` label (#1449): it stays out of main, approved or not, until a person takes the label off. */
   hold?: boolean;
+  /** Whether it conflicts with its base, as GitHub says: MERGEABLE, CONFLICTING or UNKNOWN (not worked out yet) (#1938). */
+  mergeable?: string;
+  /** It has chusai:skip on: put there by this bot, or by someone else (or not known who) (#1938). */
+  skip?: "bot" | "other";
 }
 
 /** The open sub PRs of a parent in one repository, bottom first, or why they do not hold together. */
@@ -300,7 +304,9 @@ export function headsQuery(pulls: OpenPull[]): string {
       .map(
         (p) => `p${p.number}: pullRequest(number: ${p.number}) {
         headRefOid
+        mergeable
         labels(first: 100) { nodes { name } }
+        labeled: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { actor { __typename login } label { name } } } }
         commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
           __typename
           ... on CheckRun { name status conclusion }
@@ -319,6 +325,17 @@ const runState = (status: string, conclusion: string | null): "success" | "pendi
   return ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(String(conclusion)) ? "success" : "failure";
 };
 const contextState = (state: string): "success" | "pending" | "failure" => (state === "SUCCESS" ? "success" : state === "PENDING" || state === "EXPECTED" ? "pending" : "failure");
+
+/**
+ * Who put chusai:skip on, for a pull request that has it (#1938): whoever labeled it last. The bot labels the sub PRs with
+ * the Gasho Triage App's token.
+ */
+function skipOf(node: any): HeadState["skip"] {
+  const named = (l: any) => l?.name === CHUSAI_SKIP_LABEL.name;
+  if (!((node.labels?.nodes ?? []) as any[]).some(named)) return undefined;
+  const by = ((node.labeled?.nodes ?? []) as any[]).filter((e) => named(e?.label)).at(-1)?.actor;
+  return by?.__typename === "Bot" && isBot(by.login) ? "bot" : "other";
+}
 
 /** Reads the answer to headsQuery, by `<repo>#<number>`. A head that moved since the sub-issues were read is left out. */
 export function parseHeads(data: any, pulls: OpenPull[]): Map<string, HeadState> {
@@ -339,7 +356,8 @@ export function parseHeads(data: any, pulls: OpenPull[]): Map<string, HeadState>
     }
     const comments = ((node.comments?.nodes ?? []) as any[]).map((c) => ({ login: c?.author?.login ?? "", body: c?.body ?? "" }));
     const hold = ((node.labels?.nodes ?? []) as any[]).some((l) => l?.name === HOLD_LABEL);
-    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}) });
+    const skip = skipOf(node);
+    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}), ...(node.mergeable ? { mergeable: node.mergeable } : {}), ...(skip ? { skip } : {}) });
   }
   return out;
 }
