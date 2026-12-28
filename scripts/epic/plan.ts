@@ -6,9 +6,9 @@
 // where each submodule should point, whether `epic-acceptance` passes, and what the bot writes. main.ts does the rest.
 // Tested in plan.test.ts.
 
-import { NEEDED } from "./pair.ts";
 import type { OpenPull, Readiness } from "./premerge.ts";
 import { bumpOf, needsApproval } from "../lib/epic-approval.ts";
+import { HOLD_LABEL } from "../sub-pr/plan.ts";
 
 // bumpOf and needsApproval are in scripts/lib/epic-approval.ts, with approvalNeeded, which the sub PR auto-merge reads
 // too (#896).
@@ -76,8 +76,8 @@ export function parentOfBranch(ref: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** A label on an Epic pull request that holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
-export const HOLD_LABEL = "hold";
+/** On an Epic pull request, it holds it back: the bot neither marks it ready nor turns on auto-merge (#180). */
+export { HOLD_LABEL };
 
 /**
  * Chusai (.github/workflows/chusai.yml) leaves pull requests with this label alone, its `skipLabel` (.github/chusai.json
@@ -85,6 +85,12 @@ export const HOLD_LABEL = "hold";
  * a merge Chusai pushed there would be dropped.
  */
 export const CHUSAI_SKIP_LABEL = { name: "chusai:skip", color: "c5def5", description: "Chusai がこの PR に main を取り込まない（Epic の PR は bot が作り直す。#905）" };
+
+/**
+ * On an Epic pull request that waits for the code owners' approval (#215, #1741): they, and what watches for them (the
+ * Discord messages), find it by this label. The bot puts it on once every sub-issue is on main or ready.
+ */
+export const REVIEW_LABEL = { name: "review:human", color: "d93f0b", description: "Epic の PR：CODEOWNERS の Approve で受け入れる（#215）" };
 
 /** An `[EpicGames]` parent: its sub-issues are parents in Gasho.Epic, each with an Epic pull request of its own. */
 export const isEpicGames = (parent: { title: string; labels: string[] }) => parent.labels.includes("EpicGames") || /^\[EpicGames\]/.test(parent.title);
@@ -170,6 +176,8 @@ export interface ClosingPull {
   baseRefName: string;
   mergeCommit?: string;
   mergedAt?: string;
+  /** Its head: once merged, the one that went in. */
+  head?: string;
 }
 
 /**
@@ -204,7 +212,7 @@ export interface SubIssue {
 }
 
 export type Verdict =
-  | { kind: "done"; commit: string; at: string; pr: number }
+  | { kind: "done"; commit: string; at: string; pr: number; head?: string }
   | { kind: "open" }
   | { kind: "excluded" }
   | { kind: "closed_without_merge" };
@@ -224,7 +232,7 @@ export function classify(s: SubIssue): Verdict {
   if (s.stateReason === "NOT_PLANNED") return { kind: "excluded" };
   const c = s.closer;
   const p = c?.kind === "commit" ? c.pulls?.find((p) => mergedInto(p, s.defaultBranch, c.oid)) : c;
-  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number };
+  if (p && mergedInto(p, s.defaultBranch)) return { kind: "done", commit: p.mergeCommit, at: p.mergedAt ?? s.closedAt ?? "", pr: p.number, ...(p.head ? { head: p.head } : {}) };
   return { kind: "closed_without_merge" };
 }
 
@@ -312,7 +320,7 @@ export function prTitle(parent: { number: number; title: string }): string {
 
 /**
  * The commit on top of main. Its text depends only on the changes, so the same state makes the same message, and names
- * everything the pull request moves: a draft's head stays while the message is the same (keptBase, #1566). With no
+ * everything the pull request moves: the head stays while the message is the same (keptBase, #1566, #1806). With no
  * changes the commit is empty: the pull request then shows nothing to merge, not an older state.
  */
 export function commitMessage(parent: { number: number; title: string }, changes: Change[], series?: SeriesChange): string {
@@ -352,28 +360,23 @@ export interface Head {
 }
 
 /**
- * The commit of main the head of a draft may stay on (#1566): the one it is on, however far main has moved since, as
- * long as the pull request moves the same things. commitMessage names them all (each submodule's from and to, and the
- * series'), so the message tells. Undefined when the bot builds the head on main as it is now: out of draft, in the run
- * that marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether
- * the bot wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when
- * the commit is on main and isHead says it is what the bot writes on it.
+ * The commit of main the head of an open pull request may stay on, draft (#1566) or not (#1806): the one it is on,
+ * however far main has moved since, as long as the pull request moves the same things. The ruleset does not ask for a
+ * branch up to date with main, so it merges from there. commitMessage names all it moves (each submodule's from and to,
+ * and the series'), so the message tells. Undefined when the bot builds the head on main as it is now: in the run that
+ * marks the draft ready (leavesDraft), when what it moves changed, and for a head the bot did not write. Whether the bot
+ * wrote it, the message alone does not tell (a person can amend the commit and keep it): the head stays only when the
+ * commit is on main and isHead says it is what the bot writes on it. Nor does the message tell of the rest of
+ * versions.json: main.ts compares that for a pull request that raises the series.
  */
-export function keptBase(pr: { draft: boolean; leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
-  if (!pr?.draft || pr.leavesDraft || !head) return undefined;
+export function keptBase(pr: { leavesDraft: boolean } | undefined, head: Head | undefined, message: string): string | undefined {
+  if (!pr || pr.leavesDraft || !head) return undefined;
   return head.parents.length === 1 && head.message === message ? head.parents[0] : undefined;
 }
 
 /** Whether the head is the commit the bot writes on base: that one parent, the tree and the message. */
 export const isHead = (head: Head | undefined, want: { base: string; tree: string; message: string }): boolean =>
   !!head && head.tree === want.tree && head.parents.length === 1 && head.parents[0] === want.base && head.message === want.message;
-
-/** How a bump:minor or bump:major pull request is reviewed (lane.ts): its section of the body, its lane, and whether the automatic side is on. */
-export interface LaneText {
-  section: string;
-  lane: "auto" | "human";
-  active: boolean;
-}
 
 /**
  * What the pull request carries along besides its own sub PRs (carry.ts, #239): the section under 「## submodule」,
@@ -404,7 +407,21 @@ export interface PremergeText {
   ael?: string[];
 }
 
-/** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and (lane) how it is reviewed. */
+/** The parts of the body that are there only for some pull requests, or only some of the time. */
+export interface BodyParts {
+  /** The hidden table of the heads and the keys of their content (contentComment in content.ts, #745). */
+  content?: string;
+  /** What goes into the gitlink with it (carry.ts, #239). */
+  carry?: CarryText;
+  /** The section of the sub PRs' screenshots (shots.ts, #811). */
+  shots?: { section: string };
+  /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
+  premerge?: PremergeText;
+  /** The section of the sub PRs' conditions of completion and their tests (tests-map.ts, #1107). */
+  tests?: { section: string };
+}
+
+/** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and how it is reviewed and merged. */
 export function prBody(
   parent: { number: number; title: string },
   subs: SubIssue[],
@@ -412,22 +429,9 @@ export function prBody(
   kept: { path: string; why: string }[],
   series?: SeriesChange,
   bump?: string,
-  lane?: LaneText,
-  /** A `ui-ux` parent's pull request (pair.ts, #619): NEEDED people approve it, whatever the bump:*. Its section, once every sub-issue is on main. */
-  pair?: { section?: string },
-  /** Why a `ui-ux` parent's pull request does not wait for the approvals (pairExemptNote in pair.ts, #677, #1065). */
-  pairExempt?: string,
-  /** The hidden table of the heads and the keys of their content (contentComment in content.ts, #745). */
-  content?: string,
-  /** What goes into the gitlink with it (carry.ts, #239). */
-  carry?: CarryText,
-  /** A `ui-ux` parent's section of the sub PRs' screenshots (shots.ts, #811), with the parents left out by #677 and #1065 too. */
-  shots?: { section: string },
-  /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
-  premerge?: PremergeText,
-  /** The section of the sub PRs' conditions of completion and their tests (tests-map.ts, #1107). */
-  tests?: { section: string },
+  parts: BodyParts = {},
 ): string {
+  const { content, carry, shots, premerge, tests } = parts;
   const lines = [MARKER];
   const ael = premerge?.ael?.length ? premerge.ael : undefined;
   if (ael) {
@@ -487,8 +491,6 @@ export function prBody(
     lines.push("", "## 版の系列", "");
     lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
-  if (lane) lines.push("", lane.section);
-  if (pair?.section) lines.push("", pair.section);
   if (shots) lines.push("", shots.section);
   if (tests) lines.push("", tests.section);
   lines.push("", "## マージ", "");
@@ -499,35 +501,19 @@ export function prBody(
     );
     if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
   } else lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
-  if (pairExempt) lines.push(pairExempt);
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
   // A bump:patch parent that waits for its sub PRs that change `.ael/` (#1202)
   const aelOnly = !!ael && !needsApproval(bump);
-  const since = (particle: string) => (aelOnly ? "`.ael/` を変えた sub PR があるので" : `${asBump}${particle}`);
-  if (pair) {
+  if (!needsApproval(bump) && !ael) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
+  else {
+    const why = aelOnly ? "`.ael/` を変えた sub PR があるので" : `${asBump}${bump ? " な" : ""}ので`;
     lines.push(
-      `親の Issue に \`ui-ux\` があるので、\`bump:*\` によらず、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が、親の Issue に Assign された人（Assign が無ければ立てた人）を除いた Org の人から 1 人を選び、レビューを依頼します。\`${CONTEXT}\` は、今の中身に、除いた人以外の Org の人のうち ${NEEDED} 人の Approve が付くまで通りません（依頼した人でなくても数えます）。自動マージは有効にしておくので、通るとマージします。`,
-      premerge ? SAME_DIFF : SAME_CONTENT,
-    );
-  } else if (!needsApproval(bump) && !ael) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
-  else if (!lane) {
-    lines.push(
-      `${since("ので")}、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が sub PR の差分から、自動レビュー（\`review:auto\`）か人のレビュー（\`review:human\`）かを決めて、ここに「レビューの振り分け」を出します。人のレビューなら、bot が CODEOWNERS にレビューを依頼し、\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、通るとマージします。`,
-      premerge ? SAME_DIFF : SAME_CONTENT,
-    );
-  } else if (lane.lane === "auto" && lane.active) {
-    lines.push(
-      `${since("ので")}、\`review:auto\` に振り分けました。bot が Claude で自動レビューをします。approve なら \`${CONTEXT}\` が通り、自動マージでマージします。人に回すと答えたら \`review:human\` になり、CODEOWNERS にレビューを依頼します。`,
-    );
-  } else {
-    lines.push(
-      `${since("なので")}、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
+      `${why}、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
       premerge ? SAME_DIFF : SAME_CONTENT,
     );
   }
   if (carry?.wait) lines.push(carry.wait);
   if (tests) lines.push(`完了の条件と試験の対応が足りない sub PR があると、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「完了の条件と試験」）。`);
-  if (shots) lines.push(`親の Issue に \`ui-ux\` があるので、main に入った sub PR のどれかの本文に、スクリーンショットも \`画面の変更：なし\` の行も無いと、ほかの条件がそろっても \`${CONTEXT}\` は通りません（上の「スクリーンショット」）。`);
   lines.push(`止めたいときは、この PR に \`${HOLD_LABEL}\` のラベルを付けます（Draft を外さず、自動マージも外します）。外すと、bot が次に動いたときに戻ります。`);
   lines.push(
     "",
@@ -662,9 +648,10 @@ export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) st
 /**
  * Which parents a run works out (#91). A run whose event says what changed works out only the parents it touches, so
  * that a burst of events does not use up the App's rate limit: one parent issue opened, closed or relabeled is that
- * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from a repository's epic-notify.yml,
- * which carries only the repository and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
- * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (a draft that moves the
+ * parent and the parent it hangs under; a sub-issue's notice (repository_dispatch from the Worker
+ * infra/github-events, and from a repository's epic-notify.yml until #1800 removes it, which carries only the repository
+ * and the number) is the sub-issue's parent, looked up on GitHub; CI on epic/<n> is
+ * parent n; main moving is the parents with an open pull request, which are rebuilt on the new main (one that moves the
  * same things keeps its head, keptBase). Only the
  * workflow_dispatch with no issue (the Cloudflare Worker every 10 minutes, or a person) works out every parent: it also
  * picks up what the others left (a run cancelled while waiting, a run that hit the rate limit, a sub-issue linked by hand).

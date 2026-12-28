@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# 機能を足す・変える・直す Issue。立てる人が変更の大きさと UI/UX の変更を選び、bot（scripts/triage/。AI は呼ばない）が、
-# それでラベル（bump:*・beta・ui-ux）と Issue type を付ける（#618）。sub-issue は、取りかかる人が、変更が要るリポジトリに
+# 機能を足す・変える・直す Issue。立てる人が変更の大きさを選び、bot（scripts/triage/。AI は呼ばない）が、
+# それでラベル（bump:*・beta）と Issue type を付ける（#618）。sub-issue は、取りかかる人が、変更が要るリポジトリに
 # 立てて、この Issue につなぐ。ここで聞くのは、その判断に要ることだけ。
 name: 変更の提案
 description: 機能を足す・変える・直す。どのリポジトリの変更でも、ここから始めます
@@ -12,7 +12,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。「変更の大きさ」と「UI/UX の変更」の答えで、bot がラベル（`bump:*`・`beta`・`ui-ux`）と Issue type を付けます。各リポジトリでの作業は、取りかかる人が、変更が要るリポジトリに sub-issue を立てて、この Issue につなぎます。この 2 つは必ず選びます。ほかの欄で、わからない所は「わからない」のままでかまいません。
+        Gasho の変更は、どのリポジトリのものでも、この Issue から始めます。「変更の大きさ」の答えで、bot がラベル（`bump:*`・`beta`）と Issue type を付けます。各リポジトリでの作業は、取りかかる人が、変更が要るリポジトリに sub-issue を立てて、この Issue につなぎます。「変更の大きさ」は必ず選びます。ほかの欄で、わからない所は「わからない」のままでかまいません。
   - type: textarea
     id: background
     attributes:
@@ -31,7 +31,7 @@ body:
     id: acceptance
     attributes:
       label: 終わりの条件
-      description: これが揃えば閉じてよい、という条件を箇条書きで書きます。1 つの条件を 1 つの試験で確かめられる形（「〜のとき、〜すると、〜になる」）で書きます。試験にしにくい条件（見た目、実機でしか見えない動きなど）は、そうと分かるように書き、確かめ方（スクリーンショット・検証ステージ・実機）を添えます
+      description: これが揃えば閉じてよい、という条件を箇条書きで書きます。1 つの条件を 1 つの試験で確かめられる形（「〜のとき、〜すると、〜になる」）で書きます。試験にしにくい条件（見た目、実機でしか見えない動きなど）は、そうと分かるように書き、確かめ方（スクリーンショット・モックのエージェント・実機）を添えます
       placeholder: |
         - 〜のとき、〜すると、〜になる
     validations:
@@ -60,16 +60,6 @@ body:
     validations:
       required: true
   - type: dropdown
-    id: ui
-    attributes:
-      label: UI/UX の変更
-      description: 画面の見た目や操作（Web・Mobile・GPUI）が変わるか。「あり」なら bot が `ui-ux` を付け、Epic の PR を検証ステージで触って確かめます
-      options:
-        - あり（画面の見た目や操作が変わる）
-        - なし
-    validations:
-      required: true
-  - type: dropdown
     id: repos
     attributes:
       label: 関わりそうなリポジトリ
@@ -79,7 +69,6 @@ body:
         - わからない
         - Gasho.Daemon（gasho-daemon）
         - Gasho.Hub（gasho-hub・protocol）
-        - Gasho.Web（画面・gasho-web・plugin-sdk・E2E）
         - Gasho.Mobile（iOS・Android のアプリ）
         - Gasho.GPUI（GPUI のネイティブアプリ）
         - Gasho.Plugins（プラグイン）

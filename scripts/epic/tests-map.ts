@@ -5,15 +5,14 @@
 // The conditions of completion and their tests in every sub PR's body (#1105, #1107). A sub PR writes the section
 // TESTS_HEADING (`## 完了の条件と試験`): the conditions of completion of the sub-issues it closes, numbered as they are
 // there, each with a line TEST_MARK (`試験：`, the file and the name of the test that checks it) or SKIP_MARK
-// (`試験にしない：`, why not and how it is checked instead). For every parent the bot handles (with `ui-ux` or not), the
-// bot reads the bodies of the same sub PRs as the screenshots (shots.ts: those on main, and the open ones of a parent
+// (`試験にしない：`, why not and how it is checked instead). For every parent the bot handles, the bot
+// reads the bodies of the same sub PRs as the screenshots (shots.ts: those on main, and the open ones of a parent
 // that waits for an approval) and of the sub-issues they close, and does not pass `epic-acceptance` while one of them
 // has no such section, has not as many items as its sub-issues have conditions (counted whether they are numbered or
 // marked with `-`), or has an item with neither line. The Epic pull request's body says which and what is missing, and
 // once all have them, lists each sub PR's conditions and tests in the section of the same heading, so that a reviewer
-// sees them in one place. The other conditions (the approvals, the screenshots, the review lanes) stand as they are.
-// Whether the tests named are there and check the conditions is not looked at here: the automatic review
-// (review-plan.ts) and the people do.
+// sees them in one place. The approvals stand as they are.
+// Whether the tests named are there and check the conditions is not looked at here: the people do.
 //
 // Sub PRs opened before the rule came into main do not count (so the open Epic pull requests are not stopped by it):
 // the rule came in with the first commit on main that has TESTS_FILE, and main.ts reads its date (as shots.ts's). Unlike
@@ -84,15 +83,6 @@ function topItems(lines: string[], item: RegExp): number[] {
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\S/;
 const NUMBERED = /^\s*\d{1,9}[.)]\s+(.*)$/;
-
-/**
- * A sub PR's section TESTS_HEADING as it is written, with its heading, for the automatic review (review-plan.ts);
- * undefined when it has none. Code and comments left out, as for the bot.
- */
-export function testsMapOfBody(body: string | null | undefined): string | undefined {
-  const lines = sectionLines(body, TESTS_HEADING);
-  return lines && [TESTS_HEADING, ...lines].join("\n").trimEnd() + "\n";
-}
 
 /** How many conditions of completion a sub-issue has, numbered or marked with `-`; undefined when it has no such section. */
 export function conditionsOf(body: string | null | undefined): number | undefined {
@@ -239,7 +229,7 @@ const settled = (p: TestsPull) => problemsOf(p).length === 0;
 
 // ---- What the bot keeps in the body ----
 
-/** What the bot last read: for the head and the sub PRs (key, lane.ts reviewKey), each sub PR's section. */
+/** What the bot last read: for the head and the sub PRs (key, content.ts reviewKey), each sub PR's section. */
 export interface TestsState {
   head: string;
   key: string;

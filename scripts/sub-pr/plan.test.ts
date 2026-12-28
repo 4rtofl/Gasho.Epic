@@ -31,6 +31,7 @@ const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   headSha: "a".repeat(40),
   nodeId: "PR_x",
   autoMerge: false,
+  hold: false,
   ...over,
 });
 const issue = (over: Partial<ClosingIssue> = {}): ClosingIssue => ({ repo: "4rtofl/Gasho.Hub", number: 92, parentRepo: "4rtofl/Gasho.Epic", parentNumber: 175, ...over });
@@ -113,7 +114,7 @@ describe("guarded", () => {
     for (const p of [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", "scripts/sub-pr/main.ts", "scripts/lib/github.ts", "package.json", "package-lock.json", ".github/workflows/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge-epic.yaml"]) {
       assert.equal(guarded(p), true, p);
     }
-    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "scripts/libs/x.ts", "infra/staging/package.json", "infra/release-trigger/package-lock.json", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
+    for (const p of ["scripts/sub-prs/x.ts", "scripts/epic/plan.ts", "scripts/libs/x.ts", "infra/release-trigger/package-lock.json", "x/.github/CODEOWNERS", ".github/workflows/sub-pr.yml", ".github/workflows/old/sub-pr-auto-merge.yml", ".github/workflows/sub-pr-auto-merge.yml.bak"]) {
       assert.equal(guarded(p), false, p);
     }
   });
@@ -131,6 +132,36 @@ describe("step", () => {
   });
 });
 
+describe("hold (#1449)", () => {
+  const why = "`hold` のラベルがある";
+  const on = (by: string, over: Partial<PullRequest> = {}) => pr({ hold: true, autoMerge: true, autoMergeBy: by, ...over });
+  it("leaves out a pull request with the hold label, first of the reasons", () => {
+    assert.deepEqual(elig(pr({ hold: true }), [issue()]), { ok: false, why });
+    assert.deepEqual(elig(pr({ hold: true, draft: true }), []), { ok: false, why });
+  });
+  it("does not turn auto-merge on, and turns it off whoever turned it on", () => {
+    const go = (p: PullRequest) => step(p, elig(p, [issue()]), isBot);
+    assert.deepEqual(go(pr({ hold: true })), { kind: "leave", why: `対象外：${why}` });
+    assert.deepEqual(go(on("gasho-triage")), { kind: "disable", why });
+    assert.deepEqual(go(on("4rna-y")), { kind: "disable", why });
+  });
+  it("turns off a person's auto-merge with hold when there is another reason too, and never without hold", () => {
+    const p = on("4rna-y", { baseRef: "feat/91-first" });
+    assert.deepEqual(step(p, elig(p, [issue()]), isBot), { kind: "disable", why });
+    assert.deepEqual(step(p, { ok: false, why: "閉じる Issue が 50 より多い" }, isBot), { kind: "disable", why });
+    const free = { ...p, hold: false };
+    assert.equal(step(free, elig(free, [issue()]), isBot).kind, "leave");
+  });
+  it("leaves a closed one alone", () => {
+    const p = on("4rna-y", { state: "merged" });
+    assert.equal(step(p, elig(p, [issue()]), isBot).kind, "leave");
+  });
+  it("turns auto-merge on again once hold is taken off", () => {
+    const p = pr({ hold: false });
+    assert.deepEqual(step(p, elig(p, [issue()]), isBot), { kind: "enable" });
+  });
+});
+
 describe("mergeableNow", () => {
   it("knows GitHub's refusal for a pull request that can be merged already", () => {
     assert.equal(mergeableNow(new Error("GraphQL: Pull request Pull request is in clean status")), true);
@@ -139,22 +170,22 @@ describe("mergeableNow", () => {
 });
 
 describe("gateOf (#896)", () => {
-  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels, subRepos: ["Gasho.Hub"], total: 1 }, ...over });
+  const under = (labels: string[], over: Partial<ClosingIssue> = {}) => issue({ parent: { labels }, ...over });
   it("waits on a sub PR of an Epic that waits for an approval", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])]), { kind: "wait", parents: [175] });
-    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])]), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["bump:major", "ui-ux"])]), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["ui-ux"])]), { kind: "wait", parents: [175] }, "no bump:* yet");
   });
   it("names every parent that waits, once, in order", () => {
     const g = gateOf(pr(), [under(["bump:minor"], { parentNumber: 900 }), under(["bump:major"]), under(["bump:minor"], { number: 94 }), under(["bump:patch"], { parentNumber: 10 })]);
     assert.deepEqual(g, { kind: "wait", parents: [175, 900] });
   });
-  it("is free for a sub PR of a bump:patch Epic, a ui-ux one of Gasho.GPUI alone, and a pull request that is no sub PR", () => {
+  it("is free for a sub PR of a bump:patch Epic, with ui-ux too (#1741), and a pull request that is no sub PR", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])]), { kind: "free" });
-    const gpui = pr({ headRepo: "4rtofl/Gasho.GPUI", baseRepo: "4rtofl/Gasho.GPUI" });
-    assert.deepEqual(gateOf(gpui, [issue({ repo: "4rtofl/Gasho.GPUI", parent: { labels: ["bump:patch", "ui-ux"], subRepos: ["Gasho.GPUI"], total: 1 } })]), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])]), { kind: "free" });
     assert.deepEqual(gateOf(pr(), []), { kind: "free" });
     assert.deepEqual(gateOf(pr(), [issue({ parentRepo: null, parentNumber: undefined })]), { kind: "free" });
-    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"], subRepos: [], total: 0 } })]), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [issue({ parentRepo: "4rtofl/Gasho.Hub", parentNumber: 1, parent: { labels: ["bump:minor"] } })]), { kind: "free" });
   });
   it("waits when the parent could not be read", () => {
     assert.deepEqual(gateOf(pr(), [issue()]), { kind: "wait", parents: [175] });
@@ -166,8 +197,9 @@ describe("gateOf (#896)", () => {
   });
   // #1202: a sub PR that changes .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
   const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true };
-  it("waits on a sub PR of a bump:patch Epic without ui-ux that changes .ael/ (#1202)", () => {
+  it("waits on a sub PR of a bump:patch Epic that changes .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: [], complete: false }), { kind: "wait", parents: [175] }, "files not all read");
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
   });

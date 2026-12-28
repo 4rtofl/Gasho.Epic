@@ -33,13 +33,14 @@ interface World {
   bodyIssues?: Record<number, { parent: number; labels: string[] } | "pull" | null>;
   /** The files the pull request changes (#1202): one file outside .ael/ by default. */
   files?: string[];
+  /** The pull request has the `hold` label (#1449). */
+  hold?: boolean;
 }
 
 const parentNode = (number: number, labels: string[]) => ({
   number,
   repository: { nameWithOwner: "4rtofl/Gasho.Epic" },
   labels: { nodes: labels.map((name) => ({ name })) },
-  subIssues: { totalCount: 1, nodes: [{ repository: { name: "Gasho.Hub" } }] },
 });
 
 /** A GitHub with one pull request (Gasho.Hub#7, closing Gasho.Hub#92 under Gasho.Epic#175), and what was asked of it. */
@@ -107,6 +108,7 @@ function fake(w: World) {
             changedFiles: (w.files ?? ["go/internal/x/x.go"]).length,
             body: w.body ?? null,
             headRepository: { nameWithOwner: REPO },
+            labels: { nodes: w.hold ? [{ name: "docs" }, { name: "hold" }] : [{ name: "docs" }] },
             autoMergeRequest: w.autoMergeBy ? { enabledBy: { login: w.autoMergeBy } } : null,
             closingIssuesReferences: w.unlinked
               ? { totalCount: 0, nodes: [] }
@@ -129,6 +131,13 @@ describe("review (#896)", () => {
     assert.equal(w.autoMergeBy, "gasho-triage");
     assert.ok(calls.indexOf(`POST /repos/${REPO}/statuses/${HEAD} success`) < calls.indexOf("enable"));
     assert.match(lines[1], /自動マージを有効にした/);
+  });
+  it("puts success on a sub PR of a bump:patch Epic with ui-ux that waited before #1741, and turns auto-merge on", async () => {
+    const w: World = { labels: ["bump:patch", "ui-ux"], baseRef: "main", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" }, epicPull: 180 };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION });
+    assert.ok(calls.includes("enable"));
   });
   it("puts pending on a sub PR of a bump:minor Epic, keeps auto-merge off and tells the Epic bot", async () => {
     const w: World = { labels: ["bump:minor"], baseRef: "main", epicPull: 180 };
@@ -168,7 +177,7 @@ describe("review (#896)", () => {
     assert.ok(!b.calls.includes("enable"));
   });
   it("without the token for statuses: the same, writing nothing", async () => {
-    const w: World = { labels: ["ui-ux", "bump:patch"], baseRef: "main" };
+    const w: World = { labels: ["bump:minor"], baseRef: "main" };
     const { api, calls } = fake(w);
     const { lines } = await review({ api }, REPO, 7);
     assert.ok(!calls.includes("enable"));
@@ -254,9 +263,83 @@ describe("approveSubPr (#896, for #897)", () => {
   });
 });
 
+describe("the hold label (#1449)", () => {
+  const PULL = { parent: 175, number: 180 };
+  const merged = (calls: string[]) => calls.some((c) => c === "enable" || c.endsWith("/merge"));
+  const success = `POST /repos/${REPO}/statuses/${HEAD} success`;
+
+  it("does not turn auto-merge on, and says why", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", hold: true };
+    const { api, calls } = fake(w);
+    const { lines } = await review({ api, statuses: api }, REPO, 7);
+    assert.ok(!merged(calls));
+    assert.ok(!calls.includes("disable"));
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION }, "epic-approved means what it did");
+    assert.equal(lines[1], "そのまま：対象外：`hold` のラベルがある");
+  });
+  it("turns off auto-merge that is on, the bot's and a person's, and names who turned it on", async () => {
+    for (const [by, text] of [["gasho-triage", "bot が有効にした自動マージを外した：`hold` のラベルがある"], ["4rna-y", "4rna-y が有効にした自動マージを外した：`hold` のラベルがある"]]) {
+      const w: World = { labels: ["bump:patch"], baseRef: "main", hold: true, autoMergeBy: by };
+      const { api, calls } = fake(w);
+      const { lines } = await review({ api, statuses: api }, REPO, 7);
+      assert.equal(w.autoMergeBy, undefined, by);
+      assert.ok(!merged(calls));
+      assert.equal(lines[1], text);
+      // A success of epic-approved may be the last check it waited for: auto-merge goes off first
+      assert.ok(calls.indexOf("disable") < calls.indexOf(success), calls.join(", "));
+    }
+  });
+  it("does not merge at once when the required checks passed already", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", hold: true, clean: true };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.ok(!merged(calls));
+  });
+  it("is not merged once its Epic pull request is approved: epic-approved is success, auto-merge stays off", async () => {
+    for (const clean of [false, true]) {
+      const w: World = { labels: ["bump:minor"], baseRef: "main", hold: true, clean };
+      const { api, calls } = fake(w);
+      const line = await approveSubPr(api, REPO, 7, HEAD, PULL);
+      assert.deepEqual(w.status, { state: "success", description: approvedDescription(PULL) });
+      assert.ok(!merged(calls));
+      assert.match(line, /`hold` のラベルがある/);
+    }
+  });
+  it("turns off a person's auto-merge before the approval puts epic-approved success", async () => {
+    const w: World = { labels: ["bump:minor"], baseRef: "main", hold: true, autoMergeBy: "4rna-y", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" } };
+    const { api, calls } = fake(w);
+    const line = await approveSubPr(api, REPO, 7, HEAD, PULL);
+    assert.equal(w.autoMergeBy, undefined);
+    assert.equal(w.status?.state, "success");
+    assert.ok(calls.includes("disable") && calls.indexOf("disable") < calls.indexOf(success), calls.join(", "));
+    assert.equal(calls.filter((c) => c === "disable").length, 1);
+    assert.ok(!merged(calls));
+    assert.match(line, /4rna-y が有効にした自動マージを外した/);
+  });
+  it("goes on once hold is taken off: turns auto-merge on, or merges when the checks passed, but still waits for the approval", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", hold: true, autoMergeBy: "gasho-triage" };
+    const a = fake(w);
+    await review({ api: a.api, statuses: a.api }, REPO, 7);
+    assert.equal(w.autoMergeBy, undefined);
+    w.hold = false;
+    await review({ api: a.api, statuses: a.api }, REPO, 7);
+    assert.equal(w.autoMergeBy, "gasho-triage");
+
+    const approved: World = { labels: ["bump:minor"], baseRef: "main", clean: true, status: { state: "success", description: approvedDescription(PULL) } };
+    const b = fake(approved);
+    await review({ api: b.api, statuses: b.api }, REPO, 7);
+    assert.ok(b.calls.includes(`PUT /repos/${REPO}/pulls/7/merge`));
+
+    const waits: World = { labels: ["bump:minor"], baseRef: "main", status: { state: "pending", description: "x" } };
+    const c = fake(waits);
+    await review({ api: c.api, statuses: c.api }, REPO, 7);
+    assert.ok(!merged(c.calls));
+  });
+});
+
 describe("the closing keywords of the body (#954)", () => {
   it("holds a stacked sub PR that GitHub links to nothing, from Closes in its body (Mobile#80)", async () => {
-    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "出し直しです。\n\nCloses #69\n", bodyIssues: { 69: { parent: 851, labels: ["ui-ux", "bump:minor"] } }, epicPull: 852 };
+    const w: World = { labels: [], baseRef: "feat/63-reapply", unlinked: true, body: "出し直しです。\n\nCloses #69\n", bodyIssues: { 69: { parent: 851, labels: ["bump:minor"] } }, epicPull: 852 };
     const { api, calls } = fake(w);
     const { decision } = await review({ api, statuses: api }, REPO, 7);
     assert.deepEqual(decision.gate, { kind: "wait", parents: [851] });

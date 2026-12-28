@@ -2,19 +2,16 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# 既定のレビュアー（#180）。Epic の bot は、bump:minor・bump:major の submodule の更新の PR（epic/<親の番号>）で、
-# `*` の行の人にレビューを依頼し、その人の Approve が今のコミットに付くまで epic-acceptance を通さない。
+# 既定のレビュアー（#180）。Epic の bot は、承認の要る submodule の更新の PR（epic/<親の番号>。bump:minor・bump:major・
+# bump:* の無い親のものと、`.ael/` を変える sub PR のあるもの）で、`*` の行の人にレビューを依頼し、その人の Approve が
+# 今の中身に付くまで epic-acceptance を通さない。
 # bot が読むのは、`*`・`/*`・`**` の行だけ（scripts/epic/plan.ts の parseCodeowners）。
-# 親の Issue に `ui-ux` がある Epic の PR は、この行を使わない。親の Issue に Assign された人（Assign が無ければ起票者）
-# 以外の Org の人 1 人の Approve を待ち、bot はその中から選んだ 1 人にレビューを依頼する（#619・#711・#887。
-# scripts/epic/pair.ts）。その Approve から外した親（一時的に外した Gasho.GPUI の #677、ずっと外す Gasho.Installer の
-# #1065 と Gasho.Senju の #1112）の PR は、`ui-ux` の無い PR と同じくこの行を使う。
 * @4rna-y
 
 # Epic の PR が変えるファイル（submodule の gitlink と versions.json）には、owner を置かない（#301）。
 # GitHub は、Draft が外れた PR で、変わったファイルの owner にレビューを自動で依頼する。Epic の PR は bot が出すので、
-# この行が無いと、review:auto の PR でも `*` の行の人に依頼が届く。owner の無いファイルには依頼が出ないので、
-# 依頼は、人のレビューが要るときに bot が出すもの（scripts/epic/lane.ts の asksOwners）だけになる。
+# この行が無いと、承認の要らない bump:patch の PR でも `*` の行の人に依頼が届く。owner の無いファイルには依頼が出ないので、
+# 依頼は、承認の要る PR で bot が出すもの（scripts/epic/main.ts の approval）だけになる。
 # GitHub は、ファイルに当てはまった最後の行を使う。この行は `*` の行より後ろに置く。
 /Gasho.Daemon
 /Gasho.Hub

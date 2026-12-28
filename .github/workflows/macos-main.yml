@@ -10,7 +10,7 @@
 #
 # - Epic の 10 分ごとの見直し（infra/release-trigger の Worker が workflow_dispatch で起動する）が終わるたびに動く。Worker は変えない。
 #   見直しが取り消されても、落ちても動く（見るのは各リポジトリの run で、Epic の結果ではない）。別の workflow なので、ここが
-#   落ちても、Epic と Staging は止まらない
+#   落ちても、Epic と、その中の Discord への知らせ（epic.yml）は止まらない
 # - 知らせるのは、ランナーが付いて落ちた（時間切れも）macOS の job だけ。ランナーが付かずに取り消されたものと、次の push に
 #   譲ったものは知らせない
 # - main に結果の無いコミットは、リリースの中で確かめる（各リポジトリの release.yml）。落ちるとリリースが止まるので、これも

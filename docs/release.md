@@ -17,6 +17,7 @@ SPDX-License-Identifier: MPL-2.0
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink の祖先でないときは、何も出さずに成功で終わります
 - リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます
 - 細かい動きは、各リポジトリの README の「リリース」の節にあります
+- Gasho.Web は、撤退の案内を出す版が最後の版です（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。新しい機能を足さず、画面の作業は Gasho.GPUI で行います
 
 ## Gasho と Gasho Canary
 
@@ -77,7 +78,7 @@ Stable の z は、選んだ Canary の z に 1 を足して 100 倍した番号
 }
 ```
 
-取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、すべての PR と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
+取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、PR（submodule の更新と `versions.json` だけを変えるもののほか。[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
 
 - `epic` が Gasho.Epic の main の祖先であること
 - `daemon-v<版>`・`hub-v<版>`・`web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
