@@ -324,9 +324,9 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
 - main と衝突した PR は、Chusai（[4rtofl/Chusai](https://github.com/4rtofl/Chusai)。PR のブランチに main を取り込み、衝突を Claude Code で解いて push する、4rtofl の GitHub App）が直します。`chusai.yml` は、Gasho の 10 のリポジトリと Gasho.Android のすべてに入っています。push の前に流す検証のコマンドは、各リポジトリの `.github/chusai.json` にあります
   - Chusai が扱うのは、Draft でなく、main と衝突した PR だけです（[#1932](https://github.com/4rtofl/Gasho.Epic/issues/1932)）。Draft の PR と、衝突していない PR には、main を取り込まず、検証も流しません。衝突していなくても、main と合わせると壊れる変更は、main の CI で見つけて直します
   - base が main でない PR は扱いません。積んだ sub PR の上のものは、base が main に付け替わってから扱われます
-  - 承認を待つ sub PR では動きません。bot が、`epic-approved` が pending の sub PR にラベル `chusai:skip` を付け、Chusai はこのラベルのある PR を飛ばします。Epic の PR が承認されると、bot は自分が付けた `chusai:skip` を外し、そのとき main と衝突している sub PR に Chusai を呼びます。人が付けた `chusai:skip` は外しません。Epic の PR に `hold` があるあいだは呼びません
+  - 承認を待つ sub PR では動きません。Epic の PR の承認が今の中身に数えられていないあいだ（`hold` や変更依頼が Epic の PR にあるあいだも）、bot が sub PR にラベル `chusai:skip` を付け、Chusai はこのラベルのある PR を飛ばします。承認されると、bot は自分が付けた `chusai:skip` を外し、そのとき main と衝突している sub PR に Chusai を呼びます。承認のあと、ほかの sub PR の CI を待つだけで `epic-approved` が pending に戻っても、付け直しません。人が付けた `chusai:skip` は外しません
   - 承認の要らない Epic（`bump:patch`）の sub PR では、衝突すると、main への push と PR の出来事をきっかけに Chusai が解きます
-  - Chusai が直せないときは、その sub PR に、人の判断を求めるコメントと Request changes が付きます。Request changes が付いたら、sub PR の担当（Assign された人。エージェントも含む）が衝突を直して push します。衝突が無くなると、Chusai が次に動いたときに Request changes を取り下げます。承認のあとに担当が直して差分が変わると、Approve し直しになります
+  - Chusai が直せないときは、その sub PR に、人の判断を求めるコメントと Request changes が付きます。Claude の呼び出しそのものが落ちたときも（上限に達した、API のエラー、push が拒否されたなど）、わけを書いた Request changes が付き、Chusai は次の回で呼び直します。同じ先頭のコミットには 1 回だけです。Request changes が付いたら、sub PR の担当（Assign された人。エージェントも含む）が衝突を直して push します。衝突が無くなると、Chusai が次に動いたときに、自分の Request changes を取り下げます（`chusai:skip` の付いた PR と Draft の PR でも、取り下げだけは行います）。承認のあとに担当が直して差分が変わると、Approve し直しになります
 
 ### Epic の PR
 
