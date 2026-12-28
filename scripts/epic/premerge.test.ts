@@ -279,6 +279,28 @@ describe("headsQuery and parseHeads", () => {
   });
 });
 
+describe("chusai:skip and conflicts, in headsQuery and parseHeads (#1938)", () => {
+  const a = pull(10);
+  const read = (o: object) =>
+    parseHeads({ r0: { p10: { headRefOid: a.head, commits: { nodes: [{ commit: { oid: a.head, statusCheckRollup: null } }] }, comments: { nodes: [] }, ...o } } }, [a]).get("Gasho.Daemon#10");
+  const on = { labels: { nodes: [{ name: "chusai:skip" }] } };
+  const by = (login: string, name = "chusai:skip", __typename = "Bot") => ({ actor: { __typename, login }, label: { name } });
+  const labeled = (...nodes: unknown[]) => ({ labeled: { nodes } });
+
+  it("reads whether GitHub says it conflicts with its base", () => {
+    assert.match(headsQuery([a]), /\bmergeable\b/);
+    assert.equal(read({ mergeable: "CONFLICTING" })?.mergeable, "CONFLICTING");
+  });
+  it("condition 3: tells the bot's chusai:skip from a person's by who put it on last", () => {
+    assert.match(headsQuery([a]), /labeled: timelineItems\(itemTypes: \[LABELED_EVENT\], last: \d+\)/);
+    assert.equal(read({ ...on, ...labeled(by("someone", "chusai:skip", "User"), by("gasho-triage"), by("someone", "docs", "User")) })?.skip, "bot");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage"), by("someone", "chusai:skip", "User")) })?.skip, "other");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage", "chusai:skip", "User")) })?.skip, "other", "a person of that name");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage", "docs")) })?.skip, "other", "not known who: left alone");
+    assert.equal(read({ labels: { nodes: [] }, ...labeled(by("gasho-triage")) })?.skip, undefined, "taken off since");
+  });
+});
+
 describe("the stacked sub PRs GitHub does not link (#954)", () => {
   const bottom = pull(79, "main", { headRef: "feat/63-reapply" });
   const top = pull(80, "feat/63-reapply", { headRef: "feat/69-reapply" });
