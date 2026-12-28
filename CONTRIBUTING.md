@@ -325,7 +325,7 @@ chmod +x build-linux-x64/gasho-gpui   # Artifact では実行の権限が落ち�
   - Chusai が扱うのは、Draft でなく、main と衝突した PR だけです（[#1932](https://github.com/4rtofl/Gasho.Epic/issues/1932)）。Draft の PR と、衝突していない PR には、main を取り込まず、検証も流しません。衝突していなくても、main と合わせると壊れる変更は、main の CI で見つけて直します
   - base が main でない PR は扱いません。積んだ sub PR の上のものは、base が main に付け替わってから扱われます
   - 承認を待つ sub PR では動きません。Epic の PR の承認が今の中身に数えられていないあいだ（`hold` や変更依頼が Epic の PR にあるあいだも）、bot が sub PR にラベル `chusai:skip` を付け、Chusai はこのラベルのある PR を飛ばします。承認されると、bot は自分が付けた `chusai:skip` を外し、そのとき main と衝突している、base が main の sub PR に、1 回の承認につき 1 回ずつ Chusai を呼びます。承認のあと、ほかの sub PR の CI を待つだけで `epic-approved` が pending に戻っても、付け直しません。人が付けた `chusai:skip` は外しません。bot が付けたあとに人の意思で残したいときは、一度外して付け直します
-  - 承認の要らない Epic（`bump:patch`）の sub PR では、衝突すると、main への push と PR の出来事をきっかけに Chusai が解きます
+  - 承認の要らない Epic（`bump:patch`）の sub PR では、衝突すると、次の main への push で Chusai が解きます。GitHub は、衝突している PR では `pull_request` の workflow を動かさないので、その PR への push や Draft を外したことでは動きません
   - Chusai が直せないときは、その sub PR に、人の判断を求めるコメントと Request changes が付きます。Claude の呼び出しそのものが落ちたときも（上限に達した、API のエラー、push が拒否されたなど）、わけを書いたコメントと Request changes が付き、Chusai は次の回で呼び直します。Request changes は、同じ先頭のコミット・同じ種類につき 1 回だけで、人が取り下げても出し直しません。Request changes が付いたら、sub PR の担当（Assign された人。エージェントも含む）が衝突を直して push します。衝突が無くなると、Chusai が次に動いたときに、自分の Request changes だけを取り下げます（`chusai:skip` の付いた PR と Draft の PR でも行います。ほかの人の変更依頼には触りません）。承認のあとに担当が直して差分が変わると、Approve し直しになります
 
 ### Epic の PR
