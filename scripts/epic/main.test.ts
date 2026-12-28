@@ -1230,7 +1230,7 @@ describe("main.ts", () => {
               },
             ],
           },
-          comments: { nodes: p.chusai ? [{ author: { login: "chusai[bot]" }, body: `<!-- chusai state=needs-human head=${p.head} main=${"c".repeat(40)} -->` }] : [] },
+          comments: { nodes: p.chusai ? [{ author: { login: "chusai-bot" }, body: `<!-- chusai state=needs-human head=${p.head} main=${"c".repeat(40)} -->` }] : [] },
         },
       ]),
     ),
@@ -1337,7 +1337,7 @@ describe("main.ts", () => {
     assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
   });
 
-  it("waits while Chusai asks a person about a sub PR's head, and names it", async () => {
+  it("condition 10: waits while Chusai asks a person about a sub PR's head, and names it (#1939)", async () => {
     const gh = pre({ premerge: { heads: heads([{ number: 6, head: H, chusai: true }]) } });
     assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
     assert.match((gh.patched("/pulls/9")[0] as { body: string }).body, /4rtofl\/Gasho\.Hub#6 で Chusai が main の取り込みに人の判断を求めている/);
