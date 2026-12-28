@@ -1889,7 +1889,7 @@ describe("main.ts", () => {
     const { w, at } = await approvedStack();
     w.merge(6);
     w.pulls[8].ci = "PENDING"; // not ready for a while: the diffs are not looked at
-    assert.match((await w.step()).status!.description, /必須のチェックを待つ：ci/);
+    assert.match((await w.step()).status!.description, /必須のチェックを待っている/);
     w.pass();
     const r = await w.step();
     assert.equal(r.rebuilt, false);
