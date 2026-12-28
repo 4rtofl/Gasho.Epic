@@ -12,13 +12,18 @@
 //   each later one the branch of the one before (stacksOf). The submodule points at the head of the top one. Two or more
 //   on the default branch, or a chain that does not hold together, wait, with what to do in the body.
 // - A sub-issue is ready (readiness) when it is on main already, or when its open sub PR is out of draft, stacked as
-//   above, the checks the repository requires on it (but `epic-approved`) passed, and Chusai is not asking a person on
-//   its head. Once every sub-issue that counts is ready, the bot marks the Epic pull request ready and asks for the review
-//   as it did once every sub-issue was on main.
+//   above, the checks the repository requires on it (but `epic-approved`) passed, no request for changes is left on it
+//   (#1936), and Chusai is not asking a person on its head. Once every sub-issue that counts is ready, the bot marks the
+//   Epic pull request ready and asks for the review as it did once every sub-issue was on main. A conflict with main does
+//   not count: Chusai resolves it after the approval (#1932).
+// - Asked and not approved yet, a sub PR that goes back to draft or gets a request for changes (brokenOf) turns the Epic
+//   pull request back into a draft, and the review is asked for again once that is mended (#1936). Checks that run again
+//   do not: they would turn it back and forth.
 // - Once approved, the bot puts `epic-approved` on the sub PRs as success (scripts/sub-pr's approveSubPr), and their
 //   auto-merge takes them into main, from the bottom of each stack up. Once every sub-issue is on main, the submodules
 //   point at the merge commits on main, as before, and `epic-acceptance` passes (mergedGate). It never passes while a
-//   submodule points at a sub PR's head, whatever else passes.
+//   submodule points at a sub PR's head, whatever else passes. A request for changes that comes after the approval holds
+//   its own sub PR only (GitHub does); the others go on. What each one left waits for (heldUpBy) shows meanwhile.
 //
 // GitHub links a pull request's Closes to its sub-issue only when the base is the default branch (#954): a stacked sub
 // PR is found from the pull requests that mention the sub-issue (SubIssue.mentioned), whose bodies are read here
@@ -30,7 +35,7 @@
 
 import { closesIn } from "../lib/closing.ts";
 import { EPIC_APPROVED } from "../sub-pr/run.ts";
-import { HOLD_LABEL, OWNER, classify, clip, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
+import { HOLD_LABEL, OWNER, classify, clip, heldRef, targets, type Acceptance, type SubIssue, type Target } from "./plan.ts";
 import { isChusai } from "./solved.ts";
 
 export { EPIC_APPROVED };
@@ -58,6 +63,10 @@ export interface HeadState {
   chusai: boolean;
   /** The sub PR has the `hold` label (#1449): it stays out of main, approved or not, until a person takes the label off. */
   hold?: boolean;
+  /** Someone asked for changes on it and has not taken that back (GitHub's `reviewDecision`, #1936). */
+  changesRequested?: boolean;
+  /** It conflicts with its base (GitHub's `mergeable`, #1936); not known while GitHub works it out. */
+  conflict?: boolean;
 }
 
 /** The open sub PRs of a parent in one repository, bottom first, or why they do not hold together. */
@@ -216,30 +225,67 @@ export type Readiness =
   | { kind: "excluded" }
   | { kind: "closed_without_merge" }
   | { kind: "ready"; pulls: OpenPull[] }
-  | { kind: "waiting"; why: string; pulls: OpenPull[] };
+  /** changes: those of its sub PRs with a request for changes left (#1936); rest: what else it waits for, if anything. */
+  | { kind: "waiting"; why: string; pulls: OpenPull[]; changes?: OpenPull[]; rest?: string };
 
 const key = (p: { repo: string; number: number }) => `${p.repo}#${p.number}`;
 
-/** Each sub-issue's readiness (readiness above), in the order of subs. */
-export function readinessOf(subs: SubIssue[], stacks: Stack[], heads: Map<string, HeadState>, required: Map<string, string[] | undefined>): Readiness[] {
+/**
+ * Each sub-issue's readiness (readiness above), in the order of subs. Lenient, for one approved already (#1936): the
+ * requests for changes do not count.
+ */
+export function readinessOf(subs: SubIssue[], stacks: Stack[], heads: Map<string, HeadState>, required: Map<string, string[] | undefined>, lenient = false): Readiness[] {
+  const restOf = (s: SubIssue, pulls: OpenPull[]): string | undefined => {
+    if (s.mentionsCut) return `${OWNER}/${s.repo}#${s.number} を参照する PR と Issue が多く、積んだ sub PR を読み切れない`;
+    if (pulls.length === 0) return "sub PR がまだ無い";
+    const st = stacks.find((x) => x.repo === s.repo);
+    if (st?.problem) return st.problem;
+    for (const p of pulls) {
+      if (p.draft) return `${pullRef(p)} が Draft`;
+      const h = heads.get(key(p));
+      if (!h) return `${pullRef(p)} のチェックを読めていない`;
+      if (h.chusai) return `${pullRef(p)} で Chusai が main の取り込みに人の判断を求めている`;
+      const c = checksOf(required.get(s.repo), h);
+      if (c.state !== "success") return `${pullRef(p)}：${c.why}`;
+    }
+    return undefined;
+  };
   return subs.map((s): Readiness => {
     const v = classify(s);
     if (v.kind !== "open") return { kind: v.kind };
     const pulls = (s.pulls ?? []).filter((p) => p.repo === s.repo);
-    if (s.mentionsCut) return { kind: "waiting", why: `${OWNER}/${s.repo}#${s.number} を参照する PR と Issue が多く、積んだ sub PR を読み切れない`, pulls };
-    if (pulls.length === 0) return { kind: "waiting", why: "sub PR がまだ無い", pulls };
-    const st = stacks.find((x) => x.repo === s.repo);
-    if (st?.problem) return { kind: "waiting", why: st.problem, pulls };
-    for (const p of pulls) {
-      if (p.draft) return { kind: "waiting", why: `${pullRef(p)} が Draft`, pulls };
-      const h = heads.get(key(p));
-      if (!h) return { kind: "waiting", why: `${pullRef(p)} のチェックを読めていない`, pulls };
-      if (h.chusai) return { kind: "waiting", why: `${pullRef(p)} で Chusai が main の取り込みに人の判断を求めている`, pulls };
-      const c = checksOf(required.get(s.repo), h);
-      if (c.state !== "success") return { kind: "waiting", why: `${pullRef(p)}：${c.why}`, pulls };
-    }
-    return { kind: "ready", pulls };
+    const rest = restOf(s, pulls);
+    const changes = lenient ? [] : pulls.filter((p) => heads.get(key(p))?.changesRequested);
+    if (changes.length > 0) return { kind: "waiting", why: `${changes.map(pullRef).join("・")} に変更依頼が残っている${rest ? `。${rest}` : ""}`, pulls, changes, rest };
+    return rest ? { kind: "waiting", why: rest, pulls, rest } : { kind: "ready", pulls };
   });
+}
+
+/** Whether what the review was asked for no longer holds (#1936): a sub PR went back to draft, or got a request for changes. */
+export const brokenOf = (pulls: OpenPull[], heads: Map<string, HeadState>) => pulls.some((p) => p.draft || heads.get(key(p))?.changesRequested);
+
+/**
+ * Why each open sub PR of an approved parent is not in main yet (#1936), by `<repo>#<number>`; one that waits for nothing
+ * known here (its auto-merge, the one below it in the stack) is left out. Named: with the names of the checks, for the
+ * body; without, for the 140 letters of a status.
+ */
+export function heldUpBy(subs: SubIssue[], heads: Map<string, HeadState>, required: Map<string, string[] | undefined>, named = false): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const p of openPullsOf(subs)) {
+    const h = heads.get(key(p));
+    const main = subs.find((s) => s.repo === p.repo)?.defaultBranch ?? "main";
+    const why: string[] = [];
+    if (p.draft) why.push("Draft");
+    if (h?.hold) why.push(`\`${HOLD_LABEL}\` のラベルがある`);
+    if (h?.conflict) why.push(`${p.base === main ? "main" : "下の sub PR"} と衝突している`);
+    if (h?.changesRequested) why.push("変更依頼が残っている");
+    if (h?.chusai) why.push("Chusai が人の判断を求めている");
+    const c = h ? checksOf(required.get(p.repo), h) : undefined;
+    if (!c) why.push("チェックを読めていない");
+    else if (c.state !== "success") why.push(named ? c.why! : c.state === "failure" ? "必須のチェックが落ちた" : "必須のチェックを待っている");
+    if (why.length > 0) out.set(key(p), why);
+  }
+  return out;
 }
 
 /**
@@ -256,8 +302,11 @@ export function readiness(subs: SubIssue[], r: Readiness[]): Acceptance {
   const done = counted.filter((x) => x.kind === "done").length;
   const ready = counted.filter((x) => x.kind === "ready").length;
   if (done + ready < counted.length) {
-    const first = r.find((x) => x.kind === "waiting") as { why: string } | undefined;
-    return { state: "pending", description: clip(`そろった sub-issue：${done + ready}/${counted.length}${first ? `（${first.why}）` : ""}`) };
+    // Every sub PR with a request for changes left (#1936), then the first other thing waited for
+    const waiting = r.filter((x) => x.kind === "waiting");
+    const changes = [...new Set(waiting.flatMap((x) => x.changes ?? []).map(pullRef))];
+    const why = [changes.length > 0 ? `変更依頼が残っている：${changes.join("・")}` : undefined, waiting.find((x) => x.rest)?.rest].filter(Boolean).join("。");
+    return { state: "pending", description: clip(`そろった sub-issue：${done + ready}/${counted.length}${why ? `（${why}）` : ""}`) };
   }
   if (ready === 0) return { state: "success", description: `すべての sub-issue が main に入った（${done}/${counted.length}）` };
   return { state: "success", description: clip(`すべての sub-issue に sub PR がそろった（${done + ready}/${counted.length}。マージ前 ${ready}）`) };
@@ -266,17 +315,31 @@ export function readiness(subs: SubIssue[], r: Readiness[]): Acceptance {
 /**
  * `epic-acceptance` of a parent that waits for an approval, from what the gates made of readiness (a): while a sub-issue
  * is not on main (merged), or a submodule points at a sub PR's head (premerge), it does not pass. Approved (all but the
- * merge passes), it says the sub PRs are going into main and which are left, and which of them `hold` keeps out (heads).
+ * merge passes), it says the sub PRs are going into main (goingIn).
  */
-export function mergedGate(a: Acceptance, merged: Acceptance, premerge: boolean, left: OpenPull[], heads?: Map<string, HeadState>): Acceptance {
+export function mergedGate(a: Acceptance, merged: Acceptance, premerge: boolean, left: OpenPull[], why?: Map<string, string[]>): Acceptance {
   if (a.state === "failure") return a;
   if (merged.state === "success" && !premerge) return a;
-  if (a.state === "success") {
-    const name = (p: OpenPull) => `${pullRef(p)}${heads?.get(key(p))?.hold ? `（\`${HOLD_LABEL}\` のラベルがある）` : ""}`;
-    return { state: "pending", description: clip(`承認済み。sub PR を main に入れるのを待つ（残り：${left.map(name).join("・") || "submodule の更新"}）`) };
-  }
-  return a;
+  return a.state === "success" ? goingIn(left, why) : a;
 }
+
+/**
+ * `epic-acceptance` of an approved parent whose sub PRs are going into main: those left, and what holds each up
+ * (heldUpBy). Too long for a status, it leaves the owner out and names those held up first (#1936).
+ */
+export function goingIn(left: OpenPull[], why?: Map<string, string[]>): Acceptance {
+  const text = (refs: string[]) => `承認済み。sub PR を main に入れるのを待つ（残り：${refs.join("・") || "submodule の更新"}）`;
+  const full = text(left.map((p) => heldRef(p, why)));
+  if (clip(full) === full) return { state: "pending", description: full };
+  const first = [...left.filter((p) => why?.has(key(p))), ...left.filter((p) => !why?.has(key(p)))];
+  return { state: "pending", description: clip(text(first.map((p) => heldRef(p, why).slice(`${OWNER}/`.length)))) };
+}
+
+/**
+ * Whether goingIn tells all that an approved parent waits for (#1936) while its sub PRs are not ready (r): a sub-issue
+ * with no sub PR yet, or a stack that does not hold together, it does not.
+ */
+export const toldByHeldUp = (r: Readiness[], why: Map<string, string[]>) => r.every((x) => x.kind !== "waiting" || x.pulls.some((p) => why.has(key(p))));
 
 /** The marker of Chusai's comment (4rtofl/Chusai src/render.ts). */
 const CHUSAI_MARKER = /<!-- chusai state=([\w-]+) head=([0-9a-f]+) main=([0-9a-f]+) -->/;
@@ -292,7 +355,7 @@ export function chusaiAsks(comments: { login: string; body: string }[], head: st
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 
-/** One GraphQL query for the heads of the open sub PRs: the checks and statuses on each, and the last comments. */
+/** One GraphQL query for the heads of the open sub PRs: the checks and statuses on each, the reviews' decision, whether it conflicts, and the last comments. */
 export function headsQuery(pulls: OpenPull[]): string {
   const repos = [...new Set(pulls.map((p) => p.repo))].filter((r) => NAME.test(r));
   const parts = repos.map((repo, i) => {
@@ -301,6 +364,8 @@ export function headsQuery(pulls: OpenPull[]): string {
       .map(
         (p) => `p${p.number}: pullRequest(number: ${p.number}) {
         headRefOid
+        reviewDecision
+        mergeable
         labels(first: 100) { nodes { name } }
         commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { nodes {
           __typename
@@ -340,7 +405,7 @@ export function parseHeads(data: any, pulls: OpenPull[]): Map<string, HeadState>
     }
     const comments = ((node.comments?.nodes ?? []) as any[]).map((c) => ({ login: c?.author?.login ?? "", body: c?.body ?? "" }));
     const hold = ((node.labels?.nodes ?? []) as any[]).some((l) => l?.name === HOLD_LABEL);
-    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}) });
+    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}), ...(node.reviewDecision === "CHANGES_REQUESTED" ? { changesRequested: true } : {}), ...(node.mergeable === "CONFLICTING" ? { conflict: true } : {}) });
   }
   return out;
 }
