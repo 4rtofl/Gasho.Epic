@@ -126,7 +126,12 @@ for (const [file, heading] of [
     it("has Chusai resolve the conflicts after the approval, and lists them in a comment", () => {
       const approved = text.split("\n").find((l) => /^3\. \**承認された/.test(l)) ?? "";
       assert.match(approved, /衝突[^\n]*Chusai/);
-      assert.match(text, /Epic の PR のコメントに、[^\n]*解いたコミット/);
+      assert.match(text, /Epic の PR のコメントに、[^\n]*差分が変わった sub PR[^\n]*コミット/);
+    });
+
+    it("does not count it for a force push, a list it cannot read, or a merge of main by a person that Chusai then builds on", () => {
+      assert.match(text, /force push[^\n]*読めないとき[^\n]*数えません/);
+      assert.match(text, /人が main を取り込んだだけ[^\n]*Chusai が解いて差分が変わると、Approve し直し/);
     });
 
     it("says what happens when Chusai cannot", () => {
@@ -134,3 +139,11 @@ for (const [file, heading] of [
     });
   });
 }
+
+describe("docs/bots.md (#1940)", () => {
+  it("names the workflow that calls Chusai after the approval, and the token that starts it", () => {
+    const text = read("docs/bots.md");
+    assert.match(text, /^\|[^\n]*`chusai-approved\.yml`[^\n]*`CHUSAI_APP_ID`[^\n]*\|$/m);
+    assert.match(text, /`GITHUB_TOKEN` のままなのは[^\n]*`chusai-approved\.yml` を起動する所/);
+  });
+});
