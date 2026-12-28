@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CHUSAI_LOGIN, approvedHeadsComment, chusaiPushes, parseApprovedHeads, solvedComment, solvedOf, type Activity, type ApprovedHeads } from "./chusai.ts";
+import { CHUSAI_LOGIN, approvedHeadsComment, chusaiPushes, parseApprovedHeads, solvedComment, solvedOf, type Activity, type ApprovedHeads } from "./solved.ts";
 
 const [A, B, C, D] = ["a", "b", "c", "d"].map((x) => x.repeat(40));
 const NONE = "0".repeat(40);

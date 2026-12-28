@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment, parseApprovedState } from "./approved.ts";
-import { CHUSAI_LOGIN, parseApprovedHeads, type Activity } from "./chusai.ts";
+import { CHUSAI_LOGIN, parseApprovedHeads, type Activity } from "./solved.ts";
 import { ABSORBED_STEP, MAIN_STEP } from "./dropped.ts";
 import { contentComment, contentKeyOf, diffKey, parseContentKeys, reviewKey } from "./content.ts";
 import { CHUSAI_SKIP_LABEL, HOLD_LABEL, MARKER, commitMessage } from "./plan.ts";

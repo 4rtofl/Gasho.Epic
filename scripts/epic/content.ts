@@ -70,7 +70,7 @@ export function sameContent(head: string, key: string | readonly string[], keys:
 // file, its name and status, and the lines it adds and removes, sorted (no context lines, no line numbers). Before the
 // merge it is read from the pull request's files; one that merges at the head it was read at keeps it, and another is read
 // from the squash merge commit's diff against main (knownOf, #1781). Taking main in without a conflict, or merging, keeps
-// it; resolving a conflict that changes the lines changes it.
+// it; resolving a conflict that changes the lines changes it (the approval still counts when Chusai alone did: solved.ts).
 //
 // The diffs are read only once every sub PR is ready. Until then the head keeps the key it was seen with (lastDiffs), so
 // that the commit approved does not lose it (#1781). The other way round, the head points at the top of a stack only, and
