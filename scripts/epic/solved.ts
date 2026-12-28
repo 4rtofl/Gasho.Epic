@@ -20,8 +20,12 @@
 
 import { OWNER } from "./plan.ts";
 
-/** Chusai's App as GitHub names who pushed: a person's login cannot have brackets. */
-export const CHUSAI_LOGIN = "chusai-bot[bot]";
+/** Chusai's App (4rtofl/Chusai), as GraphQL names it. */
+const CHUSAI_APP = "chusai-bot";
+/** The same as REST names it, among who pushed: a person's login cannot have brackets. */
+export const CHUSAI_LOGIN = `${CHUSAI_APP}[bot]`;
+/** Whether a login is Chusai's, from GraphQL or REST. */
+export const isChusai = (login: string) => login === CHUSAI_APP || login === CHUSAI_LOGIN;
 
 /** A change to a branch, as GitHub lists it (GET /repos/<owner>/<repo>/activity), newest first. */
 export interface Activity {
