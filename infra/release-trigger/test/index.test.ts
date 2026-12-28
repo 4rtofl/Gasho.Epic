@@ -8,6 +8,8 @@ const EVERY15 = "*/15 * * * *";
 const EVERY10 = "*/10 * * * *";
 /** Gasho.Senju's and Gasho.Installer's Releases, five minutes after the others, in a cron of their own (4rtofl/Gasho.Epic#822). */
 const SENJU = "5,20,35,50 * * * *";
+/** Gasho.iOS's Release, ten minutes after the others, in a cron of its own (4rtofl/Gasho.Epic#1954). */
+const IOS = "10,25,40,55 * * * *";
 // Not in cloudflare.config.ts: a cron with several workflows, one that may be missing, as one may be added later.
 const MULTI = "30 3 * * *";
 const CLIENT_ID = "Iv23liFXQyM9f7I8rrbi";
@@ -230,9 +232,9 @@ test("the steps for the Worker in README.md and CONTRIBUTING.md run no wrangler 
 	for (const line of lines) assert.doesNotMatch(line, command);
 });
 
-test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
+test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own, Gasho.iOS's in another (4rtofl/Gasho.Epic#1954, 1) and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
 	const vars = configVars();
-	assert.deepEqual(worker.triggers, [EVERY15, SENJU, EVERY10].map((schedule) => ({ type: "scheduled", schedule })));
+	assert.deepEqual(worker.triggers, [EVERY15, SENJU, IOS, EVERY10].map((schedule) => ({ type: "scheduled", schedule })));
 	assert.deepEqual(vars.DISPATCHES, {
 		[EVERY15]: [
 			{ repo: "4rtofl/Gasho.Daemon", workflow: "release.yml", ref: "main" },
@@ -246,6 +248,8 @@ test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, 
 			{ repo: "4rtofl/Gasho.Senju", workflow: "release.yml", ref: "main", mayBeMissing: true },
 			{ repo: "4rtofl/Gasho.Installer", workflow: "release.yml", ref: "main", mayBeMissing: true },
 		],
+		// Every 15 minutes, as the others. Until its release.yml is on its main (4rtofl/Gasho.iOS#26), GitHub's 404 is logged only.
+		[IOS]: [{ repo: "4rtofl/Gasho.iOS", workflow: "release.yml", ref: "main", mayBeMissing: true }],
 		[EVERY10]: [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
 	});
 	assert.equal(vars.GITHUB_APP_CLIENT_ID, CLIENT_ID);
@@ -291,4 +295,45 @@ test("while the App has no Gasho.Senju or Gasho.Installer, only their cron fails
 	const logs: string[] = [];
 	await runCron(SENJU, live, github({ "4rtofl/Gasho.Installer": 404 }).fetcher, (s) => logs.push(s));
 	assert.deepEqual(logs, ["4rtofl/Gasho.Installer has no release.yml yet (HTTP 404); not dispatched"]);
+});
+
+test("while the App has no Gasho.iOS, or Gasho.iOS's main has no release.yml, the other Releases and Gasho.Epic's bot are still dispatched (4rtofl/Gasho.Epic#1954, 2)", async () => {
+	const live: Env = { ...configVars(), GITHUB_APP_PRIVATE_KEY: PEM };
+	/** GitHub, with an App whose Repository access has no Gasho.iOS: it refuses a token asked for it. */
+	const withoutIos = () => {
+		const gh = github();
+		const fetcher = (async (url: string, init: RequestInit) => {
+			if (url === TOKEN_URL && (JSON.parse(init.body as string) as { repositories: string[] }).repositories.includes("Gasho.iOS")) {
+				return new Response('{"message":"There is at least one repository that does not exist or is not accessible to the parent installation."}', { status: 422 });
+			}
+			return gh.fetcher(url, init);
+		}) as typeof fetch;
+		return { ...gh, fetcher };
+	};
+
+	// No cron but Gasho.iOS's own asks for a token for Gasho.iOS: a token is refused as a whole when one repository is not the App's.
+	const others = Object.keys(live.DISPATCHES).filter((cron) => cron !== IOS);
+	assert.deepEqual(others, [EVERY15, SENJU, EVERY10]);
+	const expected: Record<string, number> = { [EVERY15]: 5, [SENJU]: 2, [EVERY10]: 1 };
+	for (const cron of others) {
+		const gh = withoutIos();
+		await runCron(cron, live, gh.fetcher);
+		assert.equal(gh.urls.length, expected[cron], cron);
+		assert.ok(!gh.urls.some((u) => u.includes("Gasho.iOS")), cron);
+	}
+	// Its own cron fails, and says why in Cloudflare's log.
+	const ios = withoutIos();
+	await assert.rejects(runCron(IOS, live, ios.fetcher), /installation token of Gasho\.iOS failed: HTTP 422/);
+	assert.deepEqual(ios.urls, []);
+
+	// The App has Gasho.iOS, but its main has no release.yml yet: the 404 is logged, and the cron succeeds.
+	const logs: string[] = [];
+	await runCron(IOS, live, github({ "4rtofl/Gasho.iOS": 404 }).fetcher, (s) => logs.push(s));
+	assert.deepEqual(logs, ["4rtofl/Gasho.iOS has no release.yml yet (HTTP 404); not dispatched"]);
+
+	// Both there: the Release is dispatched on main.
+	const both = github();
+	await runCron(IOS, live, both.fetcher);
+	assert.deepEqual(both.tokenRequests[0]!.body, { repositories: ["Gasho.iOS"], permissions: { actions: "write" } });
+	assert.deepEqual(both.urls, ["https://api.github.com/repos/4rtofl/Gasho.iOS/actions/workflows/release.yml/dispatches"]);
 });
