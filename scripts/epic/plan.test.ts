@@ -315,6 +315,15 @@ describe("texts", () => {
     assert.match(prBody(parent, [sub()], [], [], undefined, "minor", { carry }), wait);
     assert.doesNotMatch(prBody(parent, [sub()], [], [], undefined, "patch", { carry: { ...carry, wait: undefined } }), /revert なしで運ぶ/);
   });
+
+  it("condition 9: says that an approval still counts when Chusai alone pushed since, and not when anyone else did (#1939)", () => {
+    const body = prBody(parent, [sub()], [], [], undefined, "minor", { premerge: { readiness: [], diverged: [] } });
+    const merge = body.slice(body.indexOf("## マージ"));
+    assert.match(merge, /Approve のあとに sub PR へ push したのが Chusai だけなら、衝突を解いて差分が変わっても、前の Approve を数えます/);
+    assert.match(merge, /解いたコミットは、この PR のコメントに並べます/);
+    assert.match(merge, /Chusai のほかの人や bot が push して差分が変わったら、Approve し直します/);
+    assert.doesNotMatch(merge, /衝突を解いて差分が変わったら、Approve し直します/);
+  });
 });
 
 describe("versions.json", () => {

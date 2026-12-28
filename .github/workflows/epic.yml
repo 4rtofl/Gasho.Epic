@@ -29,8 +29,8 @@
 #     の Approve が付くまで通らない。Approve が付くとマージされる
 #   - 中身は、main に入った sub PR と、それぞれのマージのコミットの組（#745。scripts/epic/content.ts）。bot は、置いた head
 #     ごとに中身のキーを PR の本文（隠しコメント）に残す。main が進んで PR を作り直しても、Approve したコミットのキーが今の
-#     キーと同じなら、その Approve を数える。キーが変わったら Approve し直す。Changes
-#     requested は、その人が Approve し直すまで残る
+#     キーと同じなら、その Approve を数える。キーが変わったら Approve し直す。ただし、Approve のあとに sub PR へ push した
+#     のが Chusai だけなら、数え続ける（#1939。scripts/epic/solved.ts）。Changes requested は、その人が Approve し直すまで残る
 # - 承認が要るかは、親の `bump:*` だけで決まる（#1741。scripts/lib/epic-approval.ts）。それより前の決まりが開いている PR に
 #   残したラベルと依頼は、bot が次に見たときに片付ける（scripts/epic/former.ts）
 # - main に入った sub PR の本文を読み、PR の本文の「スクリーンショット」に sub PR ごとの画像を並べる（#809・#811。中身は
@@ -49,6 +49,9 @@
 #   App のトークン（SUB_PR_TOKEN）で sub PR の `epic-approved` を success にし、sub PR の自動マージで下から順に main に
 #   入れる。すべて入ると、submodule を main のマージのコミットに進め、`epic-acceptance` を通してマージする。submodule が
 #   マージ前の sub PR を指すあいだは、`epic-acceptance` を通さない。承認が外れたら、sub PR の `epic-approved` を pending に戻す
+# - 承認が数えられるまで、承認を待つ sub PR には、ラベル `chusai:skip` を付け、Chusai に扱わせない（#1938。中身は
+#   scripts/epic/chusai.ts）。数えられたら、bot が付けたものだけを外し、main と衝突している sub PR に、chusai-approved.yml で
+#   Chusai を呼ぶ。呼べなくても、この実行は落とさない
 # - 止めたいときは、PR に `hold` のラベルを付ける。Draft を外さず、自動マージも外す。ルールセットは変えず、App はバイパス
 #   しない。epic/ 以外の PR は人がマージする
 # - PR には、ラベル `chusai:skip` を付ける（#905）。Chusai（chusai.yml）が main を取り込んで push しても、bot が次に作り直すと
@@ -56,8 +59,8 @@
 #
 # 動くときと、作り直す親（#91）。API の上限に当たらないよう、きっかけのわかる実行は、関わる親だけを作り直す：
 # - 各リポジトリの Issue が立った・閉じた・開き直した（PR が main に入って sub-issue が閉じたときも含む。Cloudflare の Worker
-#   （infra/github-events）が、GitHub App の webhook で受けて、repository_dispatch で知らせる（#1800）。各リポジトリの epic-notify.yml も、
-#   #1800 のほかの sub-issue が消すまで残り、同じ知らせを送る。立ててから親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
+#   （infra/github-events）が、GitHub App の webhook で受けて、repository_dispatch で知らせる（#1800）。立ててから
+#   親につなぐまでの間に動いたときは、10 分ごとの補いで拾う）。知らせには
 #   リポジトリと番号しか無いので、その Issue の親を GitHub から引き、Gasho.Epic の親ならそれだけを作り直す
 # - Gasho.Epic の Issue が立った・閉じた・開き直した・bump:* を付け外しした。その Issue と、それがつながる親を作り直す
 # - Gasho.Epic の PR で CI が終わった（workflow_run）。epic/<n> の PR なら、手で push されていても親 n を作り直す。それ以外の
@@ -128,8 +131,8 @@
 # 分け合い、それを使い切ると、bot が全部の親の作り直しを止めていたため（#963）。作れないとき（App の権限が足りない・
 # secret が無い）は、落ちずに warning を出し、GITHUB_TOKEN で書く（job の permissions の statuses: write は、その戻り先）。
 # ルールセット main の必須のチェック `epic-acceptance` は出どころを限らないので、どちらで書いても数えられる。
-# 押し出された実行を読むトークン（RUNS_TOKEN。#1695）だけは、いつも GITHUB_TOKEN（actions: read）。どちらの App にも Actions の
-# 権限が無いため。呼ぶのは 1 回の実行でふだん 2 回、多くて 7 回
+# 押し出された実行を読むトークン（RUNS_TOKEN。#1695）と、chusai-approved.yml を起動するトークン（CHUSAI_TOKEN。#1938）だけは、
+# いつも GITHUB_TOKEN（actions: write）。どちらの App にも Actions の権限が無いため。読むほうが呼ぶのは 1 回の実行でふだん 2 回、多くて 7 回
 name: Epic
 
 # 実行の名前は、どの親（または Issue）のための実行かを、あとの実行が読むためのもの（#1695。scripts/epic/dropped.ts の
@@ -231,7 +234,9 @@ jobs:
     timeout-minutes: 15 # main.ts までの 10 分と、Discord への知らせの 5 分
     permissions:
       contents: read
-      actions: read # 押し出された実行の一覧を読む（RUNS_TOKEN。#1695）。どちらの App にも Actions の権限が無い
+      # 押し出された実行の一覧を読み（RUNS_TOKEN。#1695）、chusai-approved.yml を起動する（CHUSAI_TOKEN。#1938）。どちらの App にも
+      # Actions の権限が無い
+      actions: write
       statuses: write # epic-acceptance を付ける（STATUS_TOKEN の App のトークンを作れなかったときの GITHUB_TOKEN のため）
       pull-requests: write # Discord に送ったことの目印のコメント（知らせの App のトークンを作れなかったときの GITHUB_TOKEN のため）
     steps:
@@ -294,6 +299,7 @@ jobs:
           STATUS_TOKEN_NAME: ${{ steps.statuses.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
           RUNS_TOKEN: ${{ github.token }}
+          CHUSAI_TOKEN: ${{ github.token }}
       # 次の実行に、この実行が何をしたかを残す（#1695）。上の step が親の失敗で落ちたときも残す
       - name: 押し出された実行の分まで終えた
         if: ${{ !cancelled() && steps.epic.outputs.absorbed == 'true' }}

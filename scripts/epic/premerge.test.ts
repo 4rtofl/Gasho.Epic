@@ -8,7 +8,10 @@ import { describe, it } from "node:test";
 import {
   chusaiAsks,
   checksOf,
+  goingIn,
   headsQuery,
+  heldUpBy,
+  brokenOf,
   mentionedOf,
   mentionedQuery,
   mergedGate,
@@ -205,11 +208,12 @@ describe("mergedGate", () => {
 
   it("names the sub PRs left that a person holds with the hold label (#1449)", () => {
     const heads = new Map<string, HeadState>([
-      ["Gasho.Daemon#10", { checks: [], chusai: false, hold: true }],
-      ["Gasho.Daemon#11", { checks: [], chusai: false }],
+      ["Gasho.Daemon#10", { ...green("ci"), hold: true }],
+      ["Gasho.Daemon#11", green("ci")],
     ]);
+    const subs = [open(1, [pull(10), pull(11)])];
     assert.equal(
-      mergedGate(ok, notYet, true, [pull(10), pull(11)], heads).description,
+      mergedGate(ok, notYet, true, [pull(10), pull(11)], heldUpBy(subs, heads, new Map([["Gasho.Daemon", ["ci"]]]))).description,
       "承認済み。sub PR を main に入れるのを待つ（残り：4rtofl/Gasho.Daemon#10（`hold` のラベルがある）・4rtofl/Gasho.Daemon#11）",
     );
   });
@@ -223,17 +227,75 @@ describe("mergedGate", () => {
   });
 });
 
+describe("what the sub PRs wait for (#1936)", () => {
+  const required = new Map([["Gasho.Daemon", ["ci", "lint"]]]);
+  const [a, b] = [pull(10), pull(11, "feat/10")];
+  const subs = [open(1, [a]), open(2, [b])];
+  const state = (x: Partial<HeadState>, y: Partial<HeadState> = {}) =>
+    new Map<string, HeadState>([["Gasho.Daemon#10", { ...green("ci", "lint"), ...x }], ["Gasho.Daemon#11", { ...green("ci", "lint"), ...y }]]);
+  const ready = (heads: Map<string, HeadState>, lenient = false) => {
+    const r = readinessOf(subs, stacksOf(subs), heads, required, lenient);
+    return { r, a: readiness(subs, r) };
+  };
+
+  it("a request for changes is not ready, whatever else passed, and shows beside what else is waited for", () => {
+    const one = ready(state({ changesRequested: true }));
+    assert.deepEqual(one.r.map((x) => x.kind), ["waiting", "ready"]);
+    assert.deepEqual(one.a, { state: "pending", description: "そろった sub-issue：1/2（変更依頼が残っている：4rtofl/Gasho.Daemon#10）" });
+    const both = ready(state({ checks: [] }, { changesRequested: true }));
+    assert.equal(both.a.description, "そろった sub-issue：0/2（変更依頼が残っている：4rtofl/Gasho.Daemon#11。4rtofl/Gasho.Daemon#10：必須のチェックを待つ：ci・lint）");
+    const same = ready(state({ changesRequested: true, checks: [] })).r[0];
+    assert.equal(same.kind === "waiting" && same.why, "4rtofl/Gasho.Daemon#10 に変更依頼が残っている。4rtofl/Gasho.Daemon#10：必須のチェックを待つ：ci・lint");
+  });
+
+  it("leaves the requests for changes out for one approved already (lenient), and never counts a conflict", () => {
+    assert.equal(ready(state({ changesRequested: true }), true).a.state, "success");
+    assert.equal(ready(state({ conflict: true })).a.state, "success");
+  });
+
+  it("brokenOf: a draft or a request for changes, not checks, a conflict or a head not read", () => {
+    assert.equal(brokenOf([a, b], state({ changesRequested: true })), true);
+    assert.equal(brokenOf([{ ...a, draft: true }, b], state({})), true);
+    assert.equal(brokenOf([a, b], state({ checks: [], conflict: true, chusai: true })), false);
+    assert.equal(brokenOf([a, b], new Map()), false);
+  });
+
+  it("goingIn: too long for a status, it leaves the owner out and names the sub PRs held up first", () => {
+    const left = [pull(430), pull(434), pull(821), pull(824)];
+    const why = new Map([["Gasho.Daemon#434", ["main と衝突している"]], ["Gasho.Daemon#821", ["変更依頼が残っている"]], ["Gasho.Daemon#824", ["変更依頼が残っている"]]]);
+    const { state, description } = goingIn(left, why);
+    assert.equal(state, "pending");
+    assert.equal(description, "承認済み。sub PR を main に入れるのを待つ（残り：Gasho.Daemon#434（main と衝突している）・Gasho.Daemon#821（変更依頼が残っている）・Gasho.Daemon#824（変更依頼が残っている）・Gasho.Daemon#430）");
+    assert.ok(description.length <= 140);
+    assert.match(goingIn(left.slice(0, 2), why).description, /残り：4rtofl\/Gasho\.Daemon#430・4rtofl\/Gasho\.Daemon#434（main と衝突している）/);
+  });
+
+  it("heldUpBy: every reason of each sub PR, short for the status and with the checks' names for the body", () => {
+    const heads = state({ conflict: true, changesRequested: true, checks: [{ name: "ci", state: "success" }] }, { conflict: true, checks: [{ name: "ci", state: "failure" }] });
+    assert.deepEqual([...heldUpBy(subs, heads, required)], [
+      ["Gasho.Daemon#10", ["main と衝突している", "変更依頼が残っている", "必須のチェックを待っている"]],
+      ["Gasho.Daemon#11", ["下の sub PR と衝突している", "必須のチェックが落ちた"]],
+    ]);
+    assert.deepEqual(heldUpBy(subs, heads, required, true).get("Gasho.Daemon#10")?.at(-1), "必須のチェックを待つ：lint");
+    assert.deepEqual([...heldUpBy(subs, state({}), required)], []);
+    assert.deepEqual([...heldUpBy([open(1, [{ ...a, draft: true }])], state({ chusai: true }), required)], [["Gasho.Daemon#10", ["Draft", "Chusai が人の判断を求めている"]]]);
+  });
+});
+
 describe("chusaiAsks", () => {
   const head = "ab".repeat(20);
   const marker = (state: string, at: string) => `### Chusai\n\n<!-- chusai state=${state} head=${at} main=${"c".repeat(40)} -->`;
 
   it("is true when Chusai's last comment asks a person about this head", () => {
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", head) }], head), true);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", head) }], head), true);
   });
 
   it("is false for another head, a resolved one, someone else's comment, or none", () => {
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", "cd".repeat(20)) }], head), false);
-    assert.equal(chusaiAsks([{ login: "chusai[bot]", body: marker("needs-human", head) }, { login: "chusai[bot]", body: marker("settled", head) }], head), false);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", "cd".repeat(20)) }], head), false);
+    // condition 10 (#1939): the App's name, as GraphQL gives it and as REST does; not what it was taken for before, nor another's
+    assert.equal(chusaiAsks([{ login: "chusai-bot[bot]", body: marker("needs-human", head) }], head), true);
+    for (const login of ["chusai", "chusai[bot]", "yu1sh", "not-chusai-bot"]) assert.equal(chusaiAsks([{ login, body: marker("needs-human", head) }], head), false, login);
+    assert.equal(chusaiAsks([{ login: "chusai-bot", body: marker("needs-human", head) }, { login: "chusai-bot", body: marker("settled", head) }], head), false);
     assert.equal(chusaiAsks([{ login: "someone", body: marker("needs-human", head) }], head), false);
     assert.equal(chusaiAsks([], head), false);
   });
@@ -276,6 +338,72 @@ describe("headsQuery and parseHeads", () => {
     const heads = parseHeads({ r0: { p10: node(a.head, ["hold"]), p11: node(b.head, ["docs"]) } }, [a, b]);
     assert.equal(heads.get("Gasho.Daemon#10")?.hold, true);
     assert.ok(!heads.get("Gasho.Daemon#11")?.hold);
+  });
+});
+
+describe("chusai:skip and conflicts, in headsQuery and parseHeads (#1938)", () => {
+  const a = pull(10);
+  const read = (o: object) =>
+    parseHeads({ r0: { p10: { headRefOid: a.head, commits: { nodes: [{ commit: { oid: a.head, statusCheckRollup: null } }] }, comments: { nodes: [] }, ...o } } }, [a]).get("Gasho.Daemon#10");
+  const on = { labels: { nodes: [{ name: "chusai:skip" }] } };
+  const by = (login: string, name = "chusai:skip", __typename = "Bot") => ({ actor: { __typename, login }, label: { name } });
+  const labeled = (...nodes: unknown[]) => ({ labeled: { nodes } });
+
+  it("condition 4: tells a conflict GitHub has not worked out yet from none", () => {
+    assert.deepEqual(["CONFLICTING", "UNKNOWN", "MERGEABLE"].map((mergeable) => [read({ mergeable })?.conflict, read({ mergeable })?.conflictUnknown]), [[true, undefined], [undefined, true], [undefined, undefined]]);
+  });
+  it("condition 3: tells the bot's chusai:skip from a person's by who put it on last", () => {
+    assert.match(headsQuery([a]), /labeled: timelineItems\(itemTypes: \[LABELED_EVENT\], last: \d+\)/);
+    assert.equal(read({ ...on, ...labeled(by("someone", "chusai:skip", "User"), by("gasho-triage"), by("someone", "docs", "User")) })?.skip, "bot");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage"), by("someone", "chusai:skip", "User")) })?.skip, "other");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage", "chusai:skip", "User")) })?.skip, "other", "a person of that name");
+    assert.equal(read({ ...on, ...labeled(by("gasho-triage", "docs")) })?.skip, "other", "not known who: left alone");
+    assert.equal(read({ labels: { nodes: [] }, ...labeled(by("gasho-triage")) })?.skip, undefined, "taken off since");
+  });
+});
+
+describe("headsQuery and parseHeads: the reviews and the conflicts (#1936)", () => {
+  it("reads whether changes are requested on a sub PR, and whether it conflicts with its base", () => {
+    const [a, b, c] = [pull(10), pull(11), pull(12)];
+    assert.match(headsQuery([a]), /\breviewDecision\b[\s\S]*\bmergeable\b/);
+    const node = (head: string, reviewDecision: string | null, mergeable: string) => ({ headRefOid: head, reviewDecision, mergeable, commits: { nodes: [{ commit: { oid: head, statusCheckRollup: null } }] }, comments: { nodes: [] } });
+    const heads = parseHeads({ r0: { p10: node(a.head, "CHANGES_REQUESTED", "CONFLICTING"), p11: node(b.head, "APPROVED", "MERGEABLE"), p12: node(c.head, null, "UNKNOWN") } }, [a, b, c]);
+    assert.deepEqual(heads.get("Gasho.Daemon#10"), { checks: [], approved: undefined, chusai: false, changesRequested: true, conflict: true });
+    assert.deepEqual(heads.get("Gasho.Daemon#11"), { checks: [], approved: undefined, chusai: false });
+    assert.deepEqual(heads.get("Gasho.Daemon#12"), { checks: [], approved: undefined, chusai: false, conflictUnknown: true });
+  });
+});
+
+describe("parseHeads: whose request for changes is left (#1962)", () => {
+  const a = pull(10);
+  const failed = `<!-- chusai review state=failed head=${a.head} main=${"c".repeat(40)} -->\n### Chusai: 実行が途中で落ちたので、衝突を解いていません`;
+  const asks = failed.replace("state=failed", "state=needs-human");
+  const by = (login: string, body = "", state = "CHANGES_REQUESTED") => ({ state, author: { login }, body });
+  const read = (nodes: unknown[], reviewDecision = "CHANGES_REQUESTED") => {
+    const node = { headRefOid: a.head, reviewDecision, mergeable: "MERGEABLE", latestOpinionatedReviews: { nodes }, commits: { nodes: [{ commit: { oid: a.head, statusCheckRollup: null } }] }, comments: { nodes: [] } };
+    const h = parseHeads({ r0: { p10: node } }, [a]).get("Gasho.Daemon#10")!;
+    return { changes: !!h.changesRequested, failed: !!h.chusaiFailed };
+  };
+
+  it("reads the latest reviews that decide, with who gave them and what they say", () => {
+    assert.match(headsQuery([a]), /latestOpinionatedReviews\(first: 100, writersOnly: true\) \{ nodes \{ state author \{ login \} body \} \}/);
+  });
+  it("condition 1: Chusai's own failure alone is no request for changes", () => {
+    assert.deepEqual(read([by("chusai-bot", failed)]), { changes: false, failed: true });
+    assert.deepEqual(read([by("yu1sh", "", "APPROVED"), by("chusai-bot", failed)]), { changes: false, failed: true });
+  });
+  it("conditions 3 to 5: a person's, Chusai asking a person, and a person's beside Chusai's failure are", () => {
+    assert.deepEqual(read([by("yu1sh")]), { changes: true, failed: false });
+    assert.deepEqual(read([by("chusai-bot", asks)]), { changes: true, failed: false });
+    assert.deepEqual(read([by("yu1sh"), by("chusai-bot", failed)]), { changes: true, failed: true });
+  });
+  it("counts one it cannot tell: a person who writes Chusai's marker, Chusai without it, or no reviews read", () => {
+    assert.deepEqual(read([by("yu1sh", failed)]), { changes: true, failed: false });
+    assert.deepEqual(read([by("chusai-bot", "### Chusai")]), { changes: true, failed: false });
+    assert.deepEqual(read([]), { changes: true, failed: false });
+  });
+  it("is none once Chusai took it back", () => {
+    assert.deepEqual(read([by("chusai-bot", failed, "DISMISSED")], ""), { changes: false, failed: false });
   });
 });
 
