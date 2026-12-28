@@ -20,11 +20,12 @@ SPDX-License-Identifier: MPL-2.0
 | ステータス `epic-acceptance` | [`epic.yml`](../.github/workflows/epic.yml) の `epic` と `other-pull-request` | Gasho Triage | `TRIAGE_APP_PRIVATE_KEY` |
 | `stable.json` の確かめ（必須のチェック `scripts` の中。読むだけ。重い手順を省く PR では動かない） | [`ci.yml`](../.github/workflows/ci.yml) の `scripts` | Gasho Epic | `EPIC_APP_PRIVATE_KEY` |
 | Draft でなく、main と衝突した PR に main を取り込み、衝突を解く（Chusai。`epic/` のブランチの PR と、承認を待つ sub PR は扱わない） | [`chusai.yml`](../.github/workflows/chusai.yml)（[4rtofl/Chusai](https://github.com/4rtofl/Chusai) を呼ぶ。検証のコマンドは [`.github/chusai.json`](../.github/chusai.json)） | chusai-bot | `CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`（Org のもの） |
+| 承認のあと、main と衝突している sub PR に Chusai を呼ぶ（ほかのリポジトリの PR を指す） | [`chusai-approved.yml`](../.github/workflows/chusai-approved.yml)（Epic の bot が起動する。手でも起動できる） | chusai-bot（sub PR のリポジトリのトークン） | 上と同じ（`CHUSAI_APP_ID`・`CHUSAI_APP_PRIVATE_KEY`・`CHUSAI_ANTHROPIC_API_KEY`） |
 
 - GitHub の API は、なるべく App のトークンで呼びます。`GITHUB_TOKEN` の上限は、このリポジトリのすべてのワークフローで分け合うためです
 - ステータスを書く所は Commit statuses の権限がある Gasho Triage に、読むだけの所は Gasho Epic にします。トークンは、要る権限とリポジトリだけに絞ります
 - App のトークンを作れないとき（権限が足りない、secret が無い、fork からの PR）は、落ちずに warning（題は「トークン」）を出し、`GITHUB_TOKEN` で続けます
-- `GITHUB_TOKEN` のままなのは、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）と、main の macOS の確かめの見張りだけです。見張りは、ほかのリポジトリの公開の run を読みますが、どちらの App にも Actions の権限が無いためです。呼ぶのは 1 時間に 30 回ほどです
+- `GITHUB_TOKEN` のままなのは、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）、`chusai-approved.yml` を起動する所（[#1938](https://github.com/4rtofl/Gasho.Epic/issues/1938)）、main の macOS の確かめの見張りだけです。どちらの App にも Actions の権限が無いためです。起動のために、`epic.yml` の job `epic` に `actions: write` を付けています。見張りは、ほかのリポジトリの公開の run を読みます。呼ぶのは 1 時間に 30 回ほどです
 
 ## Gasho Epic の App を用意する
 
