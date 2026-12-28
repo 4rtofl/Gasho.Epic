@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# 承認のあと、main と衝突している sub PR に Chusai（https://github.com/4rtofl/Chusai）を呼ぶ（#1938。親は #1932）。
+#
+# - Epic の bot（epic.yml の job epic。scripts/epic/chusai.ts）が、Epic の PR の承認が数えられたときに、衝突している sub PR
+#   （base が main のもの）ごとに 1 回、workflow_dispatch で起動する。手でも起動できる
+# - 承認を待つあいだは、bot が sub PR にラベル chusai:skip を付け、Chusai を止めている。bot は、外してから起動する。ラベルが
+#   ある・Draft・衝突していない PR では、Chusai は何もしないで成功で終わる
+# - 承認のあとに main が進んで生まれた衝突と、base が main に替わった積みの上の sub PR は、各リポジトリの chusai.yml が扱う
+# - epic.yml と分けている。Chusai の resolve.yml の入力の形と合わなくなると、呼ぶ側のファイルごと読み込めなくなるため。
+#   この workflow が起動できない・落ちたときも、Epic の bot の実行は落ちない
+name: Chusai (approved)
+
+run-name: Chusai ${{ inputs.repository }}#${{ inputs.pull-request }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: sub PR のリポジトリ（例：4rtofl/Gasho.Hub）
+        required: true
+        type: string
+      pull-request:
+        description: sub PR の番号
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  packages: read # Gasho.Plugins の npm ci が、GitHub Packages の @4rtofl/gasho-plugin-sdk を入れる
+
+# 同じ PR を同時に 2 つ直さない。動いているものは止めない（衝突を解いている途中かもしれない）
+concurrency:
+  group: chusai-approved-${{ inputs.repository }}-${{ inputs.pull-request }}
+  cancel-in-progress: false
+
+jobs:
+  chusai:
+    uses: 4rtofl/Chusai/.github/workflows/resolve.yml@main
+    with:
+      repository: ${{ inputs.repository }}
+      pull-request: ${{ fromJSON(inputs.pull-request) }}
+      # モデルと経路は chusai.yml と同じ（scripts/epic/workflow.test.ts が確かめる）
+      model: claude-sonnet-5-5
+      anthropic-base-url: https://si.sigw.4rtofl.org/anthropic
+      # Gasho.Plugins の chusai.yml と同じ
+      registry-url: ${{ inputs.repository == '4rtofl/Gasho.Plugins' && 'https://npm.pkg.github.com' || '' }}
+      registry-scope: ${{ inputs.repository == '4rtofl/Gasho.Plugins' && '@4rtofl' || '' }}
+    secrets:
+      anthropic-api-key: ${{ secrets.CHUSAI_ANTHROPIC_API_KEY }}
+      app-id: ${{ secrets.CHUSAI_APP_ID }}
+      app-private-key: ${{ secrets.CHUSAI_APP_PRIVATE_KEY }}

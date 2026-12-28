@@ -510,7 +510,7 @@ Gasho.Senju を貢献の流れに入れるために、人が手で行うこと�
 2. Gasho Triage の App の設定で、webhook を有効にし、宛先を Worker の URL に、secret を同じ値にし、`Issues` を購読する
 3. sub-issue が閉じてから 1 分以内に、Gasho.Epic の `Epic` が `repository_dispatch` で動くのを確かめ、run のリンクを [#1801](https://github.com/4rtofl/Gasho.Epic/issues/1801) に書く
 
-3 を確かめるまで、各リポジトリの `epic-notify.yml` は残します。残っているあいだは、両方が知らせます。
+sub-issue の出来事を知らせるのは、この Worker です。届かなかった知らせは、10 分ごとの見直しが拾います。
 
 貢献の流れにリポジトリを足すときは、App の Repository access にそのリポジトリを足します。入っていないリポジトリの出来事は、Worker に届きません。
 
