@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { GitHubError, type GitHub } from "../lib/github.ts";
 import type { DiscordMessage } from "../notify/discord.ts";
-import { failureMessage, ledgerBody, ledgerOf, LEDGER_ISSUE, sweep, type Job, type Run } from "./watch.ts";
+import { failureMessage, ledgerBody, ledgerOf, LEDGER_ISSUE, sweep, type Job, type Ledger, type Run } from "./watch.ts";
 
 const NOW = Date.parse("2026-12-29T12:00:00Z");
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -317,7 +317,7 @@ describe("failureMessage", () => {
 
 describe("ledgerBody", () => {
   it("reads back as written, and lists what was told", () => {
-    const ledger = { runs: { "100": { at: "2026-12-29T11:00:00Z", pair: "gpui-v1.143.0@0123456", told: true }, "101": { at: "2026-12-29T11:15:00Z", pair: "gpui-v1.143.0@0123456" }, "102": { at: "2026-12-29T11:30:00Z", told: true } } };
+    const ledger: Ledger = { runs: { "100": { at: "2026-12-29T11:00:00Z", pair: "gpui-v1.143.0@0123456", told: true }, "101": { at: "2026-12-29T11:15:00Z", pair: "gpui-v1.143.0@0123456" }, "102": { at: "2026-12-29T11:30:00Z", told: true } } };
     const body = ledgerBody(ledger);
     assert.deepEqual(ledgerOf(body), ledger);
     assert.match(body, /^- `gpui-v1\.143\.0@0123456`：https:\/\/github\.com\/4rtofl\/Gasho\.iOS\/actions\/runs\/100$/m);
@@ -332,13 +332,13 @@ describe("ledgerBody", () => {
 describe("the workflow that runs the watch", () => {
   const yml = readFileSync(new URL("../../.github/workflows/macos-main.yml", import.meta.url), "utf8");
   it("runs it in the job of the watch on main's macOS checks, whether that step failed or not, with the webhook and a token that may write the comment", () => {
-    const step = /\n {6}- (?:name: .*\n {8})?run: node scripts\/ios-release\/main\.ts watch\n([\s\S]*?)(?=\n {6}- |\n*$)/.exec(yml);
-    assert.ok(step, "a step runs scripts/ios-release/main.ts watch");
-    const before = yml.slice(0, step.index);
-    assert.match(before, /run: node scripts\/macos\/main\.ts watch/);
-    assert.match(yml.slice(step.index).split("\n      - ")[1], /if: \$\{\{ !cancelled\(\) \}\}/);
-    assert.match(step[1], /DISCORD_WEBHOOK_URL: \$\{\{ secrets\.STAGING_DISCORD_WEBHOOK_URL \}\}/);
-    assert.match(step[1], /GH_TOKEN: \$\{\{ github\.token \}\}/);
+    const [macos, ios, ...rest] = yml.split(/\n {6}- /).filter((step) => /run: node scripts\/[\w-]+\/main\.ts watch/.test(step));
+    assert.deepEqual(rest, []);
+    assert.match(macos, /run: node scripts\/macos\/main\.ts watch/);
+    assert.match(ios, /run: node scripts\/ios-release\/main\.ts watch/);
+    assert.match(ios, /if: \$\{\{ !cancelled\(\) \}\}/);
+    assert.match(ios, /DISCORD_WEBHOOK_URL: \$\{\{ secrets\.STAGING_DISCORD_WEBHOOK_URL \}\}/);
+    assert.match(ios, /GH_TOKEN: \$\{\{ github\.token \}\}/);
     assert.match(yml, /issues: write/);
   });
 });
