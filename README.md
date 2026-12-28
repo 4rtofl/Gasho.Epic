@@ -24,6 +24,8 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
+Gasho.Web は撤退します（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。撤退の案内を出す版が最後の版で、新しい機能を足しません。画面の作業は Gasho.GPUI で行います（[Gasho.Web には機能を足さない](CONTRIBUTING.md#gashoweb-には機能を足さない)）。
+
 ## 取ってくる
 
 ```sh

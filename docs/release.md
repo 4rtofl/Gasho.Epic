@@ -17,6 +17,7 @@ SPDX-License-Identifier: MPL-2.0
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink の祖先でないときは、何も出さずに成功で終わります
 - リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます
 - 細かい動きは、各リポジトリの README の「リリース」の節にあります
+- Gasho.Web は、撤退の案内を出す版が最後の版です（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。新しい機能を足さず、画面の作業は Gasho.GPUI で行います
 
 ## Gasho と Gasho Canary
 

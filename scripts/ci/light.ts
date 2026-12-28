@@ -8,7 +8,7 @@
 //
 // ci.yml runs it on a pull request, at the merge commit actions/checkout leaves, with the merge commit's parents there
 // (fetch-depth: 2). It compares the merge commit with its first parent, main's side, which is what the merge changes
-// (the head of an Epic draft stays on an earlier main, #1566). It writes `light=true` to GITHUB_OUTPUT only when it is
+// (the head of an Epic pull request stays on an earlier main, #1566, #1806). It writes `light=true` to GITHUB_OUTPUT only when it is
 // sure; anything else, a failure too, leaves the output empty, and every step runs.
 //
 // ci.yml runs main's copy of this file (`git show HEAD^1:scripts/ci/light.ts`), so that a pull request that rewrites it

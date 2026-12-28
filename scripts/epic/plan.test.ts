@@ -401,9 +401,9 @@ describe("keptBase", () => {
   const change = { path: "Gasho.Hub", repo: "Gasho.Hub", from: "a".repeat(40), to: "b".repeat(40), pr: 6 };
   const message = commitMessage(parent, [change]);
   const head = { sha: "9".repeat(40), tree: "8".repeat(40), parents: ["7".repeat(40)], message };
-  const stays = { draft: true, leavesDraft: false };
+  const stays = { leavesDraft: false };
 
-  it("a draft that moves the same things may stay on the commit its head is on (#1567)", () => {
+  it("a pull request that moves the same things may stay on the commit its head is on, draft or not (#1567, #1808)", () => {
     assert.equal(keptBase(stays, head, message), "7".repeat(40));
   });
 
@@ -415,9 +415,8 @@ describe("keptBase", () => {
     assert.equal(keptBase(stays, { ...head, message: series }, commitMessage(parent, [], { from: "1.5", to: "1.6" })), undefined);
   });
 
-  it("not in the run that marks it ready, nor out of draft, nor with no pull request or branch yet", () => {
-    assert.equal(keptBase({ draft: true, leavesDraft: true }, head, message), undefined);
-    assert.equal(keptBase({ draft: false, leavesDraft: false }, head, message), undefined);
+  it("not in the run that marks it ready, nor with no pull request or branch yet", () => {
+    assert.equal(keptBase({ leavesDraft: true }, head, message), undefined);
     assert.equal(keptBase(undefined, head, message), undefined);
     assert.equal(keptBase(stays, undefined, message), undefined);
   });
