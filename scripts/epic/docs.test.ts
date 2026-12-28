@@ -107,7 +107,13 @@ for (const [file, heading] of [
       const ready = text.split("\n").find((l) => /^2\. \**そろった/.test(l)) ?? "";
       assert.match(ready, /変更依頼が残っていない/);
       assert.match(ready, /衝突[^\n]*条件にしません/);
-      assert.match(ready, /Draft に戻し/);
+      assert.match(ready, /Draft に戻し、`review:human` と[^\n]*依頼も外します/);
+      assert.match(ready, /必須のチェックが流れ直しただけでは、[^\n]*Draft に戻しません/);
+    });
+
+    it("lets a change request after the approval stop its own sub pull request only", () => {
+      const approved = text.split("\n").find((l) => /^3\. \**承認された/.test(l)) ?? "";
+      assert.match(approved, /承認のあとに付いた変更依頼が止めるのは、その sub PR だけ/);
     });
 
     it("counts the approval when only Chusai pushed after it, by who pushed", () => {
