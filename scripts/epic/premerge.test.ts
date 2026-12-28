@@ -374,6 +374,39 @@ describe("headsQuery and parseHeads: the reviews and the conflicts (#1936)", () 
   });
 });
 
+describe("parseHeads: whose request for changes is left (#1962)", () => {
+  const a = pull(10);
+  const failed = `<!-- chusai review state=failed head=${a.head} main=${"c".repeat(40)} -->\n### Chusai: 実行が途中で落ちたので、衝突を解いていません`;
+  const asks = failed.replace("state=failed", "state=needs-human");
+  const by = (login: string, body = "", state = "CHANGES_REQUESTED") => ({ state, author: { login }, body });
+  const read = (nodes: unknown[], reviewDecision = "CHANGES_REQUESTED") => {
+    const node = { headRefOid: a.head, reviewDecision, mergeable: "MERGEABLE", latestOpinionatedReviews: { nodes }, commits: { nodes: [{ commit: { oid: a.head, statusCheckRollup: null } }] }, comments: { nodes: [] } };
+    const h = parseHeads({ r0: { p10: node } }, [a]).get("Gasho.Daemon#10")!;
+    return { changes: !!h.changesRequested, failed: !!h.chusaiFailed };
+  };
+
+  it("reads the latest reviews that decide, with who gave them and what they say", () => {
+    assert.match(headsQuery([a]), /latestOpinionatedReviews\(first: 100, writersOnly: true\) \{ nodes \{ state author \{ login \} body \} \}/);
+  });
+  it("condition 1: Chusai's own failure alone is no request for changes", () => {
+    assert.deepEqual(read([by("chusai-bot", failed)]), { changes: false, failed: true });
+    assert.deepEqual(read([by("yu1sh", "", "APPROVED"), by("chusai-bot", failed)]), { changes: false, failed: true });
+  });
+  it("conditions 3 to 5: a person's, Chusai asking a person, and a person's beside Chusai's failure are", () => {
+    assert.deepEqual(read([by("yu1sh")]), { changes: true, failed: false });
+    assert.deepEqual(read([by("chusai-bot", asks)]), { changes: true, failed: false });
+    assert.deepEqual(read([by("yu1sh"), by("chusai-bot", failed)]), { changes: true, failed: true });
+  });
+  it("counts one it cannot tell: a person who writes Chusai's marker, Chusai without it, or no reviews read", () => {
+    assert.deepEqual(read([by("yu1sh", failed)]), { changes: true, failed: false });
+    assert.deepEqual(read([by("chusai-bot", "### Chusai")]), { changes: true, failed: false });
+    assert.deepEqual(read([]), { changes: true, failed: false });
+  });
+  it("is none once Chusai took it back", () => {
+    assert.deepEqual(read([by("chusai-bot", failed, "DISMISSED")], ""), { changes: false, failed: false });
+  });
+});
+
 describe("the stacked sub PRs GitHub does not link (#954)", () => {
   const bottom = pull(79, "main", { headRef: "feat/63-reapply" });
   const top = pull(80, "feat/63-reapply", { headRef: "feat/69-reapply" });

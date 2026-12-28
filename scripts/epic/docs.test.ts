@@ -111,6 +111,17 @@ for (const [file, heading] of [
       assert.match(ready, /必須のチェックが流れ直しただけでは、[^\n]*Draft に戻しません/);
     });
 
+    it("does not hold the review back for Chusai's own failure, and does for a person's request and Chusai asking a person (#1962)", () => {
+      const ready = text.split("\n").find((l) => /^2\. \**そろった/.test(l)) ?? "";
+      assert.match(ready, /Chusai の側の失敗[^。]*の Request changes だけが残る sub PR は、変更依頼が残っていると数えません/);
+      assert.match(ready, /頼む前も、頼んだあとも/);
+      assert.match(ready, /人の変更依頼と、Chusai が人の判断を求めた Request changes は、数えます/);
+    });
+
+    it("names Chusai's own failure among the reasons after the approval (#1962)", () => {
+      assert.match(text, /変更依頼・Chusai の側の失敗・Chusai が人の判断を求めている/);
+    });
+
     it("lets a change request after the approval stop its own sub pull request only", () => {
       const approved = text.split("\n").find((l) => /^3\. \**承認された/.test(l)) ?? "";
       assert.match(approved, /承認のあとに付いた変更依頼が止めるのは、その sub PR だけ/);
