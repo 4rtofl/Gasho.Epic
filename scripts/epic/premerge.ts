@@ -322,11 +322,17 @@ export function mergedGate(a: Acceptance, merged: Acceptance, premerge: boolean,
   return a.state === "success" ? goingIn(left, why) : a;
 }
 
-/** `epic-acceptance` of an approved parent whose sub PRs are going into main: those left, and what holds each up (heldUpBy). */
-export const goingIn = (left: OpenPull[], why?: Map<string, string[]>): Acceptance => ({
-  state: "pending",
-  description: clip(`承認済み。sub PR を main に入れるのを待つ（残り：${left.map((p) => heldRef(p, why)).join("・") || "submodule の更新"}）`),
-});
+/**
+ * `epic-acceptance` of an approved parent whose sub PRs are going into main: those left, and what holds each up
+ * (heldUpBy). Too long for a status, it leaves the owner out and names those held up first (#1936).
+ */
+export function goingIn(left: OpenPull[], why?: Map<string, string[]>): Acceptance {
+  const text = (refs: string[]) => `承認済み。sub PR を main に入れるのを待つ（残り：${refs.join("・") || "submodule の更新"}）`;
+  const full = text(left.map((p) => heldRef(p, why)));
+  if (clip(full) === full) return { state: "pending", description: full };
+  const first = [...left.filter((p) => why?.has(key(p))), ...left.filter((p) => !why?.has(key(p)))];
+  return { state: "pending", description: clip(text(first.map((p) => heldRef(p, why).slice(`${OWNER}/`.length)))) };
+}
 
 /**
  * Whether goingIn tells all that an approved parent waits for (#1936) while its sub PRs are not ready (r): a sub-issue

@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import {
   chusaiAsks,
   checksOf,
+  goingIn,
   headsQuery,
   heldUpBy,
   brokenOf,
@@ -257,6 +258,16 @@ describe("what the sub PRs wait for (#1936)", () => {
     assert.equal(brokenOf([{ ...a, draft: true }, b], state({})), true);
     assert.equal(brokenOf([a, b], state({ checks: [], conflict: true, chusai: true })), false);
     assert.equal(brokenOf([a, b], new Map()), false);
+  });
+
+  it("goingIn: too long for a status, it leaves the owner out and names the sub PRs held up first", () => {
+    const left = [pull(430), pull(434), pull(821), pull(824)];
+    const why = new Map([["Gasho.Daemon#434", ["main と衝突している"]], ["Gasho.Daemon#821", ["変更依頼が残っている"]], ["Gasho.Daemon#824", ["変更依頼が残っている"]]]);
+    const { state, description } = goingIn(left, why);
+    assert.equal(state, "pending");
+    assert.equal(description, "承認済み。sub PR を main に入れるのを待つ（残り：Gasho.Daemon#434（main と衝突している）・Gasho.Daemon#821（変更依頼が残っている）・Gasho.Daemon#824（変更依頼が残っている）・Gasho.Daemon#430）");
+    assert.ok(description.length <= 140);
+    assert.match(goingIn(left.slice(0, 2), why).description, /残り：4rtofl\/Gasho\.Daemon#430・4rtofl\/Gasho\.Daemon#434（main と衝突している）/);
   });
 
   it("heldUpBy: every reason of each sub PR, short for the status and with the checks' names for the body", () => {
