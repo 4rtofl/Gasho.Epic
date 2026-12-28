@@ -15,9 +15,9 @@ Epic の PR が人のレビューを待つかは、親の Issue の `bump:*` だ
 | `bump:minor`・`bump:major`・`bump:*` の無いもの | CODEOWNERS の `*` の行の人（4rna-y）の Approve を待つ |
 | `bump:patch` | 必須のチェックだけで通る。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、上と同じに Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)、[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)） |
 
-- sub-issue がそろうと、bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼します。Approve を待たなくなると、`review:human` を外します。`review:human` は印なので、手で付け外ししても、待つかどうかは変わりません。変えるときは、親の `bump:*` を付け替えます
+- sub-issue がそろい、sub PR に変更依頼が残っていなければ、bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼します。Approve を待たなくなると、`review:human` を外します。`review:human` は印なので、手で付け外ししても、待つかどうかは変わりません。変えるときは、親の `bump:*` を付け替えます
 - `epic-acceptance` は、その人の Approve が今の中身に付くと通ります。その人が親の Issue を立てていても、親の Issue に Assign されていても数えます。ほかの人の Approve では通りません
-- 中身が変わると、bot がもう一度レビューを依頼します。中身が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
+- 中身が変わると、bot がもう一度レビューを依頼します。中身が同じなら、main が進んで bot がコミットを作り直しても、前の Approve を数えます。承認のあとに Chusai だけが sub PR に push したときは、差分が変わっても数えます（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
 - Changes requested を付けると、その人が Approve し直すまで通りません
 - レビューする人は、本文の「スクリーンショット」（[並べ方](epic-pr.md#sub-pr-のスクリーンショット)）と「完了の条件と試験」（[決まり](epic-pr.md#sub-pr-の完了の条件と試験)）で、画面の変化と、条件ごとに何で確かめたかを見られます
 - #1741 より前の決まりで付いたラベル（`review:ui-ux`・`review:auto`）と、bot がほかの人に出したレビューの依頼は、bot が次に見たときに外します（[`scripts/epic/former.ts`](../scripts/epic/former.ts)）
