@@ -140,6 +140,18 @@ for (const [file, heading] of [
   });
 }
 
+describe("what starts Chusai in the repositories (#1940)", () => {
+  // GitHub runs no pull_request workflow on a pull request that conflicts, so its own events do not get it resolved.
+  for (const file of ["CONTRIBUTING.md", "docs/epic-pr.md"]) {
+    it(`${file} says that a conflict waits for the next push to main`, () => {
+      const text = read(file);
+      assert.match(text, /次の main への push で[^\n]*解きます/);
+      assert.match(text, /衝突している PR では `pull_request` の workflow を動かさない/);
+      assert.doesNotMatch(text, /main への push と PR の出来事をきっかけに/);
+    });
+  }
+});
+
 describe("docs/bots.md (#1940)", () => {
   it("names the workflow that calls Chusai after the approval, and the token that starts it", () => {
     const text = read("docs/bots.md");
