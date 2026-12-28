@@ -279,7 +279,8 @@ function fake(o: {
         mutations.push(q);
         return { body: { data: {} } };
       }
-      const draft = pull ? pull.draft && !mutations.some((x) => x.includes("markPullRequestReadyForReview")) : true;
+      const turned = mutations.findLast((x) => /markPullRequestReadyForReview|convertPullRequestToDraft/.test(x));
+      const draft = turned ? turned.includes("convertPullRequestToDraft") : pull ? pull.draft : true;
       return { body: { data: { repository: { pullRequest: { id: "PR_9", state: "OPEN", isDraft: draft, headRefOid: NEW, autoMergeRequest: o.autoMergeBy ? { enabledBy: { login: o.autoMergeBy } } : null } } } } };
     }
     if (path === `${EPIC}/git/ref/heads/main`) return { body: { object: { sha: MAIN } } };
@@ -1209,16 +1210,17 @@ describe("main.ts", () => {
   });
   /** An open sub-issue of Gasho.Hub with the open pull requests that close it. */
   const hubOpen = (prs: ReturnType<typeof openPull>[], number = 5) => ({ ...hubSub("OPEN"), number, closedByPullRequestsReferences: { nodes: prs } });
-  /** The heads query's answer: each sub PR's checks (`ci`), epic-approved and Chusai's comment. */
-  const heads = (prs: { number: number; head: string; ci?: string; approved?: { state: string; description: string }; chusai?: boolean; mergeable?: string; skipBy?: string }[]) => ({
+  /** The heads query's answer: each sub PR's checks (`ci`), epic-approved, Chusai's comment, its reviews and its conflict. */
+  const heads = (prs: { number: number; head: string; ci?: string; approved?: { state: string; description: string }; chusai?: boolean; changes?: boolean; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string }[]) => ({
     r0: Object.fromEntries(
       prs.map((p) => [
         `p${p.number}`,
         {
           headRefOid: p.head,
-          mergeable: p.mergeable ?? "MERGEABLE",
           labels: { nodes: p.skipBy ? [{ name: CHUSAI_SKIP_LABEL.name }] : [] },
           labeled: { nodes: p.skipBy ? [{ actor: { __typename: p.skipBy === "gasho-triage" ? "Bot" : "User", login: p.skipBy }, label: { name: CHUSAI_SKIP_LABEL.name } }] : [] },
+          reviewDecision: p.changes ? "CHANGES_REQUESTED" : null,
+          mergeable: p.conflict ? "CONFLICTING" : p.conflictUnknown ? "UNKNOWN" : "MERGEABLE",
           commits: {
             nodes: [
               {
@@ -1577,7 +1579,7 @@ describe("main.ts", () => {
   // ---- The approvals of a parent whose sub PRs are stacked, run after run (#1780, #1781) ----
 
   /** A sub PR of Gasho.Hub in the stack below: its files are what counts of it (content.ts diffKey). */
-  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; mergeable?: string; skipBy?: string };
+  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; changes?: boolean; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string };
   /**
    * Gasho.Epic with #73 (bump:minor) and its stack in Gasho.Hub (#6, #7 on it, #8 on top), whose state stays from one run
    * to the next: main, the commits and the head of epic/73, the pull request's body, the reviews, and the sub PRs'
@@ -1598,12 +1600,17 @@ describe("main.ts", () => {
       reviews: [] as ReturnType<typeof review>[],
       pulls: { 6: pr(6, 5, "main"), 7: pr(7, 15, "feat/6"), 8: pr(8, 25, "feat/7") } as Record<number, StackPull>,
       labels: ["bump:minor"],
-      /** Whether #9 has `hold`; how the workflow that calls Chusai answers, and what it was asked (#1938). */
-      hold: false,
+      /** How the workflow that calls Chusai answers, and what it was asked (#1938). */
       dispatch: { status: 204 } as Reply,
       calls: [] as unknown[],
       /** The sub PRs with chusai:skip on. */
       skipped: () => Object.entries(w.pulls).filter(([, p]) => !p.merged && p.skipBy).map(([n]) => Number(n)),
+      /** The Epic pull request is a draft, its labels, and whom the bot asked for a review and has no answer of (#1936). */
+      draft: false,
+      on: [] as string[],
+      requested: [] as string[],
+      /** The bot's request stays from one run to the next (GitHub keeps it until the person reviews). */
+      keepRequests: false,
       /** The body cannot be written: the run fails after it moved the head. */
       bodyFails: false,
       commits,
@@ -1651,9 +1658,9 @@ describe("main.ts", () => {
         const gh = fake({
           parents: [issue(73, w.labels, all.length)],
           subs,
-          pull: { draft: false, requested_reviewers: [], body: w.body, labels: w.hold ? [{ name: HOLD_LABEL }] : [], head: { sha: w.head, ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } },
+          pull: { draft: w.draft, labels: w.on.map((name) => ({ name })), requested_reviewers: w.requested.map((login) => ({ login })), body: w.body, head: { sha: w.head, ref: "epic/73", repo: { full_name: "4rtofl/Gasho.Epic" } } },
           reviews: w.reviews,
-          premerge: { heads: heads(open.map((p) => ({ number: p.number, head: p.head, ci: p.ci, approved: approved(p), mergeable: p.mergeable, skipBy: p.skipBy }))) },
+          premerge: { heads: heads(open.map((p) => ({ number: p.number, head: p.head, ci: p.ci, approved: approved(p), changes: p.changes, conflict: p.conflict, conflictUnknown: p.conflictUnknown, skipBy: p.skipBy }))) },
         });
         const statuses: { state: string; description: string }[] = [];
         const from = w.head;
@@ -1722,7 +1729,14 @@ describe("main.ts", () => {
           return gh.route(req, path.replaceAll(w.main, MAIN), body);
         }, { SUB_PR_TOKEN: "triage", CHUSAI_TOKEN: "actions" }, args);
         if (!w.bodyFails) assert.equal(r.code, 0, r.stderr);
-        return { ...r, status: statuses.at(-1), rebuilt: w.head !== from, asked4rna: gh.posted("/requested_reviewers").length > 0 };
+        const asked4rna = gh.posted("/requested_reviewers").length > 0;
+        const turned = gh.mutations.flatMap((m) => /markPullRequestReadyForReview|convertPullRequestToDraft/.exec(m)?.[0] ?? []);
+        if (turned.length > 0) w.draft = turned.at(-1) === "convertPullRequestToDraft";
+        for (const { reviewers } of gh.deleted("/requested_reviewers") as { reviewers: string[] }[]) w.requested = w.requested.filter((u) => !reviewers.includes(u));
+        if (w.keepRequests && asked4rna) w.requested = ["4rna-y"];
+        for (const { labels } of gh.posted(`${EPIC}/issues/9/labels`) as { labels: string[] }[]) w.on.push(...labels);
+        w.on = w.on.filter((name) => !gh.asked().some((a) => a.method === "DELETE" && a.path === `${EPIC}/issues/9/labels/${encodeURIComponent(name)}`));
+        return { ...r, status: statuses.at(-1), rebuilt: w.head !== from, asked4rna, turned };
       },
     };
     return w;
@@ -1746,7 +1760,7 @@ describe("main.ts", () => {
     for (let i = 0; i < 2; i++) {
       const r = await w.step();
       assert.equal(r.rebuilt, false, "the top sub PR stays, and so does the head");
-      assert.match(r.status!.description, /必須のチェックを待つ：ci/);
+      assert.match(r.status!.description, /^承認済み。.*Gasho\.Hub#7（必須のチェックを待っている）/);
       assert.equal(w.rows()[at], key);
     }
   });
@@ -1899,7 +1913,7 @@ describe("main.ts", () => {
     const { w, at } = await approvedStack();
     w.merge(6);
     w.pulls[8].ci = "PENDING"; // not ready for a while: the diffs are not looked at
-    assert.match((await w.step()).status!.description, /必須のチェックを待つ：ci/);
+    assert.match((await w.step()).status!.description, /必須のチェックを待っている/);
     w.pass();
     const r = await w.step();
     assert.equal(r.rebuilt, false);
@@ -1982,6 +1996,150 @@ describe("main.ts", () => {
     assert.deepEqual(w.free(), [7, 8]);
   });
 
+  // #1932, #1936: a sub PR someone asked changes on keeps the review from being asked, and what the sub PRs wait for shows.
+  describe("the requests for changes on the sub PRs, and what each waits for once approved (#1936)", () => {
+    const READY = "markPullRequestReadyForReview";
+    const BACK = "convertPullRequestToDraft";
+    /** The stack as the bot first sees it: a draft. */
+    const draftStack = () => Object.assign(stack(), { draft: true, keepRequests: true });
+    /** The stack out of draft, with 4rna-y asked for a review and no approval yet. */
+    async function askedStack() {
+      const w = draftStack();
+      const r = await w.step();
+      assert.deepEqual([r.turned, r.asked4rna, w.requested, w.on], [[READY], true, ["4rna-y"], ["review:human"]]);
+      return w;
+    }
+
+    it("condition 1: a request for changes on a sub PR alone keeps the draft, and no one is asked for a review", async () => {
+      const w = draftStack();
+      w.pulls[7].changes = true;
+      const r = await w.step();
+      assert.deepEqual([r.turned, r.asked4rna, w.draft, w.on], [[], false, true, []]);
+    });
+
+    it("condition 2: the checklist and epic-acceptance say which sub PRs wait for it, each of them", async () => {
+      const w = draftStack();
+      w.pulls[6].changes = w.pulls[8].changes = true;
+      const r = await w.step();
+      assert.match(w.body, /- \[ \] 4rtofl\/Gasho\.Hub#5：hub（4rtofl\/Gasho\.Hub#6 に変更依頼が残っている）/);
+      assert.match(w.body, /- \[ \] 4rtofl\/Gasho\.Hub#15：hub（マージ前の 4rtofl\/Gasho\.Hub#7。/);
+      assert.match(w.body, /- \[ \] 4rtofl\/Gasho\.Hub#25：hub（4rtofl\/Gasho\.Hub#8 に変更依頼が残っている）/);
+      assert.deepEqual(r.status, { state: "pending", description: "そろった sub-issue：1/3（変更依頼が残っている：4rtofl/Gasho.Hub#6・4rtofl/Gasho.Hub#8）", context: "epic-acceptance", target_url: r.status && (r.status as any).target_url });
+    });
+
+    it("condition 3: once it is gone, the draft goes out and the review is asked for", async () => {
+      const w = draftStack();
+      w.pulls[7].changes = true;
+      await w.step();
+      w.pulls[7].changes = false;
+      const r = await w.step();
+      assert.deepEqual([r.turned, r.asked4rna, w.draft, w.on], [[READY], true, false, ["review:human"]]);
+      assert.match(r.status!.description, /Approve を待つ/);
+    });
+
+    for (const [what, broken] of [["goes back to draft", "draft"], ["gets a request for changes", "changes"]] as const) {
+      it(`condition 4: asked and not approved, a sub PR that ${what} turns the pull request back into a draft; mended, the review is asked for again`, async () => {
+        const w = await askedStack();
+        w.pulls[7][broken] = true;
+        const back = await w.step();
+        assert.deepEqual([back.turned, back.asked4rna, w.draft, w.requested, w.on], [[BACK], false, true, [], []]);
+        assert.match(back.status!.description, broken === "draft" ? /4rtofl\/Gasho\.Hub#7 が Draft/ : /変更依頼が残っている：4rtofl\/Gasho\.Hub#7/);
+        const still = await w.step();
+        assert.deepEqual([still.turned, still.asked4rna], [[], false], "once is enough");
+        w.pulls[7][broken] = false;
+        const again = await w.step();
+        assert.deepEqual([again.turned, again.asked4rna, w.draft, w.requested, w.on], [[READY], true, false, ["4rna-y"], ["review:human"]]);
+      });
+    }
+
+    it("condition 4: it is asked for again though 4rna-y commented on the same content before", async () => {
+      const w = await askedStack();
+      w.requested = [];
+      w.reviews.push(review("4rna-y", "COMMENTED", w.head));
+      w.pulls[7].changes = true;
+      assert.deepEqual((await w.step()).turned, [BACK]);
+      w.pulls[7].changes = false;
+      const again = await w.step();
+      assert.deepEqual([again.turned, again.asked4rna], [[READY], true]);
+    });
+
+    it("condition 4: an approval of what a sub PR no longer holds does not keep the pull request out of draft", async () => {
+      const { w } = await approvedStack();
+      w.push(7, "another line");
+      w.pulls[7].draft = true;
+      const r = await w.step();
+      assert.deepEqual(r.turned, [BACK]);
+      assert.doesNotMatch(r.status!.description, /承認済み/);
+    });
+
+    it("condition 4: checks that run again turn nothing back", async () => {
+      const w = await askedStack();
+      w.push(7);
+      const r = await w.step();
+      assert.deepEqual([r.turned, w.draft, w.requested], [[], false, ["4rna-y"]]);
+    });
+
+    it("condition 4: plan says it would turn it back, and writes nothing", async () => {
+      const w = await askedStack();
+      w.pulls[7].changes = true;
+      const r = await w.step(["plan", "73"]);
+      assert.match(r.stdout, /would turn #9 back into a draft/);
+      assert.deepEqual([r.turned, w.draft, w.requested], [[], false, ["4rna-y"]]);
+    });
+
+    it("condition 5: a sub PR in conflict with main holds the review back in nothing", async () => {
+      const w = draftStack();
+      w.pulls[6].conflict = true;
+      const r = await w.step();
+      assert.deepEqual([r.turned, r.asked4rna], [[READY], true]);
+      assert.match(r.status!.description, /Approve を待つ/);
+      assert.deepEqual((await w.step()).turned, [], "nor turns it back");
+    });
+
+    it("condition 6: approved, epic-acceptance and the body say what each sub PR waits for: a conflict, a request for changes, its checks", async () => {
+      const { w } = await approvedStack();
+      w.pulls[6].conflict = true;
+      w.pulls[7].changes = true;
+      const r = await w.step();
+      assert.deepEqual(r.turned, [], "approved: it stays out of draft");
+      assert.equal(r.status!.state, "pending");
+      assert.equal(r.status!.description, "承認済み。sub PR を main に入れるのを待つ（残り：4rtofl/Gasho.Hub#6（main と衝突している）・4rtofl/Gasho.Hub#7（変更依頼が残っている）・4rtofl/Gasho.Hub#8）");
+      assert.match(w.body, /4rtofl\/Gasho\.Hub#5：hub（承認済み。main に入るのを待つ：4rtofl\/Gasho\.Hub#6（main と衝突している））/);
+      assert.match(w.body, /4rtofl\/Gasho\.Hub#15：hub（承認済み。main に入るのを待つ：4rtofl\/Gasho\.Hub#7（変更依頼が残っている））/);
+      assert.deepEqual(w.free(), [6, 7, 8], "what was let go stays so: a request for changes holds its own sub PR only");
+      // Main taken in with nothing else changed: the checks run again, and the approval stands
+      w.push(6);
+      w.pulls[6].conflict = false;
+      const c = await w.step();
+      assert.deepEqual(c.turned, []);
+      assert.match(c.status!.description, /^承認済み。sub PR を main に入れるのを待つ（残り：4rtofl\/Gasho\.Hub#6（必須のチェックを待っている）・4rtofl\/Gasho\.Hub#7（変更依頼が残っている）/);
+      assert.match(w.body, /4rtofl\/Gasho\.Hub#6（必須のチェックを待つ：ci）/);
+    });
+
+    it("condition 6: a conflict with the sub PR below in the stack says so", async () => {
+      const { w } = await approvedStack();
+      w.pulls[7].conflict = true;
+      assert.match((await w.step()).status!.description, /4rtofl\/Gasho\.Hub#7（下の sub PR と衝突している）/);
+    });
+
+    it("an approval given while a sub PR waits for changes and the pull request is a draft lets no sub PR go", async () => {
+      const w = draftStack();
+      w.pulls[7].changes = true;
+      await w.step();
+      w.approve();
+      const r = await w.step();
+      assert.deepEqual([r.turned, w.free()], [[], []]);
+      assert.match(r.status!.description, /変更依頼が残っている：4rtofl\/Gasho\.Hub#7/);
+    });
+
+    it("a bump:patch parent that waits for no approval reads none of it", async () => {
+      const gh = fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true, requested_reviewers: [] }, premerge: { heads: heads([{ number: 6, head: H, changes: true }]) } });
+      assert.equal((await run("workflow_run", ciDone, gh.route)).code, 0);
+      assert.ok(!gh.queries.some((q) => q.includes("reviewDecision")));
+      assert.equal(epicStatus(gh).description, "main に入った sub-issue：0/1");
+    });
+  });
+
   it("goes on by itself from the approval to the merge, though the head is built again while the next sub PR's checks run (#1780)", async () => {
     const { w, at } = await approvedStack();
     const letGo = async (left: number[]) => {
@@ -2048,7 +2206,7 @@ describe("main.ts", () => {
 
   it("condition 3: leaves a chusai:skip a person put, and does not call Chusai there (#1938)", async () => {
     const w = stack();
-    Object.assign(w.pulls[6], { skipBy: "a-person", mergeable: "CONFLICTING" });
+    Object.assign(w.pulls[6], { skipBy: "a-person", conflict: true });
     await w.step();
     w.approve();
     await w.step();
@@ -2058,7 +2216,7 @@ describe("main.ts", () => {
 
   it("condition 4: calls Chusai on the sub PR on main that conflicts when it is approved, once (#1938)", async () => {
     const w = stack();
-    for (const n of [6, 7]) w.pulls[n].mergeable = "CONFLICTING"; // #7 is stacked on #6: not called
+    for (const n of [6, 7]) w.pulls[n].conflict = true; // #7 is stacked on #6: not called
     await w.step();
     assert.deepEqual(w.calls, []);
     w.approve();
@@ -2071,33 +2229,33 @@ describe("main.ts", () => {
 
   it("condition 4: looks again while GitHub has not worked out whether it conflicts (#1938)", async () => {
     const w = stack();
-    w.pulls[6].mergeable = "UNKNOWN";
+    w.pulls[6].conflictUnknown = true;
     await w.step();
     w.approve();
     await w.step();
     assert.deepEqual(w.calls, []);
-    w.pulls[6].mergeable = "CONFLICTING";
+    Object.assign(w.pulls[6], { conflict: true, conflictUnknown: false });
     await w.step();
     assert.deepEqual(w.calls, [call(6)]);
   });
 
   it("condition 5: does not call Chusai when no sub PR conflicts, nor for a conflict that comes after (#1938)", async () => {
     const { w } = await approvedStack();
-    w.pulls[6].mergeable = "CONFLICTING"; // main moved: the repository's chusai.yml resolves it
+    w.pulls[6].conflict = true; // main moved: the repository's chusai.yml resolves it
     await w.step();
     assert.deepEqual(w.calls, []);
   });
 
   it("condition 6: does not call Chusai while the Epic pull request has hold, and does once it is off (#1938)", async () => {
     const w = stack();
-    w.pulls[6].mergeable = "CONFLICTING";
+    w.pulls[6].conflict = true;
     await w.step();
-    w.hold = true;
+    w.on.push(HOLD_LABEL);
     w.approve();
     await w.step();
     assert.deepEqual(w.calls, []);
     assert.deepEqual(w.skipped(), [6, 7, 8]);
-    w.hold = false;
+    w.on = [];
     await w.step();
     assert.deepEqual(w.calls, [call(6)]);
     assert.deepEqual(w.skipped(), []);
@@ -2105,7 +2263,7 @@ describe("main.ts", () => {
 
   it("condition 7: goes on to the end when the workflow that calls Chusai cannot be started, and tries again the next run (#1938)", async () => {
     const w = stack();
-    w.pulls[6].mergeable = "CONFLICTING";
+    w.pulls[6].conflict = true;
     await w.step();
     w.approve();
     for (const dispatch of [{ status: 404, body: { message: "Not Found" } }, { status: 422, body: { message: "Workflow does not have 'workflow_dispatch' trigger" } }, { status: 403, body: { message: "API rate limit exceeded" }, headers: { "x-ratelimit-remaining": "0" } }]) {
@@ -2144,7 +2302,7 @@ describe("main.ts", () => {
   it("plan says what it would do with chusai:skip and Chusai, and writes nothing (#1938)", async () => {
     const w = stack();
     assert.match((await w.step(["plan", "73"])).stdout, /would label 4rtofl\/Gasho\.Hub#6 chusai:skip/);
-    w.pulls[6].mergeable = "CONFLICTING";
+    w.pulls[6].conflict = true;
     await w.step();
     w.approve();
     const { stdout } = await w.step(["plan", "73"]);

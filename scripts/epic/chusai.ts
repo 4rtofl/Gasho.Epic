@@ -5,9 +5,10 @@
 // When Chusai (4rtofl/Chusai) works on the sub PRs of a parent that waits for an approval (4rtofl/Gasho.Epic#1938): not
 // before the approval, and then on those that conflict with main.
 //
-// - While the approval does not count for what the sub PRs hold (stands), the bot keeps the label chusai:skip on each of
-//   them, which Chusai leaves alone. It goes by the approval, not by `epic-approved`: that goes back to pending also when
-//   one sub PR's checks run again, and a label put back then would drop the runs of Chusai that wait for the others.
+// - While the approval does not count for what the sub PRs hold (main.ts approvedNow), or the Epic pull request has `hold`,
+//   the bot keeps the label chusai:skip on each of them, which Chusai leaves alone. It goes by the approval, not by
+//   `epic-approved`: that goes back to pending also when one sub PR's checks run again, and a label put back then would
+//   drop the runs of Chusai that wait for the others.
 // - Once the approval counts, the bot takes off the labels it put. A person's stays: the bot tells them apart by who
 //   labeled the pull request last (premerge.ts parseHeads, HeadState.skip), which a person cannot make up, and which needs
 //   no second label in every repository.
@@ -27,9 +28,8 @@ interface Ref {
   repo: string;
   number: number;
 }
-/** A sub PR the approval counts for, at the head it had then. */
+/** A sub PR the approval counts for. */
 export interface Released extends Ref {
-  head: string;
   /** Looked at for a conflict since the approval, and Chusai called if there was one. */
   looked?: boolean;
 }
@@ -41,17 +41,6 @@ export interface ChusaiState {
 }
 
 export const same = (a: Ref, b: Ref) => a.repo === b.repo && a.number === b.number;
-
-/**
- * Whether the approval counts for what the sub PRs hold: approved, or approved before (was) with nothing but the readiness
- * of a sub PR (its checks, say) missing since. The diffs are not read while one is not ready, so a sub PR with another
- * head, or a new one, ends it until all are ready.
- */
-export function stands(o: { approved: boolean; ready: boolean; hold: boolean; draft: boolean; changes: boolean; pulls: OpenPull[]; was: Released[] }): boolean {
-  if (o.approved) return true;
-  if (o.ready || o.hold || o.draft || o.changes || o.was.length === 0) return false;
-  return o.pulls.every((p) => o.was.some((w) => same(w, p) && w.head === p.head));
-}
 
 /** What to do with chusai:skip on each sub PR: on those that wait and have none, the bot's off those that do not. */
 export function skipSteps(pulls: OpenPull[], heads: Map<string, HeadState>, waits: (p: OpenPull) => boolean): { p: OpenPull; to: "on" | "off" }[] {
@@ -70,17 +59,17 @@ export function skipSteps(pulls: OpenPull[], heads: Map<string, HeadState>, wait
 export function callStep(p: OpenPull, h: HeadState | undefined, main: string, was?: Released): "call" | "done" | "later" {
   if (was?.looked || p.base !== main || h?.chusai) return "done";
   if (!h || h.skip || p.draft) return "later";
-  if (h.mergeable === "CONFLICTING") return "call";
-  return h.mergeable === "MERGEABLE" ? "done" : "later";
+  if (h.conflict) return "call";
+  return h.conflictUnknown ? "later" : "done";
 }
 
-const STATE = "gasho-epic-chusai";
+const STATE = "gasho-epic-chusai-skip";
 
 /** The hidden line, or undefined when there is nothing to keep. */
 export function chusaiComment(s: ChusaiState): string | undefined {
   if (s.skip.length === 0 && s.released.length === 0) return undefined;
   const ref = ({ repo, number }: Ref) => ({ repo, number });
-  return `<!-- ${STATE} ${JSON.stringify({ skip: s.skip.map(ref), released: s.released.map((r) => ({ ...ref(r), head: r.head, ...(r.looked ? { looked: true } : {}) })) })} -->`;
+  return `<!-- ${STATE} ${JSON.stringify({ skip: s.skip.map(ref), released: s.released.map((r) => ({ ...ref(r), ...(r.looked ? { looked: true } : {}) })) })} -->`;
 }
 
 /** The line as the bot last wrote it in the body; nothing when there is none or it cannot be read. */
@@ -90,7 +79,7 @@ export function parseChusaiState(body: string | null | undefined): ChusaiState {
     const s = JSON.parse(new RegExp(`<!-- ${STATE} (\\{.*?\\}) -->`).exec(body ?? "")?.[1] ?? "{}");
     return {
       skip: (Array.isArray(s.skip) ? s.skip : []).filter(isRef),
-      released: (Array.isArray(s.released) ? s.released : []).filter((r: any) => isRef(r) && typeof (r as Released).head === "string"),
+      released: (Array.isArray(s.released) ? s.released : []).filter(isRef),
     };
   } catch {
     return { skip: [], released: [] };
