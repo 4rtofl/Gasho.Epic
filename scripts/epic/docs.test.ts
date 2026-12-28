@@ -74,6 +74,17 @@ describe("Chusai in CONTRIBUTING.md (#1940)", () => {
     assert.match(text, /`chusai:skip`/);
   });
 
+  it("says that the label goes by whether the approval counts, not by epic-approved", () => {
+    assert.match(text, /承認が今の中身に数えられていないあいだ[^\n]*`chusai:skip`/);
+    assert.match(text, /CI を待つだけで `epic-approved` が pending に戻っても、付け直しません/);
+    assert.doesNotMatch(text, /`epic-approved` が pending の sub PR にラベル/);
+  });
+
+  it("says that it asks for changes when its call to Claude failed too, and tries again the next time", () => {
+    assert.match(text, /Claude の呼び出し[^\n]*落ちたときも[^\n]*Request changes/);
+    assert.match(text, /次の回で呼び直します/);
+  });
+
   it("says that it asks for changes when it cannot resolve, and that the person in charge fixes it", () => {
     assert.match(text, /直せないとき[^\n]*Request changes/);
     assert.match(text, /Request changes が付いたら、[^\n]*担当[^\n]*直し/);
