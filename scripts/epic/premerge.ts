@@ -15,7 +15,8 @@
 //   above, the checks the repository requires on it (but `epic-approved`) passed, no request for changes is left on it
 //   (#1936), and Chusai is not asking a person on its head. Once every sub-issue that counts is ready, the bot marks the
 //   Epic pull request ready and asks for the review as it did once every sub-issue was on main. A conflict with main does
-//   not count: Chusai resolves it after the approval (#1932).
+//   not count: Chusai resolves it after the approval (#1932). Nor does Chusai's request for changes when it failed on its
+//   own side (#1962), which leaves the conflict as it was.
 // - Asked and not approved yet, a sub PR that goes back to draft or gets a request for changes (brokenOf) turns the Epic
 //   pull request back into a draft, and the review is asked for again once that is mended (#1936). Checks that run again
 //   do not: they would turn it back and forth.
@@ -63,8 +64,13 @@ export interface HeadState {
   chusai: boolean;
   /** The sub PR has the `hold` label (#1449): it stays out of main, approved or not, until a person takes the label off. */
   hold?: boolean;
-  /** Someone asked for changes on it and has not taken that back (GitHub's `reviewDecision`, #1936). */
+  /** Someone asked for changes on it and has not taken that back (GitHub's `reviewDecision`, #1936), Chusai's own failure aside. */
   changesRequested?: boolean;
+  /**
+   * Chusai's request for changes says that it failed on its own side (#1962). That holds no review back: it leaves the
+   * conflict as it was, for Chusai to solve after the approval.
+   */
+  chusaiFailed?: boolean;
   /** It conflicts with its base (GitHub's `mergeable`, #1936); not known while GitHub works it out. */
   conflict?: boolean;
   /** GitHub has not worked out yet whether it conflicts (#1938). */
@@ -283,6 +289,7 @@ export function heldUpBy(subs: SubIssue[], heads: Map<string, HeadState>, requir
     if (h?.hold) why.push(`\`${HOLD_LABEL}\` のラベルがある`);
     if (h?.conflict) why.push(`${p.base === main ? "main" : "下の sub PR"} と衝突している`);
     if (h?.changesRequested) why.push("変更依頼が残っている");
+    if (h?.chusaiFailed) why.push("Chusai が衝突を解けなかった（Chusai の側の失敗）");
     if (h?.chusai) why.push("Chusai が人の判断を求めている");
     const c = h ? checksOf(required.get(p.repo), h) : undefined;
     if (!c) why.push("チェックを読めていない");
@@ -357,9 +364,26 @@ export function chusaiAsks(comments: { login: string; body: string }[], head: st
   return state === "needs-human" && at.length >= 7 && head.startsWith(at);
 }
 
+/** The marker of Chusai's request for changes when it failed on its own side (REVIEW_MARKER_PATTERN there); state=needs-human asks a person. */
+const CHUSAI_FAILED = /<!-- chusai review state=failed head=[0-9a-f]+ main=[0-9a-f]+ -->/;
+
+/**
+ * Whose request for changes is left on a pull request (#1962): Chusai's own failure, or any other. One it cannot tell
+ * counts as any other. By the author too, since anyone can write the marker.
+ */
+function requestsOf(node: any): Pick<HeadState, "changesRequested" | "chusaiFailed"> {
+  if (node.reviewDecision !== "CHANGES_REQUESTED") return {};
+  const asked = ((node.latestOpinionatedReviews?.nodes ?? []) as any[]).filter((r) => r?.state === "CHANGES_REQUESTED");
+  const failed = asked.filter((r) => isChusai(r.author?.login ?? "") && CHUSAI_FAILED.test(r.body ?? ""));
+  return {
+    ...(failed.length === 0 || failed.length < asked.length ? { changesRequested: true } : {}),
+    ...(failed.length > 0 ? { chusaiFailed: true } : {}),
+  };
+}
+
 const NAME = /^[A-Za-z0-9._-]+$/;
 
-/** One GraphQL query for the heads of the open sub PRs: the checks and statuses on each, the reviews' decision, whether it conflicts, and the last comments. */
+/** One GraphQL query for the heads of the open sub PRs: the checks and statuses on each, the reviews' decision and the reviews it comes from, whether it conflicts, and the last comments. */
 export function headsQuery(pulls: OpenPull[]): string {
   const repos = [...new Set(pulls.map((p) => p.repo))].filter((r) => NAME.test(r));
   const parts = repos.map((repo, i) => {
@@ -369,6 +393,7 @@ export function headsQuery(pulls: OpenPull[]): string {
         (p) => `p${p.number}: pullRequest(number: ${p.number}) {
         headRefOid
         reviewDecision
+        latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state author { login } body } }
         mergeable
         labels(first: 100) { nodes { name } }
         labeled: timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { actor { __typename login } label { name } } } }
@@ -422,7 +447,7 @@ export function parseHeads(data: any, pulls: OpenPull[]): Map<string, HeadState>
     const comments = ((node.comments?.nodes ?? []) as any[]).map((c) => ({ login: c?.author?.login ?? "", body: c?.body ?? "" }));
     const hold = ((node.labels?.nodes ?? []) as any[]).some((l) => l?.name === HOLD_LABEL);
     const skip = skipOf(node);
-    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}), ...(node.reviewDecision === "CHANGES_REQUESTED" ? { changesRequested: true } : {}), ...(node.mergeable === "CONFLICTING" ? { conflict: true } : {}), ...(node.mergeable === "UNKNOWN" ? { conflictUnknown: true } : {}), ...(skip ? { skip } : {}) });
+    out.set(key(p), { checks, approved, chusai: chusaiAsks(comments, p.head), ...(hold ? { hold } : {}), ...requestsOf(node), ...(node.mergeable === "CONFLICTING" ? { conflict: true } : {}), ...(node.mergeable === "UNKNOWN" ? { conflictUnknown: true } : {}), ...(skip ? { skip } : {}) });
   }
   return out;
 }
