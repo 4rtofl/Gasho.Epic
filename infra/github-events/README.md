@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # gasho-github-events
 
-各リポジトリの Issue が立った・閉じた・開き直したことを、Gasho.Epic の bot（[`epic.yml`](../../.github/workflows/epic.yml)）に知らせる Cloudflare Worker（[4rtofl/Gasho.Epic#1800](https://github.com/4rtofl/Gasho.Epic/issues/1800)）。各リポジトリの `epic-notify.yml` の代わりである。GitHub Actions では、API を 1 回呼ぶだけの知らせも、重い job と同じ列でランナーを待つ。Worker なら待たない。
+各リポジトリの Issue が立った・閉じた・開き直したことを、Gasho.Epic の bot（[`epic.yml`](../../.github/workflows/epic.yml)）に知らせる Cloudflare Worker（[4rtofl/Gasho.Epic#1800](https://github.com/4rtofl/Gasho.Epic/issues/1800)）。各リポジトリにあった `epic-notify.yml` の代わりである。GitHub Actions では、API を 1 回呼ぶだけの知らせも、重い job と同じ列でランナーを待つ。Worker なら待たない。
 
 GitHub App「Gasho Triage」の webhook を受けて、次の順に動く。
 
@@ -20,11 +20,20 @@ GitHub App「Gasho Triage」の webhook を受けて、次の順に動く。
 
 App の JWT とトークンの処理は、`infra/release-trigger` と同じもの（[`infra/lib/github-app.ts`](../lib/github-app.ts)）を使う。直したら、両方の Worker をデプロイする。
 
-各リポジトリの `epic-notify.yml` は、この Worker が本番で動いたのを確かめたあと、#1800 のほかの sub-issue が消す。それまでは両方が知らせる。Gasho.Epic の bot は、同じ知らせを 2 度受けても、同じ親を作り直すだけである。
+GitHub Actions で同じ知らせを送っていた各リポジトリの `epic-notify.yml` は、この Worker が本番で動いたのを確かめたあとに消した。sub-issue の出来事を知らせるのは、この Worker である。
 
 ## 準備（人が行う）
 
-順番は、1. 秘密鍵を作る → 2. デプロイする → 3. App の webhook を設定する → 4. 確かめる。Cloudflare のアカウントは `infra/release-trigger` と同じものを使う。先に `npx cf auth login` でログインしておく。
+順番は、1. 秘密鍵を作る → 2. デプロイする → 3. App の webhook を設定する → 4. 確かめる。先に `npx cf auth login` でログインしておく。
+
+Cloudflare のアカウントは、4rtofl の Org のもの（`infra/release-trigger` と同じ）を使う。`cf` には、Org 用のログイン（プロファイル）を `--profile` で、Org のアカウントの ID を `CLOUDFLARE_ACCOUNT_ID` で、コマンドごとに指す。ログインの名前は人ごとに違うので、`npx cf auth list` で確かめる。Org のログインではアカウントが 2 つ以上見えることがあり、指さないと「More than one account available but unable to select one in non-interactive mode」で止まる。ID は秘密ではないが、ここには書かない。次で読む。
+
+```sh
+npx cf auth list
+npx cf accounts list --profile <ログインの名前>
+```
+
+下のコマンドの `<アカウントの ID>` と `<ログインの名前>` には、ここで確かめたものを入れる。
 
 ### 1. 秘密鍵を作る
 
@@ -47,7 +56,7 @@ npm ci
   export WEBHOOK_SECRET=$(openssl rand -hex 32)
   openssl pkcs8 -topk8 -nocrypt -in <落とした鍵>.pem |
     node -e 'console.log(JSON.stringify({ GITHUB_APP_PRIVATE_KEY: fs.readFileSync(0, "utf8"), GITHUB_WEBHOOK_SECRET: process.env.WEBHOOK_SECRET }))' > "$secrets"
-  npx cf deploy --secrets-file "$secrets" && echo "webhook の secret: $WEBHOOK_SECRET"
+  CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf deploy --profile <ログインの名前> --secrets-file "$secrets" && echo "webhook の secret: $WEBHOOK_SECRET"
 )
 ```
 
@@ -55,7 +64,7 @@ npm ci
 
 デプロイの出力に、Worker の URL（`https://gasho-github-events.<アカウントのサブドメイン>.workers.dev`）が出る。ブラウザで開いて `POST only` と出れば、動いている。
 
-2 回目からは、`npx cf deploy` だけでよい。secret は前のものが残る。
+2 回目からは、`CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf deploy --profile <ログインの名前>` だけでよい。secret は前のものが残る。
 
 ### 3. App の webhook を設定する
 
@@ -76,7 +85,7 @@ Gasho.Epic 以外のリポジトリで、親につながった sub-issue が閉�
 gh run list -R 4rtofl/Gasho.Epic --workflow epic.yml --event repository_dispatch --limit 5
 ```
 
-`epic-notify.yml` が残っているあいだは、それでも `repository_dispatch` の実行が作られる。Worker のものかは、Worker のログ（`npx cf observability tail --worker gasho-github-events`）に `Gasho.Hub#12 closed: told Gasho.Epic` のような行が出た時刻と、App の Advanced の Recent Deliveries の返事（`told Gasho.Epic`）で見分ける。
+Worker が知らせたことは、Worker のログ（`CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf observability tail --worker gasho-github-events --profile <ログインの名前>`）に `Gasho.Hub#12 closed: told Gasho.Epic` のような行が出ることと、App の Advanced の Recent Deliveries の返事（`told Gasho.Epic`）でも確かめられる。
 
 ### 独自のドメインにする
 
@@ -84,7 +93,7 @@ gh run list -R 4rtofl/Gasho.Epic --workflow epic.yml --event repository_dispatch
 
 ## 動かないとき
 
-App の設定の Advanced の Recent Deliveries に、送った webhook と Worker の返事が並ぶ。Redeliver で送り直せる。理由は、Worker のログ（Cloudflare のダッシュボードか、`npx cf observability tail --worker gasho-github-events`）に出る。ログに、秘密鍵・secret・トークン・webhook の本文は出さない。
+App の設定の Advanced の Recent Deliveries に、送った webhook と Worker の返事が並ぶ。Redeliver で送り直せる。理由は、Worker のログ（Cloudflare のダッシュボードか、`CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf observability tail --worker gasho-github-events --profile <ログインの名前>`）に出る。ログに、秘密鍵・secret・トークン・webhook の本文は出さない。
 
 - Recent Deliveries に `issues` が無い：webhook が Active でない、`Issues` を購読していない、そのリポジトリが App の Repository access に入っていない（3 を見る）
 - 200 で `ignored: …`：扱わない出来事だった。`ping`、ほかの action、Gasho.Epic 自身の Issue は、これで正しい
@@ -104,14 +113,14 @@ App の設定の Advanced の Recent Deliveries に、送った webhook と Work
 秘密鍵：App の画面で新しい鍵を作り、変換して入れる。動いたのを確かめてから、App の画面で、この Worker の古い鍵だけを Delete する（`TRIAGE_APP_PRIVATE_KEY` の鍵を消すと、ほかの bot が止まる）。落とした鍵のファイルも消す。
 
 ```sh
-openssl pkcs8 -topk8 -nocrypt -in <落とした鍵>.pem | npx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gasho-github-events --type secret_text
+openssl pkcs8 -topk8 -nocrypt -in <落とした鍵>.pem | CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gasho-github-events --type secret_text --profile <ログインの名前>
 ```
 
 webhook の secret：新しい値を作って Worker に入れ、続けて同じ値を App の Secret に入れる。2 つがずれているあいだに届いた webhook は 401 になる。Recent Deliveries から送り直すか、10 分ごとの見直しに任せる。
 
 ```sh
 secret=$(openssl rand -hex 32)
-printf %s "$secret" | npx cf workers secrets update GITHUB_WEBHOOK_SECRET --worker gasho-github-events --type secret_text && echo "$secret"
+printf %s "$secret" | CLOUDFLARE_ACCOUNT_ID=<アカウントの ID> npx cf workers secrets update GITHUB_WEBHOOK_SECRET --worker gasho-github-events --type secret_text --profile <ログインの名前> && echo "$secret"
 ```
 
 ## テスト
