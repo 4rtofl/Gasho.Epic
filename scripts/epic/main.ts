@@ -79,12 +79,13 @@
 // While the approval does not count, the bot keeps the label chusai:skip on those sub PRs, so that Chusai leaves them
 // alone; once it does, it takes its labels off and starts chusai-approved.yml for the ones on main that conflict (chusai.ts,
 // #1938).
-// A bump:patch parent whose open sub PR changes `.ael/` (AEL, #1200, #1202:
-// scripts/lib/epic-approval.ts changesAel) goes the same way: the sub PR bot holds that sub PR (`epic-approved`
-// pending), and the bot points at the open sub PRs' heads, waits for a code owner's approval of what it holds
+// A bump:patch parent whose open sub PR loosens the forbidden dependencies of `.ael/`, or may (AEL, #1200, #1202, #2057:
+// scripts/lib/epic-approval.ts loosensAel, scripts/lib/ael.ts) goes the same way: the sub PR bot holds that sub PR
+// (`epic-approved` pending), and the bot points at the open sub PRs' heads, waits for a code owner's approval of what it holds
 // now and then puts `epic-approved` on that sub PR.
 // It reads the files of a bump:patch parent's open sub PRs every run for it. The other sub PRs of such a parent wait for
-// nothing: the bot leaves their `epic-approved` alone. Once no open sub PR changes `.ael/` (they went into main), the
+// nothing: the bot leaves their `epic-approved` alone, but for one that changes `.ael/`, loosens nothing and is still
+// pending, as before #2057: that one it lets go. Once no open sub PR loosens `.ael/` (they went into main), the
 // parent goes by its bump:* again.
 // The bot assigns its pull request to the assignees of the parent's sub PRs (#1029): those on main, and the open ones
 // it points at. It only adds them, so the ones a person put there stay.
@@ -180,7 +181,8 @@ import { FORMER_LABELS, formerReviewer, hadUiUx } from "./former.ts";
 import { SWEEP_MS, knownRepos, readDropped, rotate, type Dropped } from "./dropped.ts";
 import { REVERTS_QUERY, REVERT_WAIT_NOTE, parseReverted, parseReverts, revertGate, revertSection, revertWaits, revertedQuery, type RevertWait, type Reverted } from "./revert.ts";
 import { env, github, isRateLimited, isStatus, usageLines, type GitHub } from "../lib/github.ts";
-import { AEL_MAX_FILES, changesAel } from "../lib/epic-approval.ts";
+import { judgeAel, type PullFile } from "../lib/ael.ts";
+import { AEL_MAX_FILES, inAel, loosensAel } from "../lib/epic-approval.ts";
 import { declaresSize } from "../triage/plan.ts";
 import {
   CONTEXT,
@@ -661,8 +663,8 @@ async function dropFormerRequest(pr: Pull, asks: string[], dryRun: boolean): Pro
 }
 
 /**
- * The open sub PRs of a bump:patch parent with `ui-ux`, which waited for an approval before #1741 and do not now: those
- * whose `epic-approved` is still pending are looked at again as the sub PR bot does (scripts/sub-pr/run.ts), which only
+ * The open sub PRs of a bump:patch parent that waited for an approval under a rule before and do not now, for the parent's
+ * `ui-ux` (#1741) or for any change of `.ael/` (#2057): those whose `epic-approved` is still pending are looked at again as the sub PR bot does (scripts/sub-pr/run.ts), which only
  * sees one when something happens to it. That passes the ones that wait for nothing. What cannot be written only warns:
  * the next run tries again.
  */
@@ -871,15 +873,20 @@ async function premergeOf(subs: SubIssue[], open?: OpenPull[]): Promise<Premerge
 }
 
 /**
- * The open sub PRs that change `.ael/` (#1202, changesAel): their files, AEL_MAX_FILES at most each (past that, it is
- * taken to), as the sub PR bot reads them. Drafts too: the sub PR bot holds them as well.
+ * The open sub PRs that change `.ael/` (#1202), each with why it waits for a person, or undefined when it loosens nothing
+ * (#2057, ael.ts): their files, AEL_MAX_FILES at most each (past that, they are taken to loosen it), as the sub PR bot
+ * reads them. Drafts too: the sub PR bot holds them as well.
  */
-async function aelPullsOf(pulls: OpenPull[]): Promise<OpenPull[]> {
-  const out: OpenPull[] = [];
+async function aelPullsOf(pulls: OpenPull[]): Promise<Map<OpenPull, string | undefined>> {
+  const out = new Map<OpenPull, string | undefined>();
   for (const p of pulls) {
-    const list = await app.all<{ filename: string; previous_filename?: string }>(`/repos/${OWNER}/${p.repo}/pulls/${p.number}/files`);
+    const repo = `${OWNER}/${p.repo}`;
+    const list = await app.all<PullFile>(`/repos/${repo}/pulls/${p.number}/files`);
     const paths = list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
-    if (changesAel({ paths, complete: list.length <= AEL_MAX_FILES })) out.push(p);
+    const complete = list.length <= AEL_MAX_FILES;
+    const ael = complete ? await judgeAel(app, repo, p.head, list) : undefined;
+    if (loosensAel({ paths, complete, ael })) out.set(p, ael && !ael.kept ? ael.why : `変えたファイルが ${AEL_MAX_FILES} より多く、読み切れない`);
+    else if (paths.some(inAel)) out.set(p, undefined);
   }
   return out;
 }
@@ -950,7 +957,7 @@ async function commentSolved(pr: Pull, solved: ApprovedHeads, dryRun: boolean) {
  * is main). Not approved (or held), a success on an open sub PR's head goes back to pending: the Epic bot's, as the
  * approval of that content no longer stands, and the sub PR bot's FREE_DESCRIPTION, left from before the parent waited
  * for an approval. Without SUB_PR_TOKEN, nothing is written; what blocks it, for the body. A bump:patch parent that waits
- * only for its sub PRs that change `.ael/` (#1202) touches only those (only): the others' success is the sub PR bot's,
+ * only for its sub PRs that may loosen `.ael/` (#1202) touches only those (only): the others' success is the sub PR bot's,
  * which it would write again.
  */
 async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved: boolean, dryRun: boolean, only?: OpenPull[]): Promise<string | undefined> {
@@ -1269,11 +1276,12 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const { sha: mainSha, tree: mainTree, entries, submodules, versions: now, versionsFile } = await mainOnce();
 
   // A parent that waits for an approval (#894, #897): its sub PRs stay out of main until it is approved, and the pull
-  // request points at their heads meanwhile (premerge.ts). So does any other parent with an open sub PR that changes
-  // `.ael/` (#1202): the sub PR bot holds that one. Every other parent goes on its sub PRs on main, as before.
+  // request points at their heads meanwhile (premerge.ts). So does any other parent with an open sub PR that loosens
+  // `.ael/`, or may (#1202, #2057): the sub PR bot holds that one. Every other parent goes on its sub PRs on main, as before.
   const waits = approvalNeeded({ labels });
   let pre: Premerge | undefined;
   let ael: OpenPull[] = [];
+  let aelWhy = new Map<OpenPull, string | undefined>();
   // The open sub PRs of a parent that waits for nothing, for the chusai:skip left on them (#1938)
   let freed: OpenPull[] = [];
   const chusaiWas = parseChusaiState(open?.body);
@@ -1281,15 +1289,15 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   else {
     const open = await openSubPullsOf(subs);
     freed = open;
-    ael = open.length > 0 ? await aelPullsOf(open) : [];
+    aelWhy = await aelPullsOf(open);
+    ael = open.filter((p) => aelWhy.get(p) !== undefined);
     if (ael.length > 0) {
       pre = await premergeOf(subs, open);
-      console.log(`${tag}: ${ael.map((p) => `${OWNER}/${p.repo}#${p.number}`).join(" ")} change .ael/: waits for an approval as a bump:minor parent does`);
+      console.log(`${tag}: ${ael.map((p) => `${OWNER}/${p.repo}#${p.number} (${aelWhy.get(p)})`).join(" ")} may loosen .ael/: waits for an approval as a bump:minor parent does`);
     }
-    if (hadUiUx(labels)) {
-      const free = open.filter((p) => !ael.includes(p));
-      if (free.length > 0) await letGoFormer(tag, free, pre?.heads ?? parseHeads(await app.graphql<any>(headsQuery(free)), free), dryRun);
-    }
+    // Those that waited under a rule before: a parent's ui-ux (#1741), any change of `.ael/` (#2057)
+    const free = open.filter((p) => !ael.includes(p) && (hadUiUx(labels) || aelWhy.has(p)));
+    if (free.length > 0) await letGoFormer(tag, free, pre?.heads ?? parseHeads(await app.graphql<any>(headsQuery(free)), free), dryRun);
   }
 
   const changes: Change[] = [];
@@ -1400,7 +1408,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
   const carry = headSha ? await carryOf(parentNumber, subs, own, subStatuses, headSha, open?.body) : undefined;
   // The sub PRs reverted out of main that it carries without their reverts (#899): it waits for them
   const reverts = await revertWaitsOf(tag, subStatuses);
-  // A code owner's approval: bump:minor, bump:major, and a parent with an open sub PR that changes `.ael/` (#1202)
+  // A code owner's approval: bump:minor, bump:major, and a parent with an open sub PR that may loosen `.ael/` (#1202)
   const need = needsApproval(bump) || ael.length > 0;
   // What the pull request holds (#745): the sub PRs on main and their merge commits. The bot keeps the key of every head
   // it puts there in the body, so that an approval of an earlier commit with the same content still counts. The carried
@@ -1505,7 +1513,7 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
         heldUp: approvedNow ? heldUpBy(subs, pre.heads, pre.required, true) : undefined,
         diverged,
         blocked: release?.approved ? release.blocked : undefined,
-        ael: waits ? undefined : ael.map((p) => `${OWNER}/${p.repo}#${p.number}`),
+        ael: waits ? undefined : ael.map((p) => `${OWNER}/${p.repo}#${p.number}：${aelWhy.get(p)}`),
       },
       tests: tests && { section: testsMap.testsSection(tests) },
     },

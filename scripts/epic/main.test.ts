@@ -293,6 +293,8 @@ function fake(o: {
     }
     if (path.startsWith("/repos/4rtofl/Gasho.Hub/rules/branches/main?")) return o.premerge?.rules ?? { body: [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }, { context: "epic-approved" }] } }] };
     if (/^\/repos\/4rtofl\/Gasho\.Hub\/statuses\/[0-9a-f]{40}$/.test(path)) return { body: {} };
+    // The tree of a sub PR's head, for a change of .ael/ (#2057): none to read, unless a test gives one
+    if (/^\/repos\/4rtofl\/Gasho\.Hub\/git\/trees\/[0-9a-f]{40}\?recursive=1$/.test(path)) return { status: 404, body: { message: "Not Found" } };
     // The labels of the sub PRs, and the workflow that calls Chusai (#1938)
     if (path === "/repos/4rtofl/Gasho.Hub/labels" || /^\/repos\/4rtofl\/Gasho\.Hub\/issues\/\d+\/labels/.test(path)) return { body: [] };
     if (path === CHUSAI_DISPATCH) return { status: 204 };

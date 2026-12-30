@@ -15,6 +15,7 @@ import {
   statusStep,
   step,
   waitDescription,
+  type ChangedFiles,
   type ClosingIssue,
   type Gate,
   type PullRequest,
@@ -196,7 +197,7 @@ describe("gateOf (#896)", () => {
     assert.equal(gateOf(pr({ baseRef: "feat/91-first" }), [under(["bump:patch"])]).kind, "free");
   });
   // #1202, #2057: a sub PR that loosens .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
-  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true, ael: { kept: false, why: "`core` の forbids から `gpui` を外す" } } as const;
+  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true, ael: { kept: false, why: "`core` の forbids から `gpui` を外す" } } satisfies ChangedFiles;
   it("waits on a sub PR of a bump:patch Epic that loosens .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])], ael), { kind: "wait", parents: [175] });
@@ -204,7 +205,7 @@ describe("gateOf (#896)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
   });
   it("goes by the parent's bump:* for a sub PR that changes .ael/ and loosens nothing (#2057)", () => {
-    const keeps = { ...ael, ael: { kept: true } } as const;
+    const keeps = { ...ael, ael: { kept: true } } satisfies ChangedFiles;
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], keeps), { kind: "free" });
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], keeps), { kind: "wait", parents: [175] });
   });
