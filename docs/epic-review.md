@@ -13,7 +13,7 @@ Epic の PR が人のレビューを待つかは、親の Issue の `bump:*` だ
 | 親の Issue | Epic の PR |
 |---|---|
 | `bump:minor`・`bump:major`・`bump:*` の無いもの | CODEOWNERS の `*` の行の人（4rna-y）の Approve を待つ |
-| `bump:patch` | 必須のチェックだけで通る。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、上と同じに Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)、[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)） |
+| `bump:patch` | 必須のチェックだけで通る。ただし、`.ael/` の禁じる依存を緩めるか、緩めるかどうかを bot が判断できない開いた sub PR があるあいだは、上と同じに Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)・[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)、[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)） |
 
 - sub-issue がそろい、sub PR に変更依頼が残っていなければ、bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼します。Approve を待たなくなると、`review:human` を外します。`review:human` は印なので、手で付け外ししても、待つかどうかは変わりません。変えるときは、親の `bump:*` を付け替えます
 - `epic-acceptance` は、その人の Approve が今の中身に付くと通ります。その人が親の Issue を立てていても、親の Issue に Assign されていても数えます。ほかの人の Approve では通りません

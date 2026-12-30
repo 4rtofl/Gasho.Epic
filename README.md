@@ -42,7 +42,7 @@ bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic 
 
 ### 承認の要る Epic の sub PR（`epic-approved`）
 
-親の Issue が `bump:minor`・`bump:major` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の下を変える sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
+親の Issue が `bump:minor`・`bump:major` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の禁じる依存を緩める sub PR（緩めるかどうかを bot が判断できないものも）は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)・[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
 ### Gasho（Stable）の切り出しと直し
 
