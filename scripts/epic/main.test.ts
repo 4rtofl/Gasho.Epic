@@ -1481,19 +1481,20 @@ describe("main.ts", () => {
     assert.deepEqual(hubStatuses(gh), []);
   });
 
-  // #1202: a bump:patch parent whose open sub PR changes .ael/ goes as a parent that waits for an approval
+  // #1202, #2057: a bump:patch parent whose open sub PR loosens .ael/, or may, goes as a parent that waits for an approval.
+  // Gasho.Hub's tree is not there to read here, so that a change of .ael/ may loosen it
   const AEL = [...SMALL, { filename: ".ael/hub.k", status: "modified", additions: 2, deletions: 0, patch: "@@ -1 +1 @@\n+component Hub {" }];
   const patchAel = (o: Partial<Parameters<typeof fake>[0]> = {}, pulls = [openPull(6, H)]) =>
     fake({ parents: [issue(73, ["bump:patch"], 1)], subs: [hubOpen(pulls)], pull: { draft: true, requested_reviewers: [] }, files: AEL, premerge: { heads: heads(pulls.map((p) => ({ number: p.number, head: p.headRefOid }))) }, ...o });
 
-  it("a bump:patch parent whose open sub PR changes .ael/ points at its head, asks the code owners and does not pass (#1202)", async () => {
+  it("condition 4: a bump:patch parent whose open sub PR changes .ael/ in a way that cannot be told points at its head, asks the code owners and does not pass (#1202)", async () => {
     const gh = patchAel();
     const r = await run("workflow_run", ciDone, gh.route);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual((gh.posted(`${EPIC}/git/trees`)[0] as { tree: { sha: string }[] }).tree.map((t) => t.sha), [H]);
     const [{ body }] = gh.patched("/pulls/9") as { body: string }[];
-    assert.match(body, /`bump:patch` ですが、`\.ael\/` を変えた sub PR（4rtofl\/Gasho\.Hub#6）があるので、承認の要る Epic と同じに扱います/);
-    assert.match(body, /`\.ael\/` を変えた sub PR があるので、sub-issue がすべてそろうと、bot が CODEOWNERS にレビューを依頼します/);
+    assert.match(body, /`bump:patch` ですが、`\.ael\/` の禁じる依存を緩めるか、緩めるかどうかを bot が判断できない sub PR（4rtofl\/Gasho\.Hub#6：[^）]*読めない[^）]*）があるので、承認の要る Epic と同じに扱います/);
+    assert.match(body, /`\.ael\/` を緩めうる sub PR があるので、sub-issue がすべてそろうと、bot が CODEOWNERS にレビューを依頼します/);
     assert.doesNotMatch(body, /自動でマージします/);
     assert.ok(gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
     assert.deepEqual(gh.posted("/issues/9/labels"), [{ labels: ["review:human"] }]);
@@ -1502,6 +1503,44 @@ describe("main.ts", () => {
     assert.equal(status.state, "pending");
     assert.match(status.description, /4rna-y/);
     assert.deepEqual(hubStatuses(gh), [], "not approved: the sub PR is left pending");
+  });
+
+  /** Gasho.Hub with a spec at the head of #6, which the sub PR's change of `.ael/hub.k` made (#2057). */
+  const withSpec = (route: Route, text: string): Route => (req, path, body) => {
+    if (path === `/repos/4rtofl/Gasho.Hub/git/trees/${H}?recursive=1`) return { body: { truncated: false, tree: [".ael/hub.k", "old.go", "new.go"].map((p) => ({ path: p, type: "blob", mode: "100644" })) } };
+    if (path === `/repos/4rtofl/Gasho.Hub/contents/.ael/hub.k?ref=${H}`) return { body: text };
+    return route(req, path, body);
+  };
+  const OWNS = `impl.Bind(ref.component("hub")) {owns = [impl.glob("new.go")]}`;
+  const HUB_K = `import ael\nael.Component("web") {}\nael.Component("hub") {forbids = [ref.component("web")]}\n`;
+  const ownsOnly = [{ filename: ".ael/hub.k", status: "modified", additions: 1, deletions: 0, patch: `@@ -3 +3,2 @@\n ael.Component("hub") {forbids = [ref.component("web")]}\n+${OWNS}` }, { filename: "new.go", status: "added", additions: 1, deletions: 0, patch: "@@ -0,0 +1 @@\n+x" }];
+
+  it("condition 1: a bump:patch parent whose open sub PR only adds a file to owns goes on main's commits only (#2057)", async () => {
+    const gh = patchAel({ files: ownsOnly });
+    const r = await run("workflow_run", ciDone, withSpec(gh.route, `${HUB_K}${OWNS}\n`));
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual((gh.posted(`${EPIC}/git/trees`) as unknown[]).length, 0, "nothing to move");
+    assert.ok(!gh.mutations.some((m) => m.includes("markPullRequestReadyForReview")));
+    assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[]).map((p) => p.body).join(), /承認の要る Epic と同じ/);
+  });
+
+  it("condition 1: lets go such a sub PR that waited under the rule before #2057", async () => {
+    const waiting = { state: "PENDING", description: "Epic の PR #9 の承認を待つ" };
+    const gh = patchAel({ files: ownsOnly, premerge: { heads: heads([{ number: 6, head: H, approved: waiting }]) } });
+    const did: string[] = [];
+    const r = await run("workflow_run", ciDone, withSpec(withSubPr(gh, ["bump:patch"], did, 2), `${HUB_K}${OWNS}\n`), { SUB_PR_TOKEN: "triage" });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(did, ["status success", "enable"]);
+  });
+
+  it("condition 2: a bump:patch parent whose open sub PR takes a forbids item out waits, and its pull request says why (#2057)", async () => {
+    const files = [{ filename: ".ael/hub.k", status: "modified", additions: 1, deletions: 1, patch: `@@ -3 +3 @@\n-ael.Component("hub") {forbids = [ref.component("web")]}\n+ael.Component("hub") {}` }];
+    const gh = patchAel({ files });
+    const r = await run("workflow_run", ciDone, withSpec(gh.route, HUB_K.replace("forbids = [ref.component(\"web\")]", "")));
+    assert.equal(r.code, 0, r.stderr);
+    assert.match((gh.patched("/pulls/9") as { body: string }[])[0].body, /sub PR（4rtofl\/Gasho\.Hub#6：[^）]*`hub`[^）]*`web`[^）]*）/);
+    assert.deepEqual(gh.posted("/requested_reviewers"), [{ reviewers: ["4rna-y"] }]);
+    assert.equal(epicStatus(gh).state, "pending");
   });
 
   it("approved by a code owner, it puts epic-approved success on the sub PR that changes .ael/, and passes once it is on main (#1202)", async () => {
@@ -1526,14 +1565,14 @@ describe("main.ts", () => {
     fake({ parents: [issue(73, ["bump:patch", "ui-ux"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true, labels: [{ name: "review:ui-ux" }], requested_reviewers: [], body: formerBody("yu1sh") }, files: SMALL, premerge: { heads: heads([{ number: 6, head: H, approved }]) }, ...o });
   const WAITING = { state: "PENDING", description: "Epic の PR #9 の承認を待つ" };
   /** Answers what the sub PR bot (scripts/sub-pr/run.ts) asks of Gasho.Hub#6 with the Triage token, and the rest as gh does. */
-  const withSubPr = (gh: ReturnType<typeof fake>, labels: string[], did: string[]): Route => (req, path, body) => {
+  const withSubPr = (gh: ReturnType<typeof fake>, labels: string[], did: string[], changedFiles = 1): Route => (req, path, body) => {
     if (!req.headers.authorization?.includes("triage")) return gh.route(req, path, body);
     const REPO = "4rtofl/Gasho.Hub";
     if (path === "/graphql") {
       const q: string = JSON.parse(body).query;
       if (q.includes("enablePullRequestAutoMerge")) return did.push("enable"), { body: { data: {} } };
       const parent = { number: 73, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: labels.map((name) => ({ name })) } };
-      return { body: { data: { repository: { nameWithOwner: REPO, defaultBranchRef: { name: "main" }, pullRequest: { id: "PR_6", number: 6, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, changedFiles: 1, body: null, headRepository: { nameWithOwner: REPO }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 5, repository: { nameWithOwner: REPO }, parent }] } } } } } };
+      return { body: { data: { repository: { nameWithOwner: REPO, defaultBranchRef: { name: "main" }, pullRequest: { id: "PR_6", number: 6, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, changedFiles, body: null, headRepository: { nameWithOwner: REPO }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 5, repository: { nameWithOwner: REPO }, parent }] } } } } } };
     }
     if (path === `/repos/${REPO}/commits/${H}/status`) return { body: { statuses: [{ context: "epic-approved", state: "pending", description: WAITING.description }] } };
     if (path === `/repos/${REPO}/statuses/${H}`) return did.push(`status ${JSON.parse(body).state}`), { body: {} };

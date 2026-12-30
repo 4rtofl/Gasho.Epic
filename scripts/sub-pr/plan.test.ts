@@ -195,13 +195,18 @@ describe("gateOf (#896)", () => {
     assert.equal(gateOf(pr({ draft: true }), [under(["bump:minor"])]).kind, "wait");
     assert.equal(gateOf(pr({ baseRef: "feat/91-first" }), [under(["bump:patch"])]).kind, "free");
   });
-  // #1202: a sub PR that changes .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
-  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true };
-  it("waits on a sub PR of a bump:patch Epic that changes .ael/ (#1202)", () => {
+  // #1202, #2057: a sub PR that loosens .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
+  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true, ael: { kept: false, why: "`core` の forbids から `gpui` を外す" } } as const;
+  it("waits on a sub PR of a bump:patch Epic that loosens .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: [], complete: false }), { kind: "wait", parents: [175] }, "files not all read");
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
+  });
+  it("goes by the parent's bump:* for a sub PR that changes .ael/ and loosens nothing (#2057)", () => {
+    const keeps = { ...ael, ael: { kept: true } } as const;
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], keeps), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], keeps), { kind: "wait", parents: [175] });
   });
   it("stays free for a sub PR of a bump:patch Epic that changes nothing under .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: ["src/ael/x.rs", "docs/.ael.md"], complete: true }), { kind: "free" });
