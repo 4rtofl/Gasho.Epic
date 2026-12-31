@@ -4,7 +4,7 @@
 
 # main の macOS の確かめの見張り（#1550）。中身は scripts/macos/。
 #
-# Gasho.GPUI・Gasho.Hub・Gasho.Web は、macOS の確かめを PR でなく main で流す（それぞれの macos.yml。#1549）。落ちても PR は
+# Gasho.GPUI・Gasho.Hub は、macOS の確かめを PR でなく main で流す（それぞれの macos.yml。#1549）。落ちても PR は
 # 止まらないので、ここで main の run を調べ、macOS の job が落ちていたら Discord に知らせる。Webhook の secret はこのリポジトリに
 # だけ置くので、各リポジトリからは送らない。
 #
@@ -19,7 +19,7 @@
 # - 手で動かすこともできる（workflow_dispatch）
 #
 # トークンは GITHUB_TOKEN。どちらの App にも Actions の権限が無く、公開のリポジトリの run を読むのには要らない。呼ぶのは 1 回に
-# 5 回ほど（コメント、3 つのリポジトリの run の一覧、main のコミットのステータス）と、新しく落ちた run ごとに 1 回で、1 時間に 30 回ほど。
+# 4 回ほど（コメント、2 つのリポジトリの run の一覧、main のコミットのステータス）と、新しく落ちた run ごとに 1 回で、1 時間に 25 回ほど。
 name: macOS on main
 
 on:

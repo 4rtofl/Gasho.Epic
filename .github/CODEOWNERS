@@ -15,7 +15,6 @@
 # GitHub は、ファイルに当てはまった最後の行を使う。この行は `*` の行より後ろに置く。
 /Gasho.Daemon
 /Gasho.Hub
-/Gasho.Web
 /Gasho.Mobile
 /Gasho.GPUI
 /Gasho.Plugins

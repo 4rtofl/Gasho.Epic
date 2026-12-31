@@ -25,13 +25,13 @@ SPDX-License-Identifier: MPL-2.0
 - GitHub の API は、なるべく App のトークンで呼びます。`GITHUB_TOKEN` の上限は、このリポジトリのすべてのワークフローで分け合うためです
 - ステータスを書く所は Commit statuses の権限がある Gasho Triage に、読むだけの所は Gasho Epic にします。トークンは、要る権限とリポジトリだけに絞ります
 - App のトークンを作れないとき（権限が足りない、secret が無い、fork からの PR）は、落ちずに warning（題は「トークン」）を出し、`GITHUB_TOKEN` で続けます
-- `GITHUB_TOKEN` のままなのは、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）、`chusai-approved.yml` を起動する所（[#1938](https://github.com/4rtofl/Gasho.Epic/issues/1938)）、main の macOS の確かめの見張りだけです。どちらの App にも Actions の権限が無いためです。起動のために、`epic.yml` の job `epic` に `actions: write` を付けています。見張りは、ほかのリポジトリの公開の run を読みます。呼ぶのは 1 時間に 30 回ほどです
+- `GITHUB_TOKEN` のままなのは、Epic の bot が押し出された実行の一覧を読む所（1 回の実行でふだん 2 回、多くて 7 回。[#1695](https://github.com/4rtofl/Gasho.Epic/issues/1695)）、`chusai-approved.yml` を起動する所（[#1938](https://github.com/4rtofl/Gasho.Epic/issues/1938)）、main の macOS の確かめの見張りだけです。どちらの App にも Actions の権限が無いためです。起動のために、`epic.yml` の job `epic` に `actions: write` を付けています。見張りは、ほかのリポジトリの公開の run を読みます。呼ぶのは 1 時間に 25 回ほどです
 
 ## Gasho Epic の App を用意する
 
 1. GitHub App「Gasho Epic」を作り、組織 4rtofl に入れる
    - Repository permissions：Contents・Pull requests・Issues は Read and write、Metadata は Read-only。Issues の書き込みが無いと、App がマージした PR の `Closes #<親の番号>` で親の Issue が閉じません
-   - 入れるリポジトリ：Gasho.Epic と、9 つの submodule のリポジトリ
+   - 入れるリポジトリ：Gasho.Epic と、8 つの submodule のリポジトリ
    - Webhook は使わない
 2. secret の `EPIC_APP_PRIVATE_KEY`（秘密鍵）。Client ID は `epic.yml` に書きます
 3. リポジトリの設定の「Allow auto-merge」

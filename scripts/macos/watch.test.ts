@@ -373,7 +373,7 @@ describe("ledgerBody", () => {
     const ledger = { runs: { "Gasho.GPUI/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" }, [`Gasho.GPUI/${SHA}`]: { attempt: 1, at: "2026-12-23T10:00:00Z", told: "0123456" } } };
     const body = ledgerBody(ledger);
     assert.deepEqual(ledgerOf(body), ledger);
-    assert.match(body, /^- Gasho\.Web .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.Web\/actions\/runs\/100$/m);
+    assert.match(body, /^- Gasho\.GPUI .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.GPUI\/actions\/runs\/100$/m);
     assert.match(body, new RegExp(`^- Gasho\\.GPUI .*リリース.*https://github\\.com/4rtofl/Gasho\\.GPUI/commit/${SHA}$`, "m"));
     assert.doesNotMatch(body, /^- Gasho\.Hub/m);
   });

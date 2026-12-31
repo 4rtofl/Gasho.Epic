@@ -14,7 +14,6 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 |---|---|---|
 | `Gasho.Daemon` | [4rtofl/Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon) | Rust の gasho-daemon |
 | `Gasho.Hub` | [4rtofl/Gasho.Hub](https://github.com/4rtofl/Gasho.Hub) | gasho-hub（Gasho サーバー）と protocol |
-| `Gasho.Web` | [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) | 画面、プラグインの SDK、E2E |
 | `Gasho.Mobile` | [4rtofl/Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile) | Kotlin Multiplatform の iOS・Android アプリ |
 | `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
 | `Gasho.Plugins` | [4rtofl/Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins) | Gasho のプラグイン |
@@ -24,7 +23,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
-Gasho.Web は撤退します（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。撤退の案内を出す版が最後の版で、新しい機能を足しません。画面の作業は Gasho.GPUI で行います（[Gasho.Web には機能を足さない](CONTRIBUTING.md#gashoweb-には機能を足さない)）。
+ブラウザーの画面の [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) は撤退し、記録用になったので入れていません（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)・[#1021](https://github.com/4rtofl/Gasho.Epic/issues/1021)）。画面の作業は Gasho.GPUI で行います。公開済みのリリースと `https://gasho.4rtofl.org/web/` の配信は、公開済みの gasho-hub 1.2.0〜1.128.0 が更新のときに読むので、残しています。
 
 ## 取ってくる
 

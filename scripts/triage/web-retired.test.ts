@@ -126,9 +126,9 @@ describe("the documents without Gasho.Web (#1743, condition 3)", () => {
   });
   it("the lists and the tables have Gasho.Epic and the submodules there are", () => {
     const names = submodules.map((s) => s.repo).sort();
-    const rows = (file: string, row: RegExp) => [...read(file).matchAll(row)].map((m) => m[1]).sort();
-    assert.deepEqual(rows("README.md", /^\| `(Gasho\.\w+)` \|/gm), names);
-    assert.deepEqual(rows("CONTRIBUTING.md", /^\| (Gasho\.\w+) \|/gm), ["Gasho.Epic", ...names].sort());
+    assert.deepEqual([...read("README.md").matchAll(/^\| `(Gasho\.\w+)` \|/gm)].map((m) => m[1]).sort(), names);
+    const checks = read("CONTRIBUTING.md").split("\n## 各リポジトリの必須のチェック\n")[1].split("\n## ")[0];
+    assert.deepEqual([...checks.matchAll(/^\| (Gasho\.\w+) \|/gm)].map((m) => m[1]).sort(), ["Gasho.Epic", ...names].sort());
     const listed = /^Gasho の \d+ (?:つ)?のリポジトリ（([^）]+)）/m.exec(read("CONTRIBUTING.md"));
     assert.deepEqual(listed?.[1].split("・").sort(), ["Gasho.Epic", ...names].sort());
   });
@@ -141,9 +141,9 @@ describe("the documents without Gasho.Web (#1743, condition 3)", () => {
       ["README.md", [`${count(n + 1)}リポジトリに共通`]],
       [
         "CONTRIBUTING.md",
-        [`Gasho の ${count(n + 1)}リポジトリ（`, `Gasho.Epic のほかの ${count(n)}リポジトリで、main の必須`, `Gasho の ${count(n + 1)}リポジトリと Gasho.Android`, `（${count(n)}submodule の gitlink`, `\n${count(n + 1)}リポジトリの main は`, `Gasho.Epic のほかの ${count(n)}リポジトリは`, `\n${count(n + 1)}リポジトリは、全てのファイルに`],
+        [`Gasho の ${count(n + 1)}リポジトリ（`, `Gasho.Epic のほかの ${count(n)}リポジトリで、main の必須`, `Gasho の ${count(n + 1)}リポジトリと Gasho.Android`, `（${count(n)} submodule の gitlink`, `\n${count(n + 1)}リポジトリの main は`, `Gasho.Epic のほかの ${count(n)}リポジトリは`, `\n${count(n + 1)}リポジトリは、全てのファイルに`],
       ],
-      ["docs/bots.md", [`Gasho.Epic と、${count(n)}submodule のリポジトリ`]],
+      ["docs/bots.md", [`Gasho.Epic と、${count(n)} submodule のリポジトリ`]],
     ] as const) {
       for (const text of texts) assert.ok(read(file).includes(text), `${file}: ${text.trim()}`);
     }
