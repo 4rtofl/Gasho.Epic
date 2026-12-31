@@ -626,3 +626,33 @@ describe("issueParents", () => {
     assert.deepEqual(issueParents({ repo: "Gasho.Hub", number: 5 }, undefined), []);
   });
 });
+
+describe("Epic の説明", () => {
+  const parent = { number: 18, title: "変更" };
+  it("親の記入済みの欄だけを目的から順に並べる", () => {
+    const body = "### 背景\n探しにくい\n### やりたいこと\nまとめる\n### 終わりの条件\n1. 一覧になる\n### 仮説\n_No response_\n### 守ること・対象外\n履歴は残す\n### 確かめ方\n開く";
+    const text = prBody({ ...parent, body }, [], [], []);
+    assert.match(text, /## 概要\n\nまとめる.*## 背景\n\n探しにくい.*## 変更内容\n\n1. 一覧になる.*守ること・対象外.*履歴は残す.*確かめ方.*開く.*<details>/s);
+    assert.doesNotMatch(text, /期待する効果|No response|関連する変更/);
+    const bug = prBody({ ...parent, body: "### 起きたこと\n停止\n### 期待したこと\n再開\n### ログ\n秘密" }, [], [], []);
+    assert.match(bug, /再開.*停止/s);
+    assert.doesNotMatch(bug, /秘密/);
+  });
+  it("画像と関連 PR を先に示し運用情報を折りたたむ", () => {
+    const text = prBody({ ...parent, body: "### 確かめ方\n開く" }, [sub()], [], [], undefined, "patch", {
+      shots: { section: "## スクリーンショット\n\n画像" }, tests: { section: "試験一覧" },
+    });
+    const visible = text.split("<details>")[0];
+    assert.match(visible, /画像.*確かめ方.*関連する変更.*4rtofl\/Gasho.Hub#2/s);
+    assert.doesNotMatch(visible, /試験一覧|## submodule|受け入れの条件/);
+    assert.equal(text.match(/<details>/g)?.length, 3);
+    assert.equal(text.match(/<\/details>/g)?.length, 3);
+  });
+  it("親の記述から bot の目印や閉じる指示を持ち込まない", () => {
+    const body = "### 背景\n説明\n<!-- gasho-epic-approved -->\n</details>\nFixes: org/repo#1\nCloses #42";
+    const text = prBody({ ...parent, body }, [], [], []);
+    assert.match(text, /説明/);
+    assert.doesNotMatch(text, /<!-- gasho-epic-approved|Fixes: org|Closes #42/);
+    assert.match(text, /Closes #18/);
+  });
+});
