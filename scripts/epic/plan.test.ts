@@ -231,6 +231,29 @@ describe("targets", () => {
   });
 });
 
+// Gasho.Web is out of the submodules, and the parents that have a sub-issue there go on (#1743, condition 2).
+describe("a parent with a sub-issue in a repository that is no longer a submodule (#1743)", () => {
+  const real = parseGitmodules(readFileSync(new URL("../../.gitmodules", import.meta.url), "utf8"));
+  const web = sub({ repo: "Gasho.Web", number: 452, title: "README を記録用にする", closer: { kind: "pull_request", number: 471, merged: true, baseRefName: "main", mergeCommit: "7".repeat(40), mergedAt: "2027-01-01T00:00:00Z" } });
+  const hub = sub({ number: 421, closer: { kind: "pull_request", number: 430, merged: true, baseRefName: "main", mergeCommit: "8".repeat(40), mergedAt: "2027-01-01T00:00:00Z" } });
+
+  it("is handled, and moves the gitlinks of the others only", () => {
+    assert.deepEqual(parentStance({ state: "open", stateReason: null, title: "t", labels: ["bump:patch"], subRepos: ["Gasho.Web", "Gasho.Hub"], declared: false }), { kind: "handled" });
+    assert.deepEqual(targets([web, hub], real), [{ path: "Gasho.Hub", repo: "Gasho.Hub", commit: "8".repeat(40), pr: 430, issues: [421] }]);
+    assert.deepEqual(targets([web], real), []);
+  });
+  it("counts that sub-issue as on main, and waits for it while it is open", () => {
+    assert.equal(acceptance([web, hub]).state, "success");
+    assert.deepEqual(acceptance([{ ...web, state: "OPEN", stateReason: null, closer: undefined }, hub]), { state: "pending", description: "main に入った sub-issue：1/2" });
+  });
+  it("lists it in the pull request as done, with no row for its submodule", () => {
+    const body = prBody({ number: 1021, title: "t" }, [web, hub], [{ path: "Gasho.Hub", repo: "Gasho.Hub", from: "0".repeat(40), to: "8".repeat(40), pr: 430 }], [], undefined, "patch");
+    assert.match(body, /- \[x\] 4rtofl\/Gasho\.Web#452：README を記録用にする（4rtofl\/Gasho\.Web#471 で main に入った）/);
+    assert.match(body, /\| Gasho\.Hub \| /);
+    assert.doesNotMatch(body, /\| Gasho\.Web \|/);
+  });
+});
+
 describe("acceptance", () => {
   it("passes when every counted sub-issue is done", () => {
     assert.equal(acceptance([sub(), sub({ number: 2, stateReason: "NOT_PLANNED", closer: undefined })]).state, "success");
@@ -348,11 +371,11 @@ describe("bumpOf", () => {
 
 describe("nextSeries", () => {
   const now = { series: "1.3", issue: 6 };
-  it("tells a series came out by gasho-daemon, gasho-hub and gasho-web only, never by Gasho.Senju (#822)", () => {
+  it("tells a series came out by gasho-daemon and gasho-hub only, never by Gasho.Senju (#822), nor by gasho-web, which is retired (#1743)", () => {
     // Gasho.Senju puts out <series>.0 at its first release, whatever the others did: were it counted,
     // a bump:minor after it would raise the series before gasho-daemon put out <series>.0, and that version would be
     // skipped.
-    assert.deepEqual(APP_RELEASES.map((a) => a.repo), ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web"]);
+    assert.deepEqual(APP_RELEASES.map((a) => a.repo), ["Gasho.Daemon", "Gasho.Hub"]);
   });
   it("raises y for minor and x for major once the series came out", () => {
     assert.deepEqual(nextSeries(now, "minor", 20, true), { series: "1.4", issue: 20 });
