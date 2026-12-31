@@ -18,6 +18,10 @@
 # - 見た run とコミットは、#1549 の bot のコメント 1 つに残し、同じものは 1 回だけ知らせる。Discord に送れなかったものは、次の回にまた送る
 # - 手で動かすこともできる（workflow_dispatch）
 #
+# Gasho.iOS のリリース（release.yml。Gasho.GPUI のリリースを追いかけて TestFlight に上げる。#1950）が落ちたときも、同じ job の
+# 次の step で Discord に知らせる（scripts/ios-release/。#1954）。10 分ごとにランナーをもう 1 つ取らないよう、workflow を分けない。
+# macOS の step が落ちても流す。同じ組（Gasho.GPUI のタグと Gasho.iOS のコミット）は 1 回だけ知らせ、記録は #1950 の bot のコメントに残す
+#
 # トークンは GITHUB_TOKEN。どちらの App にも Actions の権限が無く、公開のリポジトリの run を読むのには要らない。呼ぶのは 1 回に
 # 5 回ほど（コメント、3 つのリポジトリの run の一覧、main のコミットのステータス）と、新しく落ちた run ごとに 1 回で、1 時間に 30 回ほど。
 name: macOS on main
@@ -41,7 +45,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: write # 見た run を残すコメント（#1549）
+      issues: write # 見た run を残すコメント（#1549 と #1950）
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,6 +56,13 @@ jobs:
           node-version: 24
       # Webhook の URL はログに出さない
       - run: node scripts/macos/main.ts watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_NAME: GITHUB_TOKEN
+          DISCORD_WEBHOOK_URL: ${{ secrets.STAGING_DISCORD_WEBHOOK_URL }}
+      # Gasho.iOS のリリースの見張り（#1954）。上の step が落ちても流す
+      - if: ${{ !cancelled() }}
+        run: node scripts/ios-release/main.ts watch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_NAME: GITHUB_TOKEN

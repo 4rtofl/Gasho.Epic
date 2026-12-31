@@ -17,7 +17,7 @@ SPDX-License-Identifier: MPL-2.0
 - **24 時間レビューが無いとき**：今もレビューを頼まれていて、最後の知らせのあとにレビューを出していない人に、24 時間ごとに送ります
 - **Approve のあと止まったとき**：今の中身の Approve から 1 時間たってもマージされない PR を、@4rna-y にだけ、止まっている訳（`epic-acceptance` の説明）と知らせ、24 時間ごとに知らせ直します。承認の時刻は、Epic の bot が本文に書く隠し行 `gasho-epic-approved`（[`scripts/epic/approved.ts`](../scripts/epic/approved.ts)）で見ます
 
-main の macOS の確かめが落ちたときの知らせ（[`macos-main.yml`](../.github/workflows/macos-main.yml)・[`scripts/macos/`](../scripts/macos/)）も、同じチャンネルに送ります。
+main の macOS の確かめが落ちたときの知らせ（[`macos-main.yml`](../.github/workflows/macos-main.yml)・[`scripts/macos/`](../scripts/macos/)）と、Gasho.iOS のリリース（TestFlight に上げる `release.yml`）が落ちたときの知らせ（同じ workflow の step・[`scripts/ios-release/`](../scripts/ios-release/)。[#1954](https://github.com/4rtofl/Gasho.Epic/issues/1954)）も、同じチャンネルに送ります。
 
 ## 動き
 
