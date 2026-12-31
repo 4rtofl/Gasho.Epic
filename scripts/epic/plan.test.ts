@@ -644,7 +644,7 @@ describe("Epic の説明", () => {
     });
     const visible = text.split("<details>")[0];
     assert.match(visible, /画像.*確かめ方.*関連する変更.*4rtofl\/Gasho.Hub#2/s);
-    assert.doesNotMatch(visible, /試験一覧|submodule|受け入れの条件/);
+    assert.doesNotMatch(visible, /試験一覧|## submodule|受け入れの条件/);
     assert.equal(text.match(/<details>/g)?.length, 3);
     assert.equal(text.match(/<\/details>/g)?.length, 3);
   });

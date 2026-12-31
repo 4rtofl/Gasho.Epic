@@ -6,6 +6,7 @@
 // where each submodule should point, whether `epic-acceptance` passes, and what the bot writes. main.ts does the rest.
 // Tested in plan.test.ts.
 
+import { formField } from "../beta/plan.ts";
 import type { OpenPull, Readiness } from "./premerge.ts";
 import { bumpOf, needsApproval } from "../lib/epic-approval.ts";
 import { HOLD_LABEL } from "../sub-pr/plan.ts";
@@ -428,16 +429,41 @@ export interface BodyParts {
   /** What goes into the gitlink with it (carry.ts, #239). */
   carry?: CarryText;
   /** The section of the sub PRs' screenshots (shots.ts, #811). */
-  shots?: { section: string };
+  shots?: { section: string; notes?: string };
   /** A parent that waits for an approval (#897): its sub PRs go into main once it is approved. */
   premerge?: PremergeText;
   /** The section of the sub PRs' conditions of completion and their tests (tests-map.ts, #1107). */
   tests?: { section: string };
 }
 
+// Issue text is untrusted. Keep GitHub closing keywords, mentions, HTML and bot markers inert.
+function description(body: string | null | undefined, shots?: BodyParts["shots"]): string[] {
+  const lines: string[] = [];
+  function field(title: string, label: string, fallback?: string) {
+    const value = formField(body, label) ?? (fallback && formField(body, fallback));
+    if (!value) return;
+    const text = value.replaceAll("<", "&lt;").replaceAll("@", "@\u200b")
+      .replace(/\b(close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b/gi, "$&\u200b")
+      .replace(/^ {0,3}(?:`{3,}|~{3,})/gm, "\\$&");
+    lines.push(`## ${title}`, "", text, "");
+  }
+  field("概要", "やりたいこと", "期待したこと");
+  field("背景", "背景", "起きたこと");
+  field("変更内容", "終わりの条件");
+  field("期待する効果", "仮説");
+  field("守ること・対象外", "守ること・対象外");
+  if (shots?.section) lines.push(shots.section, "");
+  field("確かめ方", "確かめ方", "再現の手順");
+  return lines;
+}
+
+function details(title: string, lines: string[]): string[] {
+  return ["<details>", `<summary>${title}</summary>`, "", ...lines, "", "</details>", ""];
+}
+
 /** The pull request's body: what closes, the acceptance checklist, what moves (and carries along), and how it is reviewed and merged. */
 export function prBody(
-  parent: { number: number; title: string },
+  parent: { number: number; title: string; body?: string | null },
   subs: SubIssue[],
   changes: Change[],
   kept: { path: string; why: string }[],
@@ -446,13 +472,12 @@ export function prBody(
   parts: BodyParts = {},
 ): string {
   const { content, carry, shots, premerge, tests } = parts;
-  const lines = [MARKER];
+  const lines: string[] = [];
+  const related = new Set<string>();
   const ael = premerge?.ael?.length ? premerge.ael : undefined;
   if (ael) {
     lines.push(
       `#${parent.number} は ${bump ? `\`bump:${bump}\`` : "`bump:*` が無い Epic"} ですが、\`.ael/\` を変えた sub PR（${ael.join("・")}）があるので、承認の要る Epic と同じに扱います。その sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
-      "",
-      `Closes #${parent.number}`,
       "",
       "## 受け入れの条件",
       "",
@@ -463,21 +488,24 @@ export function prBody(
     lines.push(
       `#${parent.number} は承認の要る Epic なので、sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
       "",
-      `Closes #${parent.number}`,
-      "",
       "## 受け入れの条件",
       "",
       `sub-issue のすべてに、必須のチェックが通り、変更依頼の残っていない sub PR がそろうと、Draft を外してレビューに進みます。承認のあと、すべての sub-issue が各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`,
       "",
     );
   } else {
-    lines.push(`#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "", `Closes #${parent.number}`, "");
+    lines.push(`#${parent.number} の sub-issue の作業が各リポジトリの main に入ると、submodule をそのコミットに進めます。`, "");
     lines.push("## 受け入れの条件", "", `すべての sub-issue が、各リポジトリの main に入った PR で閉じると、\`${CONTEXT}\` が通ります。not planned で閉じたものは数えません。`, "");
   }
   if (subs.length === 0) lines.push("sub-issue はまだありません。取りかかる人が sub-issue を立てて親につなぐと、10 分ごとの見直しで、ここに並びます。");
   for (const [i, s] of subs.entries()) {
     const v = classify(s);
     const link = issueLink(s.repo, s.number);
+    if (v.kind === "done") related.add(`${OWNER}/${s.repo}#${v.pr}`);
+    const ready = premerge?.readiness[i];
+    if (ready?.kind === "ready" || ready?.kind === "waiting") {
+      for (const p of ready.pulls) related.add(`${OWNER}/${p.repo}#${p.number}`);
+    }
     const note = premerge && v.kind === "open" ? premerge.readiness[i] && readinessNote(premerge.readiness[i], premerge.heldUp) : undefined;
     if (v.kind === "done") {
       const by = carry?.earlier.find((e) => e.repo === s.repo && e.pr === v.pr)?.by;
@@ -487,26 +515,25 @@ export function prBody(
     else if (v.kind === "excluded") lines.push(`- ~~${link}：${s.title}~~（not planned で閉じたので、数えない）`);
     else lines.push(`- [ ] ${link}：${s.title}（閉じたが、main に入った PR が無い。PR で閉じ直すか、not planned にする）`);
   }
-  lines.push("", "## submodule", "");
-  if (changes.length === 0) lines.push("進めるものはありません。");
+  const modules = ["## submodule", ""];
+  if (changes.length === 0) modules.push("進めるものはありません。");
   else {
-    lines.push("| パス | 今 | 更新後 |", "|---|---|---|");
+    modules.push("| パス | 今 | 更新後 |", "|---|---|---|");
     for (const c of changes) {
       const compare = `https://github.com/${OWNER}/${c.repo}/compare/${c.from}...${c.to}`;
-      lines.push(`| ${c.path} | \`${short(c.from)}\` | [\`${short(c.to)}\`](${compare})${changeRef(c)} |`);
+      modules.push(`| ${c.path} | \`${short(c.from)}\` | [\`${short(c.to)}\`](${compare})${changeRef(c)} |`);
     }
   }
-  for (const k of kept) lines.push(`- ${k.path} は進めない：${k.why}`);
+  for (const k of kept) modules.push(`- ${k.path} は進めない：${k.why}`);
   for (const d of premerge?.diverged ?? []) {
-    lines.push(`- ${d} は、main の gitlink のコミットを含まない sub PR の head を指しています（sub PR に main を取り込むと含みます）。マージのときは main のマージのコミットに進めるので、出るものには影響しません。`);
+    modules.push(`- ${d} は、main の gitlink のコミットを含まない sub PR の head を指しています（sub PR に main を取り込むと含みます）。マージのときは main のマージのコミットに進めるので、出るものには影響しません。`);
   }
-  if (carry?.section) lines.push("", carry.section);
+  if (carry?.section) modules.push("", carry.section);
   if (series) {
-    lines.push("", "## 版の系列", "");
-    lines.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
+    modules.push("", "## 版の系列", "");
+    modules.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
-  if (shots) lines.push("", shots.section);
-  if (tests) lines.push("", tests.section);
+  if (shots?.notes) lines.push("", shots.notes);
   lines.push("", "## マージ", "");
   if (premerge) {
     lines.push(
@@ -534,8 +561,17 @@ export function prBody(
     "<sub>このブランチは bot（scripts/epic）が作り直すので、手で push しないでください。sub-issue を手でつないだときは、10 分ごとの見直しで拾います。すぐにやり直すなら、Actions の「Epic」を手で動かします。</sub>",
     "",
   );
-  if (content) lines.push(content, "");
-  return lines.join("\n");
+  const links = related.size ? ["## 関連する変更", "", ...Array.from(related, (ref) => `- ${ref}`), ""] : [];
+  const operations = [
+    ...(tests ? details("完了の条件と試験", [tests.section]) : []),
+    ...details("submodule の更新と一緒に入る変更", modules),
+    ...details("レビューとマージの状況", lines),
+    ...(content ? [content, ""] : []),
+  ];
+  const render = (intro: string[]) => [MARKER, ...intro, `Closes #${parent.number}`, "", ...links, ...operations].join("\n");
+  const body = render(description(parent.body, shots));
+  // A long issue must not crowd out the bot's state at the end of the PR.
+  return body.length <= 65536 ? body : render([`変更の詳細は #${parent.number} を参照してください。`, "", ...description(null, shots)]);
 }
 
 /** How an approval is counted across the bot building the pull request again (#745), for the body. */
