@@ -21,7 +21,7 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 | `Gasho.Senju` | [4rtofl/Gasho.Senju](https://github.com/4rtofl/Gasho.Senju) | GUI の機械に常駐する gasho-senju（画面を撮り、入力を送る） |
 | `Gasho.Installer` | [4rtofl/Gasho.Installer](https://github.com/4rtofl/Gasho.Installer) | GUI のインストーラー |
 | `Gasho.iOS` | [4rtofl/Gasho.iOS](https://github.com/4rtofl/Gasho.iOS) | iOS のアプリ（Gasho.GPUI のアプリを wasm32 に組み、WKWebView で表示する） |
-| `Gasho.Android` | [4rtofl/Gasho.Android](https://github.com/4rtofl/Gasho.Android) | Android のアプリ（Gasho.GPUI の画面を gpui-mobile で動かす。アプリはまだ無い） |
+| `Gasho.Android` | [4rtofl/Gasho.Android](https://github.com/4rtofl/Gasho.Android) | Android のアプリ（Gasho.GPUI のアプリの画面を、gpui-mobile の上で動かす） |
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
