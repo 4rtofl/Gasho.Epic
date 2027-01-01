@@ -1527,7 +1527,10 @@ async function reconcile(parentNumber: number, dryRun = false, any = false) {
     {
       content: [contentKeys.length ? contentComment(contentKeys) : "", diffs && headSha ? diffComment({ head: headSha, pulls: diffs }) : seen ? diffComment(seen, false) : "", approvedText ?? "", approvedHeads ? approvedHeadsComment(approvedHeads) : "", chusaiText ?? ""].filter(Boolean).join("\n") || undefined,
       carry: carryText,
-      shots: shots && { section: shotsSection(shots.state, shots.before) },
+      shots: shots && {
+        section: shotsSection(shots.state, shots.before, "images"),
+        notes: shotsSection(shots.state, shots.before, "notes"),
+      },
       premerge: pre && {
         readiness: states!,
         heldUp: approvedNow ? heldUpBy(subs, pre.heads, pre.required, true) : undefined,

@@ -130,23 +130,21 @@ describe("the labels of an issue that start the job epic", () => {
   });
 });
 
-describe("the workflow that calls Chusai (#1965)", () => {
+describe("the workflow that calls Chusai (#1965, #2085)", () => {
   const own = file(".github/workflows/chusai.yml");
 
-  it("condition 1: also runs when a label is put on, with the event GitHub sends while the pull request conflicts, and as before on a push to main and a pull request's own events", () => {
-    const on = /^on:\n([\s\S]*?)^permissions:/m.exec(own)![1];
-    assert.match(on, /^  pull_request_target:\n    types: \[labeled\]$/m);
-    assert.match(on, /^  push:\n    branches: \[main\]$/m);
-    assert.match(on, /^  pull_request:\n    types: \[opened, reopened, synchronize, ready_for_review, edited\]$/m);
+  it("condition 1: runs once a day and when a label is put on, and on nothing else: no push to main, no pull_request", () => {
+    const on = /^on:\n([\s\S]*?)^permissions:/m.exec(own)![1].replace(/^ *#.*\n/gm, "");
+    assert.equal(on.trimEnd(), '  schedule:\n    - cron: "7 19 * * *"\n  pull_request_target:\n    types: [labeled]');
   });
-  it("condition 1: leaves the bot's epic/ branches alone, whichever event it is", () => {
+  it("condition 2: leaves the bot's epic/ branches alone, whichever event it is", () => {
     assert.match(own, /^    if: \$\{\{ !startsWith\(github\.head_ref, 'epic\/'\) \}\}$/m);
   });
-  it("condition 2: calls Chusai with claude-sonnet-5-6, before and after the approval", () => {
+  it("calls Chusai with claude-sonnet-5-6, before and after the approval", () => {
     for (const path of ["chusai.yml", CHUSAI_WORKFLOW]) assert.match(file(`.github/workflows/${path}`), /^      model: claude-sonnet-5-6$/m, path);
   });
   it("condition 3: CONTRIBUTING.md says what the label does, and that chusai:skip comes first", () => {
-    assert.match(file("CONTRIBUTING.md"), /^  - main への push を待たずに解きたいとき[^\n]*ラベル `chusai:run`[^\n]*`chusai:skip` のある PR では、付けても衝突を解きません$/m);
+    assert.match(file("CONTRIBUTING.md"), /^  - 次の朝を待たずに解きたいとき[^\n]*ラベル `chusai:run`[^\n]*`chusai:skip` のある PR では、付けても衝突を解きません$/m);
   });
 });
 

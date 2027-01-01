@@ -228,16 +228,22 @@ const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 export const imageTag = (i: Shot) => `<img src="${i.src}"${i.alt ? ` alt="${escapeHtml(i.alt)}"` : ""}${i.width ? ` width="${i.width}"` : ""}>`;
 
 /** The section SHOTS_HEADING: every counted sub PR with its images, NO_CHANGE, or how to put them in. */
-export function shotsSection(s: ShotsState, before: { repo: string; number: number }[]): string {
+export function shotsSection(s: ShotsState, before: { repo: string; number: number }[], mode: "all" | "images" | "notes" = "all"): string {
   const lines = [
     SHOTS_HEADING,
     "",
     `sub PR の本文から、スクリーンショットをここに並べます（#809）。画面を変えた sub PR は本文に画像（\`![説明](URL)\` か \`<img>\`）を貼り、画面を変えない sub PR は \`${NO_CHANGE}\` の行を書きます。どちらも無くても \`epic-acceptance\` は止めません（#1741）。sub PR の本文はマージのあとでも直せます。直すと、bot が次にこの PR を作り直したとき（10 分ごとの見直しでも）読み直します。`,
   ];
-  const missing = missingOf(s);
-  if (missing.length > 0) lines.push("", `**画像も \`${NO_CHANGE}\` も無い sub PR**：${missing.map(link).join("・")}`);
-  if (s.pulls.length === 0) lines.push("", "main に入った sub PR は、まだありません。");
+  if (mode === "images") {
+    if (!s.pulls.some((p) => p.images.length)) return "";
+    lines.splice(0, lines.length, "## 画面の変化");
+  } else {
+    const missing = missingOf(s);
+    if (missing.length > 0) lines.push("", `**画像も \`${NO_CHANGE}\` も無い sub PR**：${missing.map(link).join("・")}`);
+    if (s.pulls.length === 0) lines.push("", "main に入った sub PR は、まだありません。");
+  }
   for (const p of s.pulls) {
+    if (mode !== "all" && (mode === "images") !== (p.images.length > 0)) continue;
     const title = p.title ? `：${escapeHtml(p.title)}` : "";
     lines.push("", `### ${link(p)}${title}`, "");
     if (p.images.length > 0) {
@@ -250,6 +256,7 @@ export function shotsSection(s: ShotsState, before: { repo: string; number: numb
     else if (isShotsExempt(p.repo)) lines.push(`画像も \`${NO_CHANGE}\` もありません。${p.repo} の sub PR には求めません（#1084・#1112）。`);
     else lines.push(`**画像も \`${NO_CHANGE}\` もありません。** ${link(p)} の本文に、スクリーンショット（\`![説明](URL)\` か \`<img>\`）か、画面を変えないなら \`${NO_CHANGE}\` の行を書いてください。`);
   }
+  if (mode === "images") return lines.join("\n");
   if (before.length > 0) lines.push("", `この決まりが main に入る前に main に入ったので、数えない sub PR：${before.map(link).join("・")}`);
   lines.push("", shotsComment(s));
   return lines.join("\n");

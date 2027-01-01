@@ -202,6 +202,14 @@ describe("the section in the Epic pull request's body", () => {
         pull("Gasho.Mobile", 4, { count: 1 }),
       ],
     };
+    const images = shotsSection(s, [], "images");
+    const notes = shotsSection(s, [], "notes");
+    assert.match(images, /^## 画面の変化.*<img src=/s);
+    assert.doesNotMatch(images, /Gasho.Hub|gasho-epic-shots/);
+    assert.match(notes, /Gasho.Hub/);
+    assert.doesNotMatch(notes, /<img src=/);
+    assert.deepEqual(parseShotsState(notes), s);
+    assert.equal(shotsSection({ ...s, pulls: [] }, [], "images"), "");
     const text = shotsSection(s, [{ repo: "Gasho.Web", number: 9 }]);
     assert.match(text, /^## スクリーンショット\n/);
     assert.match(text, /### 4rtofl\/Gasho\.Web#1：設定 &lt;b&gt;\n\n<img src="https:\/\/github\.com\/user-attachments\/assets\/0f1e\/1" alt="設定の画面" width="600">\n\nほかに 2 枚あります/);
