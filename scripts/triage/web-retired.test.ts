@@ -37,7 +37,7 @@ describe("the issue forms without Gasho.Web (#1716)", () => {
     const repos = dropdowns(template("change.yml")).find((d) => d.label === "関わりそうなリポジトリ")!.options;
     assert.deepEqual(
       repos.map((o) => o.split("（")[0]),
-      ["わからない", "Gasho.Daemon", "Gasho.Hub", "Gasho.Mobile", "Gasho.GPUI", "Gasho.Plugins", "Gasho.Senju", "Gasho.Installer", "Gasho.iOS"],
+      ["わからない", "Gasho.Daemon", "Gasho.Hub", "Gasho.Mobile", "Gasho.GPUI", "Gasho.Plugins", "Gasho.Senju", "Gasho.Installer", "Gasho.iOS", "Gasho.Android"],
     );
     const where = dropdowns(template("bug.yml")).find((d) => d.label === "起きた所")!.options;
     for (const o of ["わからない", "GPUI のアプリ", "gasho-daemon", "gasho-hub"]) assert.ok(where.includes(o), o);
