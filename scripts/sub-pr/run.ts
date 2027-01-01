@@ -14,8 +14,10 @@
 // links none for a pull request whose base is not the default branch, a sub PR stacked on another one's branch (#894).
 //
 // The files of every open pull request are read: in Gasho.Epic for the guarded files (#866), elsewhere for `.ael/`
-// (#1202), which makes a sub PR wait for its Epic pull request's approval whatever the parent's bump:*.
+// (#1202). A change there that loosens the forbidden dependencies, or may (#2057, scripts/lib/ael.ts), makes a sub PR wait
+// for its Epic pull request's approval whatever the parent's bump:*.
 
+import { judgeAel, type PullFile } from "../lib/ael.ts";
 import { closesIn } from "../lib/closing.ts";
 import { AEL_MAX_FILES } from "../lib/epic-approval.ts";
 import { isStatus, type GitHub } from "../lib/github.ts";
@@ -50,7 +52,7 @@ export const APP_SLUG = "gasho-triage";
 const MAX_CLOSING = 50;
 /**
  * Changed files read at most (the REST API lists 3000 at most). Past that, in Gasho.Epic a person merges (#866), and
- * elsewhere the pull request is taken to change `.ael/` (#1202): the same bound as the Epic bot's.
+ * elsewhere the pull request is taken to loosen `.ael/` (#1202): the same bound as the Epic bot's.
  */
 const MAX_FILES = AEL_MAX_FILES;
 const MERGE_METHODS = { squash: "SQUASH", merge: "MERGE", rebase: "REBASE" } as const;
@@ -178,12 +180,15 @@ async function requiredChecks(api: GitHub, repo: string, branch: string): Promis
 
 /**
  * The files the pull request changes, both sides of a rename. Not complete when there are more than MAX_FILES, or when
- * the list comes back shorter than GitHub's count of them.
+ * the list comes back shorter than GitHub's count of them. With what ael.ts judges of the change of `.ael/` at the head.
  */
-async function files(api: GitHub, repo: string, number: number, count: number): Promise<ChangedFiles> {
+async function files(api: GitHub, repo: string, number: number, head: string, count: number): Promise<ChangedFiles> {
   if (count > MAX_FILES) return { paths: [], complete: false };
-  const list = await api.all<{ filename: string; previous_filename?: string }>(`/repos/${repo}/pulls/${number}/files`);
-  return { paths: list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])), complete: list.length >= count };
+  const list = await api.all<PullFile>(`/repos/${repo}/pulls/${number}/files`);
+  const paths = list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
+  if (list.length < count) return { paths, complete: false };
+  const ael = repo === EPIC_REPO ? undefined : await judgeAel(api, repo, head, list);
+  return { paths, complete: true, ...(ael ? { ael } : {}) };
 }
 
 /** The open Epic pull request (epic/<parent>) of each parent, where the bot opened one. */
@@ -233,9 +238,9 @@ export async function decide(c: Clients, repo: string, number: number): Promise<
   const fromBody = await bodyClosing(c.api, repo, loaded.body, loaded.closing);
   const closing = [...loaded.closing, ...fromBody.issues];
   const closingTotal = loaded.closingTotal + fromBody.issues.length + fromBody.more;
-  // Gasho.Epic keeps files out of auto-merge (#866); in the other repositories, `.ael/` makes a sub PR wait (#1202). A
-  // closed one needs neither.
-  const changed = pr.state === "open" ? await files(c.api, repo, number, changedFiles) : undefined;
+  // Gasho.Epic keeps files out of auto-merge (#866); in the other repositories, loosening `.ael/` makes a sub PR wait
+  // (#1202, #2057). A closed one needs neither.
+  const changed = pr.state === "open" ? await files(c.api, repo, number, pr.headSha, changedFiles) : undefined;
   const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing, changed);
   const pulls = gate.kind === "wait" ? await epicPulls(c.api, gate.parents) : [];
   const now = gate.kind === "none" ? undefined : await statusOf(c.statuses, repo, pr.headSha);
@@ -324,6 +329,8 @@ export async function act(c: Clients, repo: string, d: Decision, method: MergeMe
   if (step.kind === "leave") lines.push(`そのまま：${step.why}`);
   else if (step.kind === "disable") lines.push(off ?? (await disable(c.api, d.pr, step.why)));
   else lines.push(await enable(c.api, repo, d.pr, method));
+  const ael = d.files?.ael;
+  if (ael) lines.push(ael.kept ? "`.ael/` の変更は、禁じる依存を緩めない。親の `bump:*` のとおりに扱う" : `\`.ael/\` の変更は、親の \`bump:*\` によらず人の承認を待つ：${ael.why}`);
   return lines;
 }
 

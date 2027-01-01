@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { AEL_DIR, approvalNeeded, bumpOf, changesAel, inAel, needsApproval } from "./epic-approval.ts";
+import { AEL_DIR, approvalNeeded, bumpOf, inAel, loosensAel, needsApproval } from "./epic-approval.ts";
 
 const parent = (labels: string[]) => ({ labels });
 
@@ -35,16 +35,22 @@ describe("the parts", () => {
   });
 });
 
-describe("changesAel (#1202)", () => {
+describe("loosensAel (#1202, #2057)", () => {
   it("knows a file under .ael/ at the root of the repository, and nothing next to it", () => {
     assert.equal(AEL_DIR, ".ael/");
     for (const p of [".ael/main.k", ".ael/decisions/0001.k", ".ael/README.md", ".ael/ael.pins"]) assert.equal(inAel(p), true, p);
     for (const p of ["ael/main.k", "src/.ael/main.k", ".aelx/main.k", ".ael", "docs/.ael.md"]) assert.equal(inAel(p), false, p);
   });
-  it("says a sub PR changes .ael/ when one of its files is under it, or when not all of them were read", () => {
-    assert.equal(changesAel({ paths: ["src/lib.rs", ".ael/main.k"], complete: true }), true);
-    assert.equal(changesAel({ paths: ["src/lib.rs", "README.md"], complete: true }), false);
-    assert.equal(changesAel({ paths: [], complete: false }), true, "files not all read: it may change .ael/");
-    assert.equal(changesAel(undefined), false, "no files read at all (Gasho.Epic's own, a closed one)");
+  it("holds a sub PR that loosens .ael/, may loosen it, or whose files were not all read", () => {
+    const paths = ["src/lib.rs", ".ael/main.k"];
+    assert.equal(loosensAel({ paths, complete: true, ael: { kept: false, why: "x" } }), true);
+    assert.equal(loosensAel({ paths, complete: true }), true, "nobody judged the change");
+    assert.equal(loosensAel({ paths: [], complete: false }), true, "files not all read: it may change .ael/");
+    assert.equal(loosensAel({ paths, complete: false, ael: { kept: true } }), true);
+  });
+  it("lets go one that keeps the forbidden dependencies, or changes nothing under .ael/", () => {
+    assert.equal(loosensAel({ paths: ["src/lib.rs", ".ael/main.k"], complete: true, ael: { kept: true } }), false);
+    assert.equal(loosensAel({ paths: ["src/lib.rs", "README.md"], complete: true }), false);
+    assert.equal(loosensAel(undefined), false, "no files read at all (Gasho.Epic's own, a closed one)");
   });
 });

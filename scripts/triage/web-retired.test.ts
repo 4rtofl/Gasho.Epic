@@ -41,7 +41,7 @@ describe("the issue forms without Gasho.Web (#1716)", () => {
     const repos = dropdowns(template("change.yml")).find((d) => d.label === "関わりそうなリポジトリ")!.options;
     assert.deepEqual(
       repos.map((o) => o.split("（")[0]),
-      ["わからない", "Gasho.Daemon", "Gasho.Hub", "Gasho.Mobile", "Gasho.GPUI", "Gasho.Plugins", "Gasho.Senju", "Gasho.Installer", "Gasho.iOS"],
+      ["わからない", "Gasho.Daemon", "Gasho.Hub", "Gasho.Mobile", "Gasho.GPUI", "Gasho.Plugins", "Gasho.Senju", "Gasho.Installer", "Gasho.iOS", "Gasho.Android"],
     );
     const where = dropdowns(template("bug.yml")).find((d) => d.label === "起きた所")!.options;
     for (const o of ["わからない", "GPUI のアプリ", "gasho-daemon", "gasho-hub"]) assert.ok(where.includes(o), o);
@@ -127,7 +127,8 @@ describe("the documents without Gasho.Web (#1743, condition 3)", () => {
   it("the lists and the tables have Gasho.Epic and the submodules there are", () => {
     const names = submodules.map((s) => s.repo).sort();
     assert.deepEqual([...read("README.md").matchAll(/^\| `(Gasho\.\w+)` \|/gm)].map((m) => m[1]).sort(), names);
-    const checks = read("CONTRIBUTING.md").split("\n## 各リポジトリの必須のチェック\n")[1].split("\n## ")[0];
+    // The table of the required checks only: the section has another one, of the repositories that skip the heavy jobs (#2221).
+    const checks = read("CONTRIBUTING.md").split("\n| リポジトリ | 必須のチェック |")[1].split("\n\n")[0];
     assert.deepEqual([...checks.matchAll(/^\| (Gasho\.\w+) \|/gm)].map((m) => m[1]).sort(), ["Gasho.Epic", ...names].sort());
     const listed = /^Gasho の \d+ (?:つ)?のリポジトリ（([^）]+)）/m.exec(read("CONTRIBUTING.md"));
     assert.deepEqual(listed?.[1].split("・").sort(), ["Gasho.Epic", ...names].sort());
@@ -141,7 +142,7 @@ describe("the documents without Gasho.Web (#1743, condition 3)", () => {
       ["README.md", [`${count(n + 1)}リポジトリに共通`]],
       [
         "CONTRIBUTING.md",
-        [`Gasho の ${count(n + 1)}リポジトリ（`, `Gasho.Epic のほかの ${count(n)}リポジトリで、main の必須`, `Gasho の ${count(n + 1)}リポジトリと Gasho.Android`, `（${count(n)} submodule の gitlink`, `\n${count(n + 1)}リポジトリの main は`, `Gasho.Epic のほかの ${count(n)}リポジトリは`, `\n${count(n + 1)}リポジトリは、全てのファイルに`],
+        [`Gasho の ${count(n + 1)}リポジトリ（`, `Gasho.Epic のほかの ${count(n)}リポジトリで、main の必須`, `Gasho の ${count(n + 1)}リポジトリのすべて`, `（${count(n)} submodule の gitlink`, `\n${count(n + 1)}リポジトリの main は`, `Gasho.Epic のほかの ${count(n)}リポジトリは`, `\n${count(n + 1)}リポジトリは、全てのファイルに`],
       ],
       ["docs/bots.md", [`Gasho.Epic と、${count(n)} submodule のリポジトリ`]],
     ] as const) {

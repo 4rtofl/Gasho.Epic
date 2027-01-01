@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # 既定のレビュアー（#180）。Epic の bot は、承認の要る submodule の更新の PR（epic/<親の番号>。bump:minor・bump:major・
-# bump:* の無い親のものと、`.ael/` を変える sub PR のあるもの）で、`*` の行の人にレビューを依頼し、その人の Approve が
-# 今の中身に付くまで epic-acceptance を通さない。
+# bump:* の無い親のものと、`.ael/` の禁じる依存を緩める sub PR か、緩めるか判断できない sub PR のあるもの）で、`*` の
+# 行の人にレビューを依頼し、その人の Approve が今の中身に付くまで epic-acceptance を通さない。
 # bot が読むのは、`*`・`/*`・`**` の行だけ（scripts/epic/plan.ts の parseCodeowners）。
 * @4rna-y
 
@@ -21,4 +21,5 @@
 /Gasho.Senju
 /Gasho.Installer
 /Gasho.iOS
+/Gasho.Android
 /versions.json

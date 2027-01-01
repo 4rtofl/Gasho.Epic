@@ -10,9 +10,12 @@
 //
 // - The parent's bump:* alone decides (#1741): bump:minor and bump:major wait for a code owner's approval, and bump:patch
 //   does not. A parent with no bump:* waits too
-// - A sub PR that changes `.ael/` (AEL, #1200, #1202) waits for its Epic pull request's approval whatever the parent's
-//   bump:*: the sub PR bot holds it (scripts/sub-pr/plan.ts gateOf), and the Epic bot handles a bump:patch parent with
-//   such an open sub PR as one that waits (scripts/epic/main.ts). changesAel says which sub PR does, for both
+// - A sub PR that loosens the forbidden dependencies of `.ael/` (AEL, #1200, #1202), or may (#2057), waits for its Epic
+//   pull request's approval whatever the parent's bump:*: the sub PR bot holds it (scripts/sub-pr/plan.ts gateOf), and the
+//   Epic bot handles a bump:patch parent with such an open sub PR as one that waits (scripts/epic/main.ts). loosensAel says
+//   which sub PR does, for both, by what ael.ts judged of the change. Any other change of `.ael/` goes by the bump:*
+
+import type { AelVerdict } from "./ael.ts";
 
 /** The largest bump of the labels: major over minor over patch. */
 export function bumpOf(labels: string[]): "major" | "minor" | "patch" | undefined {
@@ -32,7 +35,7 @@ export const approvalNeeded = (p: EpicParent) => needsApproval(bumpOf(p.labels))
 
 /**
  * The folder AEL (Agentic Engineering Language, #1200) keeps a repository's intent, design and decisions in, at the root
- * of the repository. Its changes are accepted by a person, on the Epic pull request (#1202), never on the machine.
+ * of the repository. A person accepts what loosens it, on the Epic pull request (#1202, #2057), never the machine.
  */
 export const AEL_DIR = ".ael/";
 
@@ -43,13 +46,16 @@ export const inAel = (path: string) => path.startsWith(AEL_DIR);
 export interface ChangedPaths {
   paths: string[];
   complete: boolean;
+  /** What ael.ts judged of the change of `.ael/`, when it changes something there. */
+  ael?: AelVerdict;
 }
 
-/** At most this many files of a pull request are read to see whether it changes `.ael/`; past that, it is taken to. */
+/** At most this many files of a pull request are read to see whether it loosens `.ael/`; past that, it is taken to. */
 export const AEL_MAX_FILES = 1000;
 
 /**
- * Whether a sub PR changes `.ael/` (#1202): one of its files is under it, or not all of them were read (then it may).
- * None read at all (Gasho.Epic's own pull requests, closed ones) is no.
+ * Whether a sub PR loosens the forbidden dependencies of `.ael/`, or may (#1202, #2057): it changes a file there and was
+ * not judged to keep them, or not all of its files were read. None read at all (Gasho.Epic's own pull requests, closed
+ * ones) is no.
  */
-export const changesAel = (files: ChangedPaths | undefined) => !!files && (!files.complete || files.paths.some(inAel));
+export const loosensAel = (files: ChangedPaths | undefined) => !!files && (!files.complete || (files.paths.some(inAel) && files.ael?.kept !== true));
