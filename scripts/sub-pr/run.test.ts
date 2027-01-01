@@ -33,6 +33,8 @@ interface World {
   bodyIssues?: Record<number, { parent: number; labels: string[] } | "pull" | null>;
   /** The files the pull request changes (#1202): one file outside .ael/ by default. */
   files?: string[];
+  /** `.ael/hub.k` at the pull request's head, and what the pull request does to it: files has it, and new.go too (#2057). */
+  spec?: { patch?: string; text: string };
   /** The pull request has the `hold` label (#1449). */
   hold?: boolean;
 }
@@ -58,6 +60,10 @@ function fake(w: World) {
         w.status = { state: body.state, description: body.description };
         return {} as T;
       }
+      if (path === `/repos/${REPO}/git/trees/${w.head ?? HEAD}?recursive=1`) {
+        if (!w.spec) throw new GitHubError(404, "Not Found");
+        return { truncated: false, tree: [".ael/hub.k", "old.go", "new.go"].map((p) => ({ path: p, type: "blob", mode: "100644" })) } as T;
+      }
       if (path.startsWith("/repos/4rtofl/Gasho.Epic/pulls?")) return (w.epicPull ? [{ number: w.epicPull, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/${w.epicPull}` }] : []) as T;
       if (path.startsWith("/repos/4rtofl/Gasho.Epic/dispatches")) return undefined as T;
       if (path.includes("/merge")) return {} as T;
@@ -66,11 +72,12 @@ function fake(w: World) {
     async all<T>(path: string): Promise<T[]> {
       calls.push(`GET ${path}`);
       if (path.includes("/rules/branches/")) return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "ci" }] } }] as T[];
+      if (path === `/repos/${REPO}/pulls/7/files` && w.spec) return [{ filename: ".ael/hub.k", status: "modified", patch: w.spec.patch }, { filename: "new.go", status: "added", patch: "@@ -0,0 +1 @@\n+x" }] as T[];
       if (path === `/repos/${REPO}/pulls/7/files`) return (w.files ?? ["go/internal/x/x.go"]).map((filename) => ({ filename })) as T[];
       throw new Error(`unexpected ${path}`);
     },
-    async text() {
-      return undefined;
+    async text(path: string) {
+      return path === `/repos/${REPO}/contents/.ael/hub.k?ref=${w.head ?? HEAD}` ? w.spec?.text : undefined;
     },
     async graphql<T>(query: string): Promise<T> {
       if (query.includes("enablePullRequestAutoMerge")) {
@@ -186,8 +193,42 @@ describe("review (#896)", () => {
   });
 });
 
-describe("a sub PR that changes .ael/ (#1202)", () => {
-  it("puts pending on a sub PR of a bump:patch Epic that changes .ael/, keeps auto-merge off and tells the Epic bot", async () => {
+describe("a sub PR that changes .ael/ (#1202, #2057)", () => {
+  const FORBIDS = `    forbids = [ael.Forbid(ref.component("web")) {reason = "r"}]`;
+  const OWNS = `impl.Bind(ref.component("hub")) {owns = [impl.glob("old.go")]}`;
+  const spec = (forbids: string[], ...rest: string[]) => ["import ael", `ael.Component("web") {}`, `ael.Component("hub") {`, `    title = "hub"`, ...forbids, "}", ...rest].join("\n") + "\n";
+  const files = [".ael/hub.k", "new.go"];
+  it("condition 1: puts success at once on a sub PR of a bump:patch Epic that only adds a file to owns, and turns auto-merge on", async () => {
+    const added = `impl.Bind(ref.component("hub")) {owns = [impl.glob("new.go")]}`;
+    const w: World = { labels: ["bump:patch"], baseRef: "main", files, spec: { text: spec([FORBIDS], OWNS, added), patch: `@@ -5,3 +5,4 @@\n ${FORBIDS}\n }\n ${OWNS}\n+${added}` } };
+    const { api, calls } = fake(w);
+    const { decision } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.files?.ael, { kept: true });
+    assert.deepEqual(w.status, { state: "success", description: FREE_DESCRIPTION });
+    assert.ok(calls.includes("enable"));
+    const minor: World = { ...w, labels: ["bump:minor"], status: undefined, autoMergeBy: undefined };
+    const b = fake(minor);
+    await review({ api: b.api, statuses: b.api }, REPO, 7);
+    assert.equal(minor.status!.state, "pending", "condition 5: a bump:minor parent waits as before");
+    assert.ok(!b.calls.includes("enable"));
+  });
+  it("condition 2: puts pending on one that takes a forbids item out, and keeps auto-merge off", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", epicPull: 180, files, spec: { text: spec([], OWNS), patch: `@@ -3,4 +3,3 @@\n ael.Component("hub") {\n     title = "hub"\n-${FORBIDS}\n }` } };
+    const { api, calls } = fake(w);
+    const { decision, lines } = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(decision.gate, { kind: "wait", parents: [175] });
+    assert.deepEqual(w.status, { state: "pending", description: "Epic の PR #180 の承認を待つ" });
+    assert.ok(!calls.includes("enable"));
+    assert.match(lines.join("\n"), /`\.ael\/`.*`hub`.*`web`/, "it says why");
+  });
+  it("condition 4: puts pending on one whose patch of .ael/ GitHub does not give", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", files, spec: { text: spec([FORBIDS], OWNS) } };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.equal(w.status!.state, "pending");
+    assert.ok(!calls.includes("enable"));
+  });
+  it("condition 4: puts pending on a sub PR of a bump:patch Epic whose .ael/ cannot be read, keeps auto-merge off and tells the Epic bot", async () => {
     const w: World = { labels: ["bump:patch"], baseRef: "main", epicPull: 180, files: ["go/internal/x/x.go", ".ael/hub.k"] };
     const { api, calls } = fake(w);
     const { decision } = await review({ api, statuses: api }, REPO, 7);
@@ -197,7 +238,7 @@ describe("a sub PR that changes .ael/ (#1202)", () => {
     assert.ok(!calls.includes("enable"));
     assert.ok(calls.includes("POST /repos/4rtofl/Gasho.Epic/dispatches sub-issue-changed"));
   });
-  it("takes back its own success once a new head of a bump:patch sub PR changes .ael/", async () => {
+  it("takes back its own success once a new head of a bump:patch sub PR may loosen .ael/", async () => {
     const w: World = { labels: ["bump:patch"], baseRef: "main", autoMergeBy: "gasho-triage", status: { state: "success", description: FREE_DESCRIPTION }, files: [".ael/hub.k"] };
     const { api, calls } = fake(w);
     await review({ api, statuses: api }, REPO, 7);
