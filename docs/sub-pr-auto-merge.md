@@ -17,11 +17,25 @@ SPDX-License-Identifier: MPL-2.0
 - 止めたいときは、PR に `hold` のラベルを付けます（[#1449](https://github.com/4rtofl/Gasho.Epic/issues/1449)）。bot は自動マージを有効にせず、必須のチェックがもう通っていてもマージしません。自動マージがもう有効なら、bot が有効にしたものも、人が有効にしたものも外します。`epic-approved` の付け方は変わらず、Epic の PR が承認されると success になりますが、`hold` があるあいだは main に入りません。`hold` を外すと、bot がもう一度見て、対象なら自動マージを有効にします（人が有効にしていたものは、対象でなければ戻りません）。bot が動くのは `hold` の付け外しだけで、ほかのラベルでは動きません
 - Draft にしても止まります。自動マージを外すだけでは、push や本文の書き換えで bot が動くと、また有効になります
 
-何も書き換えずに、対象かどうかと bot がすること（`epic-approved` の判定 `gate`・今のステータス・付けるもの `status` も）を見るには、次を使います。
+何も書き換えずに、対象かどうかと bot がすること（`epic-approved` の判定 `gate`・今のステータス・付けるもの `status`・main を取り込むときは、いちばん古いチェックの時刻 `oldChecks` も）を見るには、次を使います。
 
 ```sh
 GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジトリ> <PR の番号>
 ```
+
+## 古い CI の結果ではマージしない
+
+必須のチェックが 6 時間以上前のもので、そのあとに main が進んでいる sub PR は、そのままでは main に入れません。bot が最新の main を sub PR のブランチに取り込み、新しい head で必須のチェックが通ってから入れます（[#2239](https://github.com/4rtofl/Gasho.Epic/issues/2239)）。CI からマージまでのあいだに main が大きく進むと、衝突が無くても、合わせると壊れることがあるためです。「衝突していない PR は main と合わせて検証しない」という [#1932](https://github.com/4rtofl/Gasho.Epic/issues/1932) の決まりの、ただ 1 つの例外です。Chusai の役は変わりません。
+
+- 判定するのは、bot が sub PR を main に入れる直前だけです。自動マージを有効にするとき（Draft を外した、`hold` を外した、base が main に付け替わった、など）と、Epic の PR の承認で `epic-approved` を success にするときです。承認を待つあいだと、main が進むたびには、取り込みません
+- 古いかは、必須のチェック（`epic-approved` を除く）のうち、いちばん古いもので見ます。同じ名前のチェックが 2 つ以上あるときは、新しいほうを見ます。時刻は、チェックの実行が作られた時刻です。落ちた job だけを流し直しても、試すのは元の main と合わせたものなので、新しくなったとはみません
+- 6 時間より新しいとき、そのあとに main が進んでいないとき、ブランチに最新の main がもう入っているときは、取り込まずに今までどおりマージします。6 時間は [`scripts/sub-pr/plan.ts`](../scripts/sub-pr/plan.ts) の `RECHECK_HOURS` です
+- 取り込むときは、`epic-approved` の success も自動マージも付けずに、先に取り込みます。古い head がその場でマージされないようにするためです。取り込みの push で CI と bot がもう一度動き、新しい head が通ると、今までどおり main に入ります。承認の要る Epic の sub PR では、前の Approve がそのまま数えられます（[Approve の数え方](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
+- 取り込んだあとの CI が落ちると、main に入りません。同じ head に取り込み直すこともありません。担当が直して push します
+- 取り込めないとき（main と衝突している、App の権限が足りないなど）は、古い結果のままマージせず、待ちます。main と衝突したものは、Chusai が解くと進みます。ほかは、人が main を取り込んで push すると進みます。Gasho Triage の App には Workflows の権限が無いので、main の側で `.github/workflows/` が変わっていると、断られることがあります
+- 取り込んだこと・取り込めなかったわけは、`auto-merge` の job の Summary に出ます。承認の要る Epic の sub PR では、Epic の PR の本文の「マージ」の節とチェックリスト、`epic-acceptance` の説明に出ます
+- `hold` のある sub PR、Draft の sub PR、積んだ sub PR（base が main でないもの）には、取り込みません
+- 判定しないもの：必須のチェックが `epic-approved` だけのリポジトリ（Gasho.Installer・Gasho.Android）の sub PR と、人がするマージ。また、自動マージが有効になったあとで GitHub がマージするときは、bot は動きません。承認の要らない sub PR で、落ちた job を 6 時間以上たってから流し直して通したときや、変更依頼が取り下げられたときは、古い結果のまま入ることがあります
 
 ## 承認の要る Epic の sub PR（`epic-approved`）
 
@@ -37,7 +51,7 @@ GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジト�
   - それ以外の PR：すぐ success（「Epic の PR の承認は要らない」）
   - Gasho.Epic の PR には付けません
 - success にするのは Epic の bot だけです。Epic の PR が今の中身で承認されると success に、承認が外れると pending に戻します（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
-- Epic の PR の承認が今の中身に数えられていないあいだ、Epic の bot が sub PR にラベル `chusai:skip` を付け、Chusai は動きません。承認で `epic-approved` を success にするとき、bot が自分で付けたものを外し、main と衝突している sub PR に Chusai を呼びます。承認のあとに push したのが Chusai だけなら、新しい head にも success を付けます（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
+- Epic の PR の承認が今の中身に数えられていないあいだ、Epic の bot が sub PR にラベル `chusai:skip` を付け、Chusai は動きません。承認で `epic-approved` を success にするとき、bot が自分で付けたものを外し、main と衝突している sub PR に Chusai を呼びます。承認のあとに push したのが Chusai と、main を取り込む bot だけなら、新しい head にも success を付けます（[承認の要る Epic の PR](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
 - 積んだ sub PR（base が前の sub PR のブランチのもの）にも同じステータスを付けますが、base が main になるまでは自動マージを有効にしません
 - base が既定のブランチでない PR は、GitHub が本文の `Closes #N` を Issue に結び付けないので、bot は本文の閉じるキーワード（GitHub と同じ語。同じリポジトリの `#N` と `4rtofl/<同じリポジトリ>#N`。コードの中は読まない）も読みます（[`scripts/lib/closing.ts`](../scripts/lib/closing.ts)）
 - Gasho Triage の App に Commit statuses（Read and write）の権限が無いあいだは、`epic-approved` を付けず、承認の要る Epic の sub PR は自動マージを有効にしません
