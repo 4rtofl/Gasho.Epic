@@ -66,7 +66,7 @@ export function imageProblem(name: string, bytes: Uint8Array): string | undefine
 
 /** Where the image is kept on the branch. */
 export function shotPath(repo: string, pr: number, name: string): string {
-  if (!REPO.test(repo) || repo.length > 100) throw new Error(`${repo}：リポジトリの名前ではない（例：Gasho.Web）`);
+  if (!REPO.test(repo) || repo.length > 100) throw new Error(`${repo}：リポジトリの名前ではない（例：Gasho.GPUI）`);
   if (!Number.isSafeInteger(pr) || pr <= 0) throw new Error(`${pr}：PR の番号ではない`);
   const bad = nameProblem(name);
   if (bad) throw new Error(bad);
@@ -95,12 +95,12 @@ SPDX-License-Identifier: MPL-2.0
 Gasho.Epic のこのブランチには、sub PR の本文に貼るスクリーンショットだけを置きます（[#839](https://github.com/${EPIC_REPO}/issues/839)・[#841](https://github.com/${EPIC_REPO}/issues/841)）。エージェントのセッションは、CLI から GitHub の user-attachments に画像を上げられないので、ここに置いて、コミットを固定した URL を貼ります。
 
 - main とは歴史をつなぎません。main にマージしません
-- 置き場所は \`<リポジトリ>/<PR の番号>/<名前>\` です（例：\`Gasho.Web/271/home.png\`）。どのリポジトリの PR の画像も、ここに置きます
+- 置き場所は \`<リポジトリ>/<PR の番号>/<名前>\` です（例：\`Gasho.GPUI/271/home.png\`）。どのリポジトリの PR の画像も、ここに置きます
 - 足すだけです。消さない・書き換えない・force push しない。同じ名前の画像がもうあれば、別の名前で置きます
 - 置くのは、main の \`scripts/shots/push.ts\` で行います。画像（PNG・JPEG・GIF・WebP、${MAX_BYTES / 1024 / 1024} MB まで）だけを置き、本文に貼る Markdown を出します
 
 \`\`\`sh
-node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面 grant-dialog.png
+node scripts/shots/push.ts --repo Gasho.GPUI --pr 271 home.png=ホームの画面 grant-dialog.png
 \`\`\`
 
 - 貼る URL は、push したコミットに固定したもの（\`https://raw.githubusercontent.com/${EPIC_REPO}/<コミットの SHA>/<置き場所>\`）です。ブランチ名の入った URL は使いません

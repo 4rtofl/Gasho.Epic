@@ -230,14 +230,13 @@ test("the steps for the Worker in README.md and CONTRIBUTING.md run no wrangler 
 	for (const line of lines) assert.doesNotMatch(line, command);
 });
 
-test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Web's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
+test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
 	const vars = configVars();
 	assert.deepEqual(worker.triggers, [EVERY15, SENJU, EVERY10].map((schedule) => ({ type: "scheduled", schedule })));
 	assert.deepEqual(vars.DISPATCHES, {
 		[EVERY15]: [
 			{ repo: "4rtofl/Gasho.Daemon", workflow: "release.yml", ref: "main" },
 			{ repo: "4rtofl/Gasho.Hub", workflow: "release.yml", ref: "main" },
-			{ repo: "4rtofl/Gasho.Web", workflow: "release.yml", ref: "main" },
 			{ repo: "4rtofl/Gasho.Plugins", workflow: "release.yml", ref: "main" },
 			{ repo: "4rtofl/Gasho.GPUI", workflow: "release.yml", ref: "main" },
 		],
@@ -268,8 +267,8 @@ test("while the App has no Gasho.Senju or Gasho.Installer, only their cron fails
 
 	const every15 = without();
 	await runCron(EVERY15, live, every15.fetcher);
-	assert.deepEqual(every15.tokenRequests[0]!.body, { repositories: ["Gasho.Daemon", "Gasho.Hub", "Gasho.Web", "Gasho.Plugins", "Gasho.GPUI"], permissions: { actions: "write" } });
-	assert.equal(every15.urls.length, 5);
+	assert.deepEqual(every15.tokenRequests[0]!.body, { repositories: ["Gasho.Daemon", "Gasho.Hub", "Gasho.Plugins", "Gasho.GPUI"], permissions: { actions: "write" } });
+	assert.equal(every15.urls.length, 4);
 	const every10 = without();
 	await runCron(EVERY10, live, every10.fetcher);
 	assert.deepEqual(every10.urls, ["https://api.github.com/repos/4rtofl/Gasho.Epic/actions/workflows/epic.yml/dispatches"]);

@@ -6,7 +6,7 @@
 // (#839, #841). What it does is in branch.ts. It needs no working tree of Gasho.Epic: run it from anywhere with Node 24.
 //
 //   node scripts/shots/push.ts --repo <repository> --pr <number> <file>[=<alt text>] ...
-//     e.g. node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png
+//     e.g. node scripts/shots/push.ts --repo Gasho.GPUI --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png
 //
 // The images go to `<repository>/<number>/<the file's name>`. Stdout gets one line of Markdown per image (the URL fixed
 // to the commit); the rest goes to stderr. It exits 1 and pushes nothing when the pull request is not found, a file is

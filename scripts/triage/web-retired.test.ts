@@ -2,13 +2,17 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Gasho.Web takes no new features (4rtofl/Gasho.Epic#1716, #1020): the issue forms no longer offer it, the bot still
-// reads the issues opened while they did, and the documents say where the work on the screens goes now. The repository and
-// its submodule stay until #1021.
+// Gasho.Web is retired (4rtofl/Gasho.Epic#1020) and archived (#1021): the issue forms no longer offer it (#1716), the bot
+// still reads the issues opened while they did, and neither the submodules, the settings of the bots and the releases, nor
+// the documents have it as a repository of Gasho (#1743).
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { APP_RELEASES, parseGitmodules } from "../epic/plan.ts";
+import { REPOS as MACOS_REPOS } from "../macos/watch.ts";
+import { APPS } from "../stable/check.ts";
 import { buildPlan, readDeclaration } from "./plan.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -77,15 +81,77 @@ describe("the bot and the options of the forms (#1716)", () => {
   });
 });
 
-describe("the documents on Gasho.Web (#1716)", () => {
-  for (const file of ["CONTRIBUTING.md", "README.md", "docs/beta.md", "docs/release.md"]) {
-    it(`${file} says that Gasho.Web ends with its last version, and where the screens are made`, () => {
-      const said = read(file).split("\n").filter((l) => /Gasho\.Web/.test(l) && /最後の版/.test(l));
-      assert.ok(said.length > 0, "no line on the last version");
-      assert.ok(said.some((l) => /新しい機能を足/.test(l) && /Gasho\.GPUI/.test(l)), said.join("\n"));
+/** The files git has under a path, without the submodules' own. */
+const files = (...paths: string[]) => git("ls-files", "-z", "--", ...paths).split("\0").filter(Boolean);
+const git = (...args: string[]) => execFileSync("git", args, { cwd: new URL("../../", import.meta.url), encoding: "utf8" });
+const submodules = parseGitmodules(read(".gitmodules"));
+
+describe("the settings without Gasho.Web (#1743, condition 1)", () => {
+  it("the submodules do not have it, and .gitmodules and the gitlinks are the same ones", () => {
+    const gitlinks = git("ls-files", "-s", "-z").split("\0").filter((l) => l.startsWith("160000 ")).map((l) => l.split("\t")[1]);
+    assert.ok(!gitlinks.includes("Gasho.Web"), "the gitlink is still there");
+    assert.deepEqual(submodules.map((s) => s.path).sort(), gitlinks.sort());
+  });
+  it("CODEOWNERS leaves the submodules there are, and versions.json, without an owner", () => {
+    const free = read(".github/CODEOWNERS").split("\n").filter((l) => l.startsWith("/"));
+    assert.deepEqual(free.sort(), [...submodules.map((s) => `/${s.path}`), "/versions.json"].sort());
+  });
+  it("neither the series, the macOS watch nor the check of stable.json reads its releases or runs", () => {
+    assert.deepEqual(APP_RELEASES.map((a) => a.repo), ["Gasho.Daemon", "Gasho.Hub"]);
+    assert.deepEqual([...MACOS_REPOS], ["Gasho.GPUI", "Gasho.Hub"]);
+    assert.deepEqual(APPS.map((a) => a.repo), ["4rtofl/Gasho.Daemon", "4rtofl/Gasho.Hub"]);
+  });
+  it("the Worker that starts the releases does not start its own", () => {
+    for (const file of ["infra/release-trigger/cloudflare.config.ts", "infra/release-trigger/src/index.ts"]) assert.doesNotMatch(read(file), /Gasho\.Web/, file);
+  });
+  it("no workflow, form or other setting in .github/ names it", () => {
+    for (const file of files(".github")) assert.doesNotMatch(read(file), /Gasho\.Web|gasho-web/, file);
+  });
+});
+
+describe("the documents without Gasho.Web (#1743, condition 3)", () => {
+  const DOCS = ["AGENTS.md", "CONTRIBUTING.md", "README.md", ...readdirSync(new URL("../../docs/", import.meta.url)).map((f) => `docs/${f}`), ...files("infra/*README.md")];
+
+  for (const file of DOCS) {
+    it(`${file} names it only to say that it is retired`, () => {
+      const now = read(file).split("\n").filter((l) => /Gasho\.Web|gasho-web/.test(l) && !/撤退した|撤退し、/.test(l));
+      assert.deepEqual(now, []);
     });
   }
+  it("README.md says that it is retired, what stays of it, and where the screens are made", () => {
+    const [line] = read("README.md").split("\n").filter((l) => /Gasho\.Web/.test(l));
+    assert.match(line ?? "", /撤退し/);
+    assert.match(line, /Gasho\.GPUI/);
+    assert.match(line, /gasho\.4rtofl\.org\/web\//);
+  });
+  it("the lists and the tables have Gasho.Epic and the submodules there are", () => {
+    const names = submodules.map((s) => s.repo).sort();
+    assert.deepEqual([...read("README.md").matchAll(/^\| `(Gasho\.\w+)` \|/gm)].map((m) => m[1]).sort(), names);
+    // The table of the required checks only: the section has another one, of the repositories that skip the heavy jobs (#2221).
+    const checks = read("CONTRIBUTING.md").split("\n| リポジトリ | 必須のチェック |")[1].split("\n\n")[0];
+    assert.deepEqual([...checks.matchAll(/^\| (Gasho\.\w+) \|/gm)].map((m) => m[1]).sort(), ["Gasho.Epic", ...names].sort());
+    const listed = /^Gasho の \d+ (?:つ)?のリポジトリ（([^）]+)）/m.exec(read("CONTRIBUTING.md"));
+    assert.deepEqual(listed?.[1].split("・").sort(), ["Gasho.Epic", ...names].sort());
+  });
+  it("the numbers of the repositories are those of the submodules", () => {
+    const n = submodules.length;
+    // A number under ten takes つ.
+    const count = (k: number) => (k < 10 ? `${k} つの` : `${k} の`);
+    for (const [file, texts] of [
+      ["AGENTS.md", [`Gasho の ${count(n + 1)}リポジトリで`]],
+      ["README.md", [`${count(n + 1)}リポジトリに共通`]],
+      [
+        "CONTRIBUTING.md",
+        [`Gasho の ${count(n + 1)}リポジトリ（`, `Gasho.Epic のほかの ${count(n)}リポジトリで、main の必須`, `Gasho の ${count(n + 1)}リポジトリのすべて`, `（${count(n)} submodule の gitlink`, `\n${count(n + 1)}リポジトリの main は`, `Gasho.Epic のほかの ${count(n)}リポジトリは`, `\n${count(n + 1)}リポジトリは、全てのファイルに`],
+      ],
+      ["docs/bots.md", [`Gasho.Epic と、${count(n)} submodule のリポジトリ`]],
+    ] as const) {
+      for (const text of texts) assert.ok(read(file).includes(text), `${file}: ${text.trim()}`);
+    }
+  });
+});
 
+describe("the documents on the required checks (#1716)", () => {
   // The names of the jobs in Gasho.Hub's .github/workflows/ci.yml (Gasho.Hub#410 adds daemon-e2e, Gasho.Hub#411 takes
   // gasho-web out). The submodule is not checked out in this repository's CI, so a change there is to be made here too.
   it("CONTRIBUTING.md lists the required checks of Gasho.Hub", () => {
