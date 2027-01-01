@@ -8,7 +8,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ソースは Gasho.Epic の `infra/release-trigger` に置く。旧モノレポ（4rtofl/Gasho.Legacy）の `infra/release-trigger` から、中身を変えずに移した（4rtofl/Gasho.Epic#813）。4rtofl/Gasho.Legacy のものは直さない。直すときは Gasho.Epic に PR を出す。CI（`.github/workflows/ci.yml`）が、ここの試験を流す。デプロイは自動ではなく、PR が main に入ったあとに手で行う（下の「3. デプロイする」）。
 
-GitHub Actions のワークフローを、決まった時刻に動かす Cloudflare Worker。今は次の 7 つを動かす。
+GitHub Actions のワークフローを、決まった時刻に動かす Cloudflare Worker。今は次の 8 つを動かす。
 
 - Gasho.Daemon の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
 - Gasho.Hub の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
@@ -17,6 +17,7 @@ GitHub Actions のワークフローを、決まった時刻に動かす Cloudfl
 - Gasho.Senju の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。ほかの Release の5分あと（毎時 5・20・35・50 分）に、別の Cron で動かす（4rtofl/Gasho.Epic#822。下の「[Gasho.Senju と Gasho.Installer の Release](#gashosenju-と-gashoinstaller-の-release)」）
 - Gasho.Installer の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。Gasho.Senju と同じ Cron で動かす（4rtofl/Gasho.Epic#1116）
 - Gasho.Epic の Epic ワークフロー（`.github/workflows/epic.yml`）：10分ごと。submodule の更新の bot で、手で親の Issue につないだ sub-issue を拾う（GitHub には、つないだときに動くきっかけが無い。4rtofl/Gasho.Epic#26）。Release と別の Cron にしてあるので、こちらの起動が失敗しても Release は止まらない
+- Gasho.GPUI の Repositories ワークフロー（`.github/workflows/repositories.yml`）：1日1回、日本時間の 4:23（`23 19 * * *`。Cron の式は UTC）。Gasho Canary のパッケージを、apt・dnf・pacman のリポジトリと Homebrew の tap に反映する（4rtofl/Gasho.Epic#2256）。これも Release と別の Cron にしてあるので、失敗しても Release は止まらない。Gasho.GPUI の main に `repositories.yml` が入る（4rtofl/Gasho.GPUI#1271）までは無いので、`mayBeMissing: true` を付けてある。入ったら外す
 
 GitHub Actions の `schedule` は、遅れたり動かなかったりする。Gasho でも、`schedule` で一度も動かなかった。そこで、Cloudflare の Cron Trigger でこの Worker を動かし、GitHub の API（`POST /repos/<リポジトリ>/actions/workflows/<ワークフロー>/dispatches`）で、main のワークフローを `workflow_dispatch` として起動する。どの Cron で何を動かすかは、`cloudflare.config.ts` の `env.DISPATCHES` に、Cron の式ごとに書く。式は `triggers` の `schedule` と同じ文字列にする。
 

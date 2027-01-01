@@ -1,7 +1,8 @@
 // Runs GitHub Actions workflows by workflow_dispatch on Cloudflare's Cron Triggers: for now, the Release workflows of
 // Gasho.Daemon, Gasho.Hub, Gasho.Plugins and Gasho.GPUI every 15 minutes, Gasho.Senju's and Gasho.Installer's
-// every 15 minutes in a cron of their own (4rtofl/Gasho.Epic#822), and Gasho.Epic's submodule bot every 10 minutes
-// (cloudflare.config.ts). GitHub Actions' own schedule did not fire, so Cloudflare keeps the rhythm instead. Whether anything
+// every 15 minutes in a cron of their own (4rtofl/Gasho.Epic#822), Gasho.Epic's submodule bot every 10 minutes, and
+// once a day Gasho.GPUI's repositories.yml, which puts Gasho Canary's packages into the repositories of apt, dnf and
+// pacman and into Homebrew's tap (4rtofl/Gasho.Epic#2256; cloudflare.config.ts). GitHub Actions' own schedule did not fire, so Cloudflare keeps the rhythm instead. Whether anything
 // gets published is still decided by the workflow itself; this Worker only starts the workflows.
 //
 // It calls GitHub as the GitHub App gasho-release-cron-app: each cron invocation signs a JWT with the App's private
