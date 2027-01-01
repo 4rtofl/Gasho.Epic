@@ -312,6 +312,8 @@ Gasho.GPUI と Gasho.Plugins は、コンポーネントの間の依存の向き
 
 レビューは、各リポジトリの PR（sub PR）ではなく、Gasho.Epic の Epic の PR でまとめてします（[#175](https://github.com/4rtofl/Gasho.Epic/issues/175)）。
 
+各リポジトリには `CODEOWNERS` を置きません（[#2215](https://github.com/4rtofl/Gasho.Epic/issues/2215)）。置くと、GitHub が、Draft の外れた sub PR で owner に自動でレビューを依頼し、要らない依頼が届くためです。承認する人を決めるのは、Gasho.Epic の [`.github/CODEOWNERS`](.github/CODEOWNERS) だけです。
+
 ### sub PR
 
 - 必須のチェックが通ると、人が見ずに自動でマージされます（[#180](https://github.com/4rtofl/Gasho.Epic/issues/180)）。sub PR に Approve は要りません。ただし、承認の要る Epic の sub PR は、Epic の PR が承認されるまでマージされません（下）
