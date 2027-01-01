@@ -72,7 +72,7 @@ Epic の PR には、sub PR の本文のスクリーンショットを並べま�
 - 置くのは `scripts/shots/push.ts` です。Gasho.Epic の作業ツリーは要らず、main の `scripts/` と Node 24 と、Gasho.Epic に push できるトークン（`GH_TOKEN`、無ければ `gh auth token`）があればよいです
 
 ```sh
-node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png=画面を許すダイアログ
+node scripts/shots/push.ts --repo Gasho.GPUI --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png=画面を許すダイアログ
 ```
 
 - 引数は `<ファイル>[=<説明>]` です。説明は alt になります。標準出力に画像ごとに 1 行の Markdown が出るので、そのまま sub PR の本文に貼ります
@@ -100,9 +100,9 @@ Epic の PR は、sub PR の本文に、完了の条件と試験の対応がそ�
 
 ```sh
 git switch -c update-submodules
-git submodule update --remote Gasho.Hub Gasho.Web   # 更新するものだけを指定する
+git submodule update --remote Gasho.Hub Gasho.GPUI  # 更新するものだけを指定する
 git diff --submodule=log                            # 取りこむコミットを確かめる
-git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
+git commit -am "submodule を更新する: Gasho.Hub・Gasho.GPUI"
 ```
 
 コミットの本文と PR には、更新した理由（親の Issue の番号）を書きます。main には直接 push せず、PR にします。

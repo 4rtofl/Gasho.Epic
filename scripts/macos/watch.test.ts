@@ -24,7 +24,7 @@ const run = (o: Partial<Run> = {}): Run => ({
   status: "completed",
   conclusion: "failure",
   created_at: "2026-12-23T11:00:00Z",
-  html_url: `https://github.com/4rtofl/Gasho.Web/actions/runs/${o.id ?? 100}`,
+  html_url: `https://github.com/4rtofl/Gasho.GPUI/actions/runs/${o.id ?? 100}`,
   ...o,
 });
 
@@ -54,7 +54,7 @@ const commit = (o: { state?: string; context?: string; createdAt?: string; oid?:
   status: {
     contexts: [
       { context: "epic-approved", state: "FAILURE", targetUrl: null, createdAt: "2026-12-23T11:00:00Z" },
-      { context: o.context ?? "macOS (release)", state: o.state ?? "FAILURE", targetUrl: `https://github.com/4rtofl/Gasho.Web/actions/runs/${o.run ?? 900}`, createdAt: o.createdAt ?? "2026-12-23T11:00:00Z" },
+      { context: o.context ?? "macOS (release)", state: o.state ?? "FAILURE", targetUrl: `https://github.com/4rtofl/Gasho.GPUI/actions/runs/${o.run ?? 900}`, createdAt: o.createdAt ?? "2026-12-23T11:00:00Z" },
     ],
   },
 });
@@ -105,7 +105,7 @@ function world(w: World) {
       if (w.commits instanceof Error) throw w.commits;
       const commits = w.commits ?? {};
       const names = [...query.matchAll(/(\w+): repository\(owner: "4rtofl", name: "(Gasho\.\w+)"\)/g)];
-      assert.equal(names.length, 3);
+      assert.equal(names.length, 2);
       return Object.fromEntries(names.map(([, alias, name]) => [alias, { defaultBranchRef: { target: { history: { nodes: commits[name] ?? [] } } } }]));
     },
     async all(path: string): Promise<unknown[]> {
@@ -129,7 +129,7 @@ function world(w: World) {
 const writes = (calls: string[]) => calls.filter((c) => !c.startsWith("GET"));
 
 describe("a failure of main's macOS checks (#1550, 1)", () => {
-  for (const name of ["Gasho.GPUI", "Gasho.Hub", "Gasho.Web"]) {
+  for (const name of ["Gasho.GPUI", "Gasho.Hub"]) {
     it(`tells Discord of ${name}, with the repository, the commit and the link to the run`, async () => {
       const t = world({ runs: { [name]: [run({ html_url: `https://github.com/4rtofl/${name}/actions/runs/100` })] } });
       assert.equal(await t.go(), true);
@@ -144,13 +144,13 @@ describe("a failure of main's macOS checks (#1550, 1)", () => {
     });
   }
   it("tells of each run, the oldest first", async () => {
-    const t = world({ runs: { "Gasho.Web": [run({ id: 102, created_at: "2026-12-23T11:30:00Z" }), run({ id: 101 })], "Gasho.Hub": [run({ id: 50, created_at: "2026-12-23T11:10:00Z" })] } });
+    const t = world({ runs: { "Gasho.GPUI": [run({ id: 102, created_at: "2026-12-23T11:30:00Z" }), run({ id: 101 })], "Gasho.Hub": [run({ id: 50, created_at: "2026-12-23T11:10:00Z" })] } });
     await t.go();
     assert.deepEqual(t.sent.map((m) => /runs\/(\d+)/.exec(m.content)![1]), ["101", "50", "102"]);
   });
   it("tells of a run by hand on main, and of none on another branch or of a pull request", async () => {
     const t = world({
-      runs: { "Gasho.Web": [run({ id: 1, event: "workflow_dispatch" }), run({ id: 2, event: "workflow_dispatch", head_branch: "feat/1-x" }), run({ id: 3, event: "pull_request" })] },
+      runs: { "Gasho.GPUI": [run({ id: 1, event: "workflow_dispatch" }), run({ id: 2, event: "workflow_dispatch", head_branch: "feat/1-x" }), run({ id: 3, event: "pull_request" })] },
     });
     await t.go();
     assert.equal(t.sent.length, 1);
@@ -172,7 +172,7 @@ describe("a failure of main's macOS checks (#1550, 1)", () => {
 
 describe("the same run looked at twice (#1550, 2)", () => {
   it("is told once, and nothing is written the second time", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     await t.go();
     const before = t.calls.length;
     assert.equal(await t.go(NOW + 600_000), true);
@@ -182,31 +182,31 @@ describe("the same run looked at twice (#1550, 2)", () => {
     assert.ok(!t.calls.slice(before).some((c) => c.includes("/jobs")));
   });
   it("is told once when it is run again and fails again", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     await t.go();
-    t.w.runs["Gasho.Web"] = [run({ run_attempt: 2 })];
+    t.w.runs["Gasho.GPUI"] = [run({ run_attempt: 2 })];
     await t.go();
     assert.equal(t.sent.length, 1);
   });
   it("is told once whatever the reading of the runs misses in between", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     await t.go();
-    t.w.runs["Gasho.Web"] = [];
+    t.w.runs["Gasho.GPUI"] = [];
     await t.go();
-    t.w.runs["Gasho.Web"] = [run()];
+    t.w.runs["Gasho.GPUI"] = [run()];
     await t.go();
     assert.equal(t.sent.length, 1);
   });
   it("is kept before Discord is told, so that a run cut short does not tell twice", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     let kept = false;
     const push = t.sent.push.bind(t.sent);
-    t.sent.push = (...m) => ((kept = ledgerOf(t.w.comment).runs["Gasho.Web/100"]?.told !== undefined), push(...m));
+    t.sent.push = (...m) => ((kept = ledgerOf(t.w.comment).runs["Gasho.GPUI/100"]?.told !== undefined), push(...m));
     await t.go();
     assert.equal(kept, true);
   });
   it("is told again only when Discord did not take it", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()], "Gasho.Hub": [run({ id: 200, created_at: "2026-12-23T11:01:00Z" })] }, discord: ["HTTP 429"] });
+    const t = world({ runs: { "Gasho.GPUI": [run()], "Gasho.Hub": [run({ id: 200, created_at: "2026-12-23T11:01:00Z" })] }, discord: ["HTTP 429"] });
     assert.equal(await t.go(), false);
     assert.equal(t.sent.length, 1);
     assert.equal(t.warnings.filter((s) => !s.includes("が無い")).length, 1);
@@ -216,7 +216,7 @@ describe("the same run looked at twice (#1550, 2)", () => {
     assert.equal(t.sent.length, 2);
   });
   it("does not tell when what was told cannot be read", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] }, comment: "<!-- gasho-macos-main {oops} -->" });
+    const t = world({ runs: { "Gasho.GPUI": [run()] }, comment: "<!-- gasho-macos-main {oops} -->" });
     await assert.rejects(t.go());
     assert.equal(t.sent.length, 0);
   });
@@ -262,7 +262,7 @@ describe("a run with no failed test (#1550, 3)", () => {
 });
 
 describe("a commit whose macOS check failed in a release (#1550, 5)", () => {
-  for (const [name, context] of [["Gasho.GPUI", "macOS (release)"], ["Gasho.Hub", "macos (release)"], ["Gasho.Web", "macOS (release)"]]) {
+  for (const [name, context] of [["Gasho.GPUI", "macOS (release)"], ["Gasho.Hub", "macos (release)"]]) {
     it(`tells Discord of ${name}, in the same form, once`, async () => {
       const t = world({ runs: {}, commits: { [name]: [commit({ context })] } });
       assert.equal(await t.go(), true);
@@ -277,39 +277,39 @@ describe("a commit whose macOS check failed in a release (#1550, 5)", () => {
     });
   }
   it("is not told when it passed, goes on, or no release checked it", async () => {
-    const t = world({ runs: {}, commits: { "Gasho.Web": [commit({ state: "SUCCESS" }), commit({ state: "PENDING" }), { ...commit(), status: null }, commit({ context: "macOS" })] } });
+    const t = world({ runs: {}, commits: { "Gasho.GPUI": [commit({ state: "SUCCESS" }), commit({ state: "PENDING" }), { ...commit(), status: null }, commit({ context: "macOS" })] } });
     assert.equal(await t.go(), true);
     assert.equal(t.sent.length, 0);
     assert.deepEqual(writes(t.calls), []);
   });
   it("is told once when it is checked again and fails again, however long after", async () => {
-    const t = world({ runs: {}, commits: { "Gasho.Web": [commit()] } });
+    const t = world({ runs: {}, commits: { "Gasho.GPUI": [commit()] } });
     await t.go();
     const day = 86_400_000;
     // Checked again two days later, then other commits fail, past the time the first was kept for.
-    t.w.commits = { "Gasho.Web": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 })] };
+    t.w.commits = { "Gasho.GPUI": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 })] };
     await t.go(NOW + 2 * day);
     for (const d of [4.5, 4.9]) {
-      t.w.commits = { "Gasho.Web": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 }), commit({ oid: `${d === 4.5 ? "a" : "b"}`.repeat(40), createdAt: "2026-12-27T11:00:00Z" })] };
+      t.w.commits = { "Gasho.GPUI": [commit({ createdAt: "2026-12-25T11:00:00Z", run: 901 }), commit({ oid: `${d === 4.5 ? "a" : "b"}`.repeat(40), createdAt: "2026-12-27T11:00:00Z" })] };
       await t.go(NOW + d * day);
     }
     assert.equal(t.sent.length, 3);
     assert.equal(t.sent.filter((m) => m.content.includes(SHA)).length, 1);
   });
   it("is not told of an old failure", async () => {
-    const t = world({ runs: {}, commits: { "Gasho.Web": [commit({ createdAt: "2026-12-18T11:00:00Z" })] } });
+    const t = world({ runs: {}, commits: { "Gasho.GPUI": [commit({ createdAt: "2026-12-18T11:00:00Z" })] } });
     await t.go();
     assert.equal(t.sent.length, 0);
   });
   it("is told again only when Discord did not take it", async () => {
-    const t = world({ runs: {}, commits: { "Gasho.Web": [commit()] }, discord: ["HTTP 500"] });
+    const t = world({ runs: {}, commits: { "Gasho.GPUI": [commit()] }, discord: ["HTTP 500"] });
     assert.equal(await t.go(), false);
     assert.equal(await t.go(), true);
     await t.go();
     assert.equal(t.sent.length, 1);
   });
   it("does not stop main's from being told when it cannot be read", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] }, commits: new GitHubError(502, "bad") });
+    const t = world({ runs: { "Gasho.GPUI": [run()] }, commits: new GitHubError(502, "bad") });
     assert.equal(await t.go(), false);
     assert.equal(t.sent.length, 1);
   });
@@ -317,13 +317,13 @@ describe("a commit whose macOS check failed in a release (#1550, 5)", () => {
 
 describe("sweep", () => {
   it("goes on with the other repositories when one cannot be read, and says so", async () => {
-    const t = world({ runs: { "Gasho.GPUI": new GitHubError(502, "bad"), "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": new GitHubError(502, "bad"), "Gasho.Hub": [run()] } });
     assert.equal(await t.go(), false);
     assert.equal(t.sent.length, 1);
     assert.equal(t.warnings.filter((s) => !s.includes("が無い")).length, 1);
   });
   it("looks again at a run whose jobs could not be read", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] }, jobs: { 100: new GitHubError(502, "bad") } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] }, jobs: { 100: new GitHubError(502, "bad") } });
     assert.equal(await t.go(), false);
     t.w.jobs = {};
     assert.equal(await t.go(), true);
@@ -332,22 +332,22 @@ describe("sweep", () => {
   it("warns of a repository without macos.yml, and goes on", async () => {
     const t = world({ runs: {} });
     assert.equal(await t.go(), true);
-    assert.equal(t.warnings.length, 3);
+    assert.equal(t.warnings.length, 2);
     assert.deepEqual(writes(t.calls), []);
   });
   it("forgets the runs too old to be listed", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     await t.go();
-    t.w.runs["Gasho.Web"] = [run({ id: 300, created_at: "2026-12-30T11:00:00Z" })];
+    t.w.runs["Gasho.GPUI"] = [run({ id: 300, created_at: "2026-12-30T11:00:00Z" })];
     await t.go(Date.parse("2026-12-30T12:00:00Z"));
-    assert.deepEqual(Object.keys(ledgerOf(t.w.comment).runs), ["Gasho.Web/300"]);
+    assert.deepEqual(Object.keys(ledgerOf(t.w.comment).runs), ["Gasho.GPUI/300"]);
   });
   it("without a way to tell (plan), writes and tells nothing", async () => {
-    const t = world({ runs: { "Gasho.Web": [run()] } });
+    const t = world({ runs: { "Gasho.GPUI": [run()] } });
     const lines: string[] = [];
-    const gh = { rest: async (m: string, p: string) => (assert.equal(m, "GET"), p.includes("/jobs") ? { jobs: [failed] } : { workflow_runs: p.includes("Gasho.Web") ? [run()] : [] }), all: async () => [], graphql: async () => ({}) } as unknown as GitHub;
+    const gh = { rest: async (m: string, p: string) => (assert.equal(m, "GET"), p.includes("/jobs") ? { jobs: [failed] } : { workflow_runs: p.includes("Gasho.GPUI") ? [run()] : [] }), all: async () => [], graphql: async () => ({}) } as unknown as GitHub;
     assert.equal(await sweep({ gh, repo: "4rtofl/Gasho.Epic", now: NOW, log: (s) => void lines.push(s), warn: () => {} }), true);
-    assert.ok(lines.some((l) => l.includes("Gasho.Web") && l.includes("runs/100")));
+    assert.ok(lines.some((l) => l.includes("Gasho.GPUI") && l.includes("runs/100")));
     assert.equal(t.sent.length, 0);
   });
 });
@@ -360,7 +360,7 @@ describe("failuresOf", () => {
 
 describe("failureMessage", () => {
   it("fits Discord and mentions no one, whatever the title says", () => {
-    const m = failureMessage({ repo: "Gasho.Web", run: run({ display_title: `@everyone <@123> ${"長".repeat(3000)}\nx` }), failures: [{ job: "j", steps: [], timedOut: false }] });
+    const m = failureMessage({ repo: "Gasho.GPUI", run: run({ display_title: `@everyone <@123> ${"長".repeat(3000)}\nx` }), failures: [{ job: "j", steps: [], timedOut: false }] });
     assert.ok(m.content.length <= 2000);
     assert.ok(!m.content.includes("@everyone"));
     assert.ok(!m.content.includes("<@123>"));
@@ -370,10 +370,10 @@ describe("failureMessage", () => {
 
 describe("ledgerBody", () => {
   it("reads back as written, and lists what was told", () => {
-    const ledger = { runs: { "Gasho.Web/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" }, [`Gasho.GPUI/${SHA}`]: { attempt: 1, at: "2026-12-23T10:00:00Z", told: "0123456" } } };
+    const ledger = { runs: { "Gasho.GPUI/100": { attempt: 1, at: "2026-12-23T11:00:00Z", told: "0123456" }, "Gasho.Hub/200": { attempt: 2, at: "2026-12-23T11:00:00Z" }, [`Gasho.GPUI/${SHA}`]: { attempt: 1, at: "2026-12-23T10:00:00Z", told: "0123456" } } };
     const body = ledgerBody(ledger);
     assert.deepEqual(ledgerOf(body), ledger);
-    assert.match(body, /^- Gasho\.Web .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.Web\/actions\/runs\/100$/m);
+    assert.match(body, /^- Gasho\.GPUI .*0123456.*https:\/\/github\.com\/4rtofl\/Gasho\.GPUI\/actions\/runs\/100$/m);
     assert.match(body, new RegExp(`^- Gasho\\.GPUI .*リリース.*https://github\\.com/4rtofl/Gasho\\.GPUI/commit/${SHA}$`, "m"));
     assert.doesNotMatch(body, /^- Gasho\.Hub/m);
   });

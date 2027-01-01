@@ -126,6 +126,30 @@ describe("premergeTargets", () => {
   });
 });
 
+// Gasho.Web is out of the submodules (#1743, condition 2).
+describe("premergeTargets with a repository that is no longer a submodule (#1743)", () => {
+  const real = parseGitmodules(readFileSync(new URL("../../.gitmodules", import.meta.url), "utf8"));
+  it("points at the open and the merged sub PRs of the others only", () => {
+    const daemon = open(1, [pull(10)]);
+    const hub = done(2, 20, "8".repeat(40), "Gasho.Hub");
+    for (const web of [done(452, 471, "7".repeat(40), "Gasho.Web"), open(452, [pull(471, "main", { repo: "Gasho.Web" })], "Gasho.Web")]) {
+      const subs = [web, daemon, hub];
+      assert.deepEqual(
+        premergeTargets(subs, real, stacksOf(subs)).map((t) => [t.path, t.commit, t.pr, t.premerge ?? false]),
+        [
+          ["Gasho.Hub", "8".repeat(40), 20, false],
+          ["Gasho.Daemon", pull(10).head, 10, true],
+        ],
+      );
+    }
+  });
+  it("is ready with that sub-issue on main", () => {
+    const subs = [done(452, 471, "7".repeat(40), "Gasho.Web"), open(1, [pull(10)])];
+    const states = readinessOf(subs, stacksOf(subs), new Map([["Gasho.Daemon#10", green("test")]]), new Map([["Gasho.Daemon", ["test"]]]));
+    assert.equal(readiness(subs, states).state, "success");
+  });
+});
+
 describe("checksOf", () => {
   it("passes when every required check passed, leaving epic-approved out", () => {
     const h: HeadState = { checks: [{ name: "ci", state: "success" }, { name: "epic-approved", state: "pending" }], chusai: false };

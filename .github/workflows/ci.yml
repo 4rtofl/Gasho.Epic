@@ -83,7 +83,7 @@ jobs:
       - if: steps.light.outputs.light != 'true'
         run: npm test
         working-directory: infra/github-events
-      # stable.json の版のリリースがあり、daemon・hub・web は epic のコミットの時点で出ていた版で、gpui（あれば）は公開済みの
+      # stable.json の版のリリースがあり、daemon・hub は epic のコミットの時点で出ていた版で、gpui（あれば）は公開済みの
       # Stable のリリースであること（#1452）。必須のチェック scripts で落ちるように、
       # 別の job にせず、stable.json を変えない PR でも確かめる（重い手順を省く PR のほかは。#1694）。各リポジトリのタグと履歴は git で読み、API はリリースの一覧
       # などの 10 回ほどだけ使う（#966）。使った回数と残りを、トークン（GH_TOKEN_NAME）ごとにログと job の Summary に出す。
@@ -104,7 +104,6 @@ jobs:
             Gasho.Epic
             Gasho.Daemon
             Gasho.Hub
-            Gasho.Web
             Gasho.GPUI
           permission-contents: read
       - if: steps.light.outputs.light != 'true' && steps.app.outcome != 'success'

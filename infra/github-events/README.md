@@ -75,7 +75,7 @@ Gasho Triage の App の設定（1 と同じ画面）で行う。
 3. Secret に、2 で出た webhook の secret を入れ、SSL verification は有効のまま、Save changes を押す
 4. Permissions & events の Subscribe to events で、`Issues` にチェックを入れて保存する。権限は変えない（要る Issues と Contents は、もう Read and write になっている）
 
-webhook は、App が入っているリポジトリの出来事だけが届く。4rtofl の Settings → GitHub Apps → Gasho Triage の Configure の Repository access に、Gasho.Epic と、知らせるリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Plugins・Gasho.GPUI・Gasho.Mobile・Gasho.Senju・Gasho.Installer・Gasho.iOS・Gasho.Android）が入っていることを確かめる。リポジトリを増やすときも、ここに足す。
+webhook は、App が入っているリポジトリの出来事だけが届く。4rtofl の Settings → GitHub Apps → Gasho Triage の Configure の Repository access に、Gasho.Epic と、知らせるリポジトリ（Gasho.Daemon・Gasho.Hub・Gasho.Plugins・Gasho.GPUI・Gasho.Mobile・Gasho.Senju・Gasho.Installer・Gasho.iOS・Gasho.Android）が入っていることを確かめる。リポジトリを増やすときも、ここに足す。
 
 ### 4. 確かめる
 

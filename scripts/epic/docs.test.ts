@@ -65,7 +65,7 @@ describe("Chusai in CONTRIBUTING.md (#1940)", () => {
   it("says which pull requests it looks at", () => {
     assert.match(text, /Draft でなく、main と衝突した PR/);
     assert.match(text, /`chusai\.yml`[^\n]*すべて/);
-    assert.doesNotMatch(text, /ほかの [78] つのリポジトリ/);
+    assert.doesNotMatch(text, /`chusai\.yml`[^\n]*ほかの [78] つのリポジトリ/);
     assert.doesNotMatch(text, /検証が落ちるときは、Chusai/);
   });
 
