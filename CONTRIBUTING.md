@@ -258,9 +258,9 @@ node scripts/shots/push.ts --repo Gasho.Web --pr 271 home.png=ホームの画面
 
 ## ビルドと試験
 
-Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobile（Gradle・Xcode）、Gasho.iOS（Rust・Xcode）、Gasho.Android（Rust・Gradle）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)。Gasho.Senju は [#822](https://github.com/4rtofl/Gasho.Epic/issues/822)、Gasho.Installer は [#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)、Gasho.iOS は [#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)、Gasho.Android は [#1766](https://github.com/4rtofl/Gasho.Epic/issues/1766) で足した）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリとディスクを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。Gasho.iOS では、`reuse lint`・`ci/test_check_events.py`・`ci/workflows.test.mjs` を流し、固定した Gasho.GPUI のコミットが Gasho.GPUI の main にあるかを確かめる `fmt`、`web/host.test.mjs` を流し、そのコミットの Gasho.GPUI のアプリを Linux で wasm32 に組み、できたページを Chromium で開いて確かめる `web`、そのページを入れたアプリをシミュレーター向けに組み、Swift の試験と起動の確かめを流す `ios` です。手で流したとき（`workflow_dispatch`）だけ、TestFlight に上げる `testflight` の job も流れます（下の「[Gasho.iOS で人が行うこと](#gashoios-で人が行うこと)」）。GitHub の macOS のランナーでは、シミュレーターが WebGL で描けないので、画面が描けるかは、`web` の Chromium と実機（TestFlight）で確かめます。Gasho.Android にはまだアプリが無く、CI は `reuse lint` を流す `fmt` だけです。Rust と Gradle のビルドと試験は、[#1768](https://github.com/4rtofl/Gasho.Epic/issues/1768) で足します。
+Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer（Rust）、Gasho.Mobile（Gradle・Xcode）、Gasho.iOS（Rust・Xcode）、Gasho.Android（Rust・Gradle）のビルドと試験は、手元で流さず、GitHub Actions に任せます（[#860](https://github.com/4rtofl/Gasho.Epic/issues/860)。Gasho.Senju は [#822](https://github.com/4rtofl/Gasho.Epic/issues/822)、Gasho.Installer は [#1116](https://github.com/4rtofl/Gasho.Epic/issues/1116)、Gasho.iOS は [#1169](https://github.com/4rtofl/Gasho.Epic/issues/1169)、Gasho.Android は [#1766](https://github.com/4rtofl/Gasho.Epic/issues/1766) で足した）。いくつものセッションが同じ機械で同時にビルドすると、CPU とメモリとディスクを使い切り、ほかのセッションまで遅くなるからです。PR の CI（`ci.yml`）は、手元で流すのと同じ試験とビルドを回します。Gasho.Daemon・Gasho.GPUI・Gasho.Senju・Gasho.Installer では `clippy (linux-x64)`・`test (linux-x64)` など、Gasho.Mobile では `デスクトップのテスト`・`Android のテストとビルド`・`iOS のテストとビルド` です。Gasho.iOS では、`reuse lint`・`ci/test_check_events.py`・`ci/workflows.test.mjs`・`ci/light.test.mjs` を流し、固定した Gasho.GPUI のコミットが Gasho.GPUI の main にあるかを確かめる `fmt`、`web/host.test.mjs` を流し、そのコミットの Gasho.GPUI のアプリを Linux で wasm32 に組み、できたページを Chromium で開いて確かめる `web`、そのページを入れたアプリをシミュレーター向けに組み、Swift の試験と起動の確かめを流す `ios` です。手で流したとき（`workflow_dispatch`）だけ、TestFlight に上げる `testflight` の job も流れます（下の「[Gasho.iOS で人が行うこと](#gashoios-で人が行うこと)」）。GitHub の macOS のランナーでは、シミュレーターが WebGL で描けないので、画面が描けるかは、`web` の Chromium と実機（TestFlight）で確かめます。Gasho.Android にはまだアプリが無く、CI は `reuse lint` を流す `fmt` だけです。Rust と Gradle のビルドと試験は、[#1768](https://github.com/4rtofl/Gasho.Epic/issues/1768) で足します。
 
-- 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.GPUI ではそれに加えて、画面の文の訳を確かめる `node scripts/check-translations.ts`（下の「[Gasho.GPUI の画面の文](#gashogpui-の画面の文)」）、Gasho.Senju と Gasho.Installer では Gasho.Daemon の 2 つに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`python3 -B -I ci/test_check_events.py`・`node --test web/host.test.mjs`・`node --test ci/workflows.test.mjs`、Gasho.Android では `pipx run reuse==6.3.0 lint` です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
+- 手元で流すのは、そのリポジトリの CONTRIBUTING.md の「手元で確かめる」にある軽い確かめだけです。Gasho.Daemon では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`、Gasho.GPUI ではそれに加えて、画面の文の訳を確かめる `node scripts/check-translations.ts`（下の「[Gasho.GPUI の画面の文](#gashogpui-の画面の文)」）、Gasho.Senju と Gasho.Installer では Gasho.Daemon の 2 つに加えて、リリースのスクリプトを変えたときの `node --test scripts/*.test.ts`、Gasho.Mobile では `pipx run reuse==6.3.0 lint` と、機能の画面が色を直に作っていないかの `grep`、Gasho.iOS では `pipx run reuse==6.3.0 lint`・`python3 -B -I ci/test_check_events.py`・`node --test web/host.test.mjs`・`node --test ci/workflows.test.mjs`・`node --test ci/light.test.mjs`、Gasho.Android では `pipx run reuse==6.3.0 lint` です（下の「[各リポジトリの必須のチェック](#各リポジトリの必須のチェック)」の表にもあります）
 - `cargo build`・`cargo clippy`・`cargo test`、`./gradlew` のテストとビルド、`xcodebuild` は流しません。PR の CI に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。Gasho.Epic の submodule の中で触るときも同じです
 - Gasho.GPUI・Gasho.Hub・Gasho.Web の macOS の確かめは、PR の CI では流れません。main への push で流れ、PR のブランチでは手で流します（下の「[main で流す macOS の確かめ](#main-で流す-macos-の確かめ)」）
 - Gasho.Daemon で `protocol/schema/` を変えたときの `protocol/generate.sh` は、手元で流します。作り直したファイルを commit するためで、動かすのは小さな `protogen` だけです
@@ -463,7 +463,7 @@ main のルールセットが求めるチェックです。手元で確かめる
 | Gasho.Plugins | `plugins`（`reuse lint` も）・`UI/UX review`・`epic-approved` | [Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins/blob/main/CONTRIBUTING.md) |
 | Gasho.Senju | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`epic-approved`（下の「[Gasho.Senju のあとで足すチェック](#gashosenju-のあとで足すチェック)」） | [Gasho.Senju](https://github.com/4rtofl/Gasho.Senju/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`（リリースのスクリプトを変えたときは `node --test scripts/*.test.ts` も）だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Installer | `fmt`（`reuse lint` も）・`clippy (linux-x64)`・`test (linux-x64)`・`darwin-arm64`・`windows-x64`・`scripts`・`epic-approved` | [Gasho.Installer](https://github.com/4rtofl/Gasho.Installer/blob/main/CONTRIBUTING.md)。手元では `cargo fmt --all --check` と `pipx run reuse==6.3.0 lint`（リリースのスクリプトを変えたときは `node --test scripts/*.test.ts` も）だけ。clippy と test は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
-| Gasho.iOS | `fmt`（`reuse lint` も）・`web`・`ios`・`epic-approved`（出どころは Gasho Triage の App） | [Gasho.iOS](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint`・`python3 -B -I ci/test_check_events.py`・`node --test web/host.test.mjs`・`node --test ci/workflows.test.mjs` だけ。Gasho.GPUI のアプリ（wasm32）と Xcode のビルドと試験は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
+| Gasho.iOS | `fmt`（`reuse lint` も）・`web`・`ios`・`epic-approved`（出どころは Gasho Triage の App） | [Gasho.iOS](https://github.com/4rtofl/Gasho.iOS/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint`・`python3 -B -I ci/test_check_events.py`・`node --test web/host.test.mjs`・`node --test ci/workflows.test.mjs`・`node --test ci/light.test.mjs` だけ。Gasho.GPUI のアプリ（wasm32）と Xcode のビルドと試験は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 | Gasho.Android | `epic-approved`（出どころは Gasho Triage の App） | [Gasho.Android](https://github.com/4rtofl/Gasho.Android/blob/main/CONTRIBUTING.md)。手元では `pipx run reuse==6.3.0 lint` だけ。Rust と Gradle のビルドと試験は CI に任せる（上の「[ビルドと試験](#ビルドと試験)」） |
 
 Gasho.GPUI と Gasho.Plugins の CI には、依存の向きを確かめる `ael` の job もあります（上の「[AEL](#aelael)」。[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)）。PR と main への push で流れますが、必須のチェックではないので、表には入れていません。落ちても PR は止まりません。手元で確かめるコマンドはありません（手元の機械では `ael` を動かしません）。
@@ -475,6 +475,29 @@ Gasho.GPUI と Gasho.Plugins の CI には、依存の向きを確かめる `ael
 Gasho.Epic の `scripts` は、PR が変えるものが submodule の指すコミットと `versions.json` だけのとき（Epic の PR）、`reuse lint`・型・試験・`stable.json` の確かめを省き、`versions.json` の中身を見る試験だけを流して成功で終わります（[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）。残りのファイルは、main の CI が確かめたものと同じだからです。見るのはブランチの名前ではなく変えたファイルで、ほかのファイルも変える PR、submodule を足す・消す PR、変えたファイルを決められない PR と、main への push では、すべてを流します。省いたことと理由は、job の Summary に出ます（[`scripts/ci/light.ts`](scripts/ci/light.ts)）。
 
 Gasho.Epic の `epic-acceptance` は、`epic/` のブランチの PR では上の「Epic の PR」の条件で、ほかの PR では CI が終わったあとに bot が success で付けます。
+
+### 製品コードに触れない PR で省くもの
+
+次の 6 つのリポジトリの CI は、main への PR で変えたファイルが、すべてそのリポジトリの一覧に入るとき、重いビルドと試験を省きます（[#2221](https://github.com/4rtofl/Gasho.Epic/issues/2221)）。必須のチェックは同じ名前で付き、成功します。macOS と Windows のランナーは使いません。`reuse lint` や整形などの軽い確かめは、いつもどおり流れます。
+
+どの一覧にもあるのは、根の `README.md`・`CONTRIBUTING.md`・`AGENTS.md`・`CLAUDE.md`、`docs/`、`LICENSES/`、`REUSE.toml`、`.github/ISSUE_TEMPLATE/`、`.github/chusai.json` と、bot を呼ぶ workflow（`chusai.yml`・`sub-pr-auto-merge.yml`）です。ほかはリポジトリごとに違うので、正確には一覧のファイルを見ます。
+
+| リポジトリ | 一覧 | ほかに一覧にあるおもなもの | 省くもの |
+|---|---|---|---|
+| Gasho.GPUI | [`scripts/skip-heavy.ts`](https://github.com/4rtofl/Gasho.GPUI/blob/main/scripts/skip-heavy.ts) | `infra/`、リリースと macOS の workflow、`.ael/`・`.agents/`・`.claude/` | Linux・Windows・wasm32・Android の clippy とビルドと試験 |
+| Gasho.Senju | [`scripts/light.ts`](https://github.com/4rtofl/Gasho.Senju/blob/main/scripts/light.ts) | `infra/` | Linux・Windows・macOS の clippy と試験、`build.yml` のビルドと起動の確かめ |
+| Gasho.Daemon | [`scripts/light.ts`](https://github.com/4rtofl/Gasho.Daemon/blob/main/scripts/light.ts) | `infra/install/`、`release.yml` | Linux と macOS の clippy と試験、配布物のビルドとインストールの確かめ |
+| Gasho.Installer | [`scripts/ci-light.ts`](https://github.com/4rtofl/Gasho.Installer/blob/main/scripts/ci-light.ts) | `LICENSE`、`assets/readme/` | Linux・Windows・macOS の clippy と試験 |
+| Gasho.Mobile | [`tools/ci/skip_heavy.py`](https://github.com/4rtofl/Gasho.Mobile/blob/main/tools/ci/skip_heavy.py) | `assets/readme/` | Gradle と Xcode のビルドと試験 |
+| Gasho.iOS | [`ci/light.mjs`](https://github.com/4rtofl/Gasho.iOS/blob/main/ci/light.mjs) | `LICENSE`、`assets/readme/` | Gasho.GPUI のアプリのビルドと Chromium の確かめ、`ios` の中身 |
+
+- 一覧に無いファイルを 1 つでも変えた・足した・消した PR では、すべて流します。名前を変えたファイルは、前と後の両方の名前を見ます
+- 変えたファイルを決められないとき、判定が落ちたとき、main への push でも、すべて流します
+- ほかの PR に積んだ PR（base が main でない PR）では、判定せずにすべて流します。base を main に変えても CI は流れ直さないので、下の PR との差だけで省くと、下の PR のコードを確かめていない成功が残るためです
+- 判定には、PR のものではなく、main の側にあるスクリプトを使います。一覧を変えた PR は、変える前の一覧で判定されます
+- 省いたことと理由は、判定した job の Summary に出ます
+
+一覧に足してよいのは、製品のビルドにも、省く試験にも使われないと、コード（`include_str!` などの埋め込み、試験やスクリプトの読み込み、workflow）を検索して確かめたファイルだけです。迷うものは足しません。判定のスクリプトがあるフォルダー（`scripts/`、Gasho.Mobile の `tools/`、Gasho.iOS の `ci/`）と、PR を確かめる workflow（`ci.yml` など）は足しません。
 
 ### main で流す macOS の確かめ
 
