@@ -151,14 +151,20 @@ for (const [file, heading] of [
   });
 }
 
-describe("what starts Chusai in the repositories (#1940)", () => {
-  // GitHub runs no pull_request workflow on a pull request that conflicts, so its own events do not get it resolved.
-  for (const file of ["CONTRIBUTING.md", "docs/epic-pr.md"]) {
-    it(`${file} says that a conflict waits for the next push to main`, () => {
+describe("what starts Chusai in the repositories (#1940, #2085)", () => {
+  for (const file of ["CONTRIBUTING.md", "docs/epic-pr.md", "docs/bots.md"]) {
+    it(`condition 3: ${file} says that Chusai runs once a day and on the label chusai:run, and not where chusai:skip is`, () => {
       const text = read(file);
-      assert.match(text, /次の main への push で[^\n]*解きます/);
-      assert.match(text, /衝突している PR では `pull_request` の workflow を動かさない/);
-      assert.doesNotMatch(text, /main への push と PR の出来事をきっかけに/);
+      assert.match(text, /毎朝 1 回（4:07 JST ごろ）[^\n]*`chusai:run`/);
+      assert.match(text, /`chusai:skip` のある (sub )?PR[^\n]*(解きません|扱わない)/);
+      assert.doesNotMatch(text, /次の main への push で|main への push を待たずに|Chusai。main への push と/);
+    });
+  }
+  for (const file of ["CONTRIBUTING.md", "docs/epic-pr.md"]) {
+    it(`condition 3: ${file} says that a conflict waits for the next morning, whatever is pushed`, () => {
+      const text = read(file);
+      assert.match(text, /次の朝の実行で[^\n]*解きます/);
+      assert.match(text, /main への push や[^\n]*では動きません/);
     });
   }
 });
