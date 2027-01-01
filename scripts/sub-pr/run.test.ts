@@ -37,7 +37,18 @@ interface World {
   spec?: { patch?: string; text: string };
   /** The pull request has the `hold` label (#1449). */
   hold?: boolean;
+  draft?: boolean;
+  /** The checks on the head, and how many hours ago GitHub began each (#2241): `ci`, the required one, just now by default. */
+  checks?: { name: string; ago: number }[];
+  /** How many hours ago main moved last: an hour ago by default. */
+  mainMoved?: number;
+  /** How GitHub answers when main is taken into the branch: it merges by default (the head is then TAKEN, with no status and new checks). */
+  takeIn?: "conflict" | "workflows" | "up to date";
 }
+
+const TAKEN = "c".repeat(40);
+const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+const MERGES = `POST /repos/${REPO}/merges`;
 
 const parentNode = (number: number, labels: string[]) => ({
   number,
@@ -66,7 +77,15 @@ function fake(w: World) {
       }
       if (path.startsWith("/repos/4rtofl/Gasho.Epic/pulls?")) return (w.epicPull ? [{ number: w.epicPull, html_url: `https://github.com/4rtofl/Gasho.Epic/pull/${w.epicPull}` }] : []) as T;
       if (path.startsWith("/repos/4rtofl/Gasho.Epic/dispatches")) return undefined as T;
-      if (path.includes("/merge")) return {} as T;
+      if (path === `/repos/${REPO}/merges`) {
+        assert.deepEqual([method, body.base, body.head], ["POST", "feat/92-x", "main"]);
+        if (w.takeIn === "conflict") throw new GitHubError(409, `POST ${path}: 409 {"message":"Merge conflict","status":"409"}`);
+        if (w.takeIn === "workflows") throw new GitHubError(403, `POST ${path}: 403 {"message":"refusing to allow a GitHub App to create or update workflow \`.github/workflows/ci.yml\` without \`workflows\` permission","status":"403"}`);
+        if (w.takeIn === "up to date") return undefined as T;
+        Object.assign(w, { head: TAKEN, status: undefined, checks: [{ name: "ci", ago: 0 }] });
+        return { sha: TAKEN } as T;
+      }
+      if (path.endsWith("/merge")) return {} as T;
       throw new Error(`unexpected ${method} ${path}`);
     },
     async all<T>(path: string): Promise<T[]> {
@@ -79,7 +98,7 @@ function fake(w: World) {
     async text(path: string) {
       return path === `/repos/${REPO}/contents/.ael/hub.k?ref=${w.head ?? HEAD}` ? w.spec?.text : undefined;
     },
-    async graphql<T>(query: string): Promise<T> {
+    async graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
       if (query.includes("enablePullRequestAutoMerge")) {
         calls.push("enable");
         if (w.clean) throw new Error("GraphQL: Pull request Pull request is in clean status");
@@ -100,6 +119,17 @@ function fake(w: World) {
         }
         return { repository } as T;
       }
+      if (query.includes("CheckAges")) {
+        calls.push("ages");
+        const nodes = (w.checks ?? [{ name: "ci", ago: 0 }]).map((c) =>
+          c.name === "epic-approved" ? { __typename: "StatusContext", context: c.name, createdAt: ago(c.ago) } : { __typename: "CheckRun", name: c.name, checkSuite: { createdAt: ago(c.ago) } },
+        );
+        // Two to a page, as GitHub gives a hundred
+        const from = Number(variables?.after ?? 0);
+        const contexts = { pageInfo: { hasNextPage: from + 2 < nodes.length, endCursor: String(from + 2) }, nodes: nodes.slice(from, from + 2) };
+        assert.equal(variables?.oid, w.head ?? HEAD);
+        return { repository: { defaultBranchRef: { target: { committedDate: ago(w.mainMoved ?? 1) } }, object: { statusCheckRollup: nodes.length ? { contexts } : null } } } as T;
+      }
       calls.push("pull");
       return {
         repository: {
@@ -109,8 +139,9 @@ function fake(w: World) {
             id: "PR_x",
             number: 7,
             state: "OPEN",
-            isDraft: false,
+            isDraft: w.draft ?? false,
             baseRefName: w.baseRef,
+            headRefName: "feat/92-x",
             headRefOid: w.head ?? HEAD,
             changedFiles: (w.files ?? ["go/internal/x/x.go"]).length,
             body: w.body ?? null,
@@ -256,7 +287,7 @@ describe("a sub PR that changes .ael/ (#1202, #2057)", () => {
   it("lets the Epic bot put success on it once its Epic pull request is approved, and turns auto-merge on", async () => {
     const w: World = { labels: ["bump:patch"], baseRef: "main", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" }, epicPull: 180, files: [".ael/hub.k"] };
     const { api, calls } = fake(w);
-    const line = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180, url: "https://github.com/4rtofl/Gasho.Epic/pull/180" });
+    const { line } = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180, url: "https://github.com/4rtofl/Gasho.Epic/pull/180" });
     assert.deepEqual(w.status, { state: "success", description: "Epic の PR #180 が承認された" });
     assert.ok(calls.includes("enable"));
     assert.match(line, /success にした/);
@@ -267,7 +298,7 @@ describe("approveSubPr (#896, for #897)", () => {
   it("puts success on the head and turns auto-merge on", async () => {
     const w: World = { labels: ["bump:minor"], baseRef: "main", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" }, epicPull: 180 };
     const { api, calls } = fake(w);
-    const line = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180, url: "https://github.com/4rtofl/Gasho.Epic/pull/180" });
+    const { line } = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180, url: "https://github.com/4rtofl/Gasho.Epic/pull/180" });
     assert.deepEqual(w.status, { state: "success", description: "Epic の PR #180 が承認された" });
     assert.ok(calls.indexOf(`POST /repos/${REPO}/statuses/${HEAD} success`) < calls.indexOf("enable"));
     assert.match(line, /success にした/);
@@ -292,14 +323,14 @@ describe("approveSubPr (#896, for #897)", () => {
   it("writes nothing when the head moved since the Epic bot checked it", async () => {
     const w: World = { labels: ["bump:minor"], baseRef: "main", head: "b".repeat(40) };
     const { api, calls } = fake(w);
-    const line = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180 });
+    const { line } = await approveSubPr(api, REPO, 7, HEAD, { parent: 175, number: 180 });
     assert.match(line, /head が aaaaaaa から bbbbbbb に変わった/);
     assert.ok(!calls.some((c) => c.includes("/statuses/") || c === "enable"));
   });
   it("leaves a pull request that waits for nothing", async () => {
     const w: World = { labels: ["bump:patch"], baseRef: "main" };
     const { api, calls } = fake(w);
-    assert.match(await approveSubPr(api, REPO, 7, HEAD, { parent: 175 }), /承認を待たない/);
+    assert.match((await approveSubPr(api, REPO, 7, HEAD, { parent: 175 })).line, /承認を待たない/);
     assert.ok(!calls.some((c) => c.includes("/statuses/")));
   });
 });
@@ -340,7 +371,7 @@ describe("the hold label (#1449)", () => {
     for (const clean of [false, true]) {
       const w: World = { labels: ["bump:minor"], baseRef: "main", hold: true, clean };
       const { api, calls } = fake(w);
-      const line = await approveSubPr(api, REPO, 7, HEAD, PULL);
+      const { line } = await approveSubPr(api, REPO, 7, HEAD, PULL);
       assert.deepEqual(w.status, { state: "success", description: approvedDescription(PULL) });
       assert.ok(!merged(calls));
       assert.match(line, /`hold` のラベルがある/);
@@ -349,7 +380,7 @@ describe("the hold label (#1449)", () => {
   it("turns off a person's auto-merge before the approval puts epic-approved success", async () => {
     const w: World = { labels: ["bump:minor"], baseRef: "main", hold: true, autoMergeBy: "4rna-y", status: { state: "pending", description: "Epic の PR #180 の承認を待つ" } };
     const { api, calls } = fake(w);
-    const line = await approveSubPr(api, REPO, 7, HEAD, PULL);
+    const { line } = await approveSubPr(api, REPO, 7, HEAD, PULL);
     assert.equal(w.autoMergeBy, undefined);
     assert.equal(w.status?.state, "success");
     assert.ok(calls.includes("disable") && calls.indexOf("disable") < calls.indexOf(success), calls.join(", "));
@@ -423,5 +454,139 @@ describe("the closing keywords of the body (#954)", () => {
     assert.equal(calls.filter((c) => c === "issues").length, 1);
     assert.deepEqual(decision.closing, []);
     assert.deepEqual(decision.gate, { kind: "free" });
+  });
+});
+
+describe("checks that began 6 hours ago or more (#2241)", () => {
+  const PULL = { parent: 175, number: 180 };
+  const FREE = { state: "success", description: FREE_DESCRIPTION };
+  const WAITS = { state: "pending", description: "Epic の PR #180 の承認を待つ" };
+  const went = (calls: string[]) => calls.some((c) => c === "enable" || c.endsWith("/merge"));
+  const wrote = (calls: string[], state: string) => calls.some((c) => c.includes("/statuses/") && c.endsWith(` ${state}`));
+  const old = [{ name: "ci", ago: 7 }];
+
+  it("condition 1: takes main into the sub PR, neither merging it nor turning auto-merge on, and goes on at the new head", async () => {
+    // Out of draft, or with hold taken off, long after its checks: they passed, so GitHub would merge it at once
+    const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: old, clean: true };
+    const { api, calls } = fake(w);
+    const { lines } = await review({ api, statuses: api }, REPO, 7);
+    assert.equal(calls.filter((c) => c === MERGES).length, 1);
+    assert.ok(!went(calls), calls.join(", "));
+    assert.match(lines.join("\n"), /6 時間以上前.*main を取り込んだ.*新しい head/);
+    // The push runs the bot again, at a head whose checks are new: auto-merge waits for them
+    w.clean = false;
+    const next = await review({ api, statuses: api }, REPO, 7);
+    assert.deepEqual(w.status, FREE);
+    assert.match(next.lines.join("\n"), /自動マージを有効にした（必須のチェックが通ったらマージされる）/);
+    assert.equal(calls.filter((c) => c === MERGES).length, 1, "once");
+  });
+  it("condition 1: before epic-approved goes to success, which may be the last check a person's auto-merge waits for", async () => {
+    // It waited for an approval, and its parent is bump:patch now
+    const w: World = { labels: ["bump:patch"], baseRef: "main", status: WAITS, autoMergeBy: "4rna-y", checks: old };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.ok(calls.includes(MERGES));
+    assert.ok(!wrote(calls, "success"), calls.join(", "));
+  });
+  it("condition 1: goes by the oldest of the required checks, past the first page, and by no other check", async () => {
+    const late = [{ name: "lint", ago: 1 }, { name: "epic-approved", ago: 1 }, { name: "ci", ago: 7 }];
+    for (const [checks, takes] of [[late, true], [[{ name: "lint", ago: 9 }, { name: "epic-approved", ago: 9 }, { name: "ci", ago: 1 }], false], [[], false]] as const) {
+      const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: [...checks] };
+      const { api, calls } = fake(w);
+      await review({ api, statuses: api }, REPO, 7);
+      assert.equal(calls.includes(MERGES), takes, JSON.stringify(checks));
+      assert.equal(went(calls), !takes);
+    }
+  });
+  it("condition 2: merges as before when the checks are newer, though main moved", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: [{ name: "ci", ago: 5.9 }], clean: true };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.ok(!calls.includes(MERGES));
+    assert.ok(calls.includes(`PUT /repos/${REPO}/pulls/7/merge`));
+  });
+  it("condition 3: merges as before when main has not moved since the checks, or is all in the branch", async () => {
+    for (const o of [{ mainMoved: 8 }, { takeIn: "up to date" }] as const) {
+      const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: old, clean: true, ...o };
+      const { api, calls } = fake(w);
+      await review({ api, statuses: api }, REPO, 7);
+      assert.equal(calls.includes(MERGES), "takeIn" in o);
+      assert.ok(calls.includes(`PUT /repos/${REPO}/pulls/7/merge`), calls.join(", "));
+    }
+    const waited: World = { labels: ["bump:minor"], baseRef: "main", status: WAITS, checks: old, takeIn: "up to date" };
+    const b = fake(waited);
+    await approveSubPr(b.api, REPO, 7, HEAD, PULL);
+    assert.equal(waited.status?.state, "success");
+    assert.ok(b.calls.includes("enable"));
+  });
+  it("condition 4: takes nothing in while the sub PR waits for the approval, and does once it is approved, without the success", async () => {
+    const w: World = { labels: ["bump:minor"], baseRef: "main", status: WAITS, epicPull: 180, checks: old, clean: true };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.ok(!calls.includes(MERGES) && !calls.includes("ages"), calls.join(", "));
+    const r = await approveSubPr(api, REPO, 7, HEAD, PULL);
+    assert.ok(calls.includes(MERGES));
+    assert.ok(!wrote(calls, "success") && !went(calls), "the old head stays held");
+    assert.match(r.line, /main を取り込んだ/);
+    assert.equal(r.blocked, undefined);
+    // The new head waits again, the Epic bot hears of it, and lets it go once its checks passed
+    await review({ api, statuses: api }, REPO, 7);
+    assert.equal((w.status as World["status"])?.state, "pending");
+    assert.ok(calls.includes("POST /repos/4rtofl/Gasho.Epic/dispatches sub-issue-changed"));
+    await approveSubPr(api, REPO, 7, TAKEN, PULL);
+    assert.deepEqual(w.status, { state: "success", description: approvedDescription(PULL) });
+    assert.ok(went(calls));
+    assert.equal(calls.filter((c) => c === MERGES).length, 1, "once");
+  });
+  it("condition 4: also one approved long ago, when the bot turns its auto-merge on at last", async () => {
+    // hold was taken off, or the sub PR under it went into main and GitHub moved its base
+    const w: World = { labels: ["bump:minor"], baseRef: "main", status: { state: "success", description: approvedDescription(PULL) }, checks: old, clean: true };
+    const { api, calls } = fake(w);
+    await review({ api, statuses: api }, REPO, 7);
+    assert.ok(calls.includes(MERGES) && !went(calls), calls.join(", "));
+  });
+  it("condition 7: takes main in once: when the new checks fail, the sub PR waits for them", async () => {
+    const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: old };
+    const { api, calls } = fake(w);
+    const { lines } = await review({ api, statuses: api }, REPO, 7);
+    assert.match(lines.join("\n"), /通るまで main に入らない/, "the summary says what it waits for");
+    for (let i = 0; i < 3; i++) await review({ api, statuses: api }, REPO, 7);
+    assert.equal(calls.filter((c) => c === MERGES).length, 1);
+    assert.ok(!calls.some((c) => c.endsWith("/merge")), "GitHub merges it once they pass, not the bot");
+  });
+  it("condition 8: does not merge on the old checks when main cannot be taken in, and says why", async () => {
+    for (const [takeIn, why] of [["conflict", /main を取り込めなかった（main と衝突している）/], ["workflows", /main を取り込めなかった（.*`workflows` permission/]] as const) {
+      const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: old, clean: true, takeIn };
+      const a = fake(w);
+      const { lines } = await review({ api: a.api, statuses: a.api }, REPO, 7);
+      assert.ok(!went(a.calls), a.calls.join(", "));
+      assert.match(lines.join("\n"), why);
+
+      const waited: World = { labels: ["bump:minor"], baseRef: "main", status: WAITS, autoMergeBy: "4rna-y", checks: old, takeIn };
+      const b = fake(waited);
+      const r = await approveSubPr(b.api, REPO, 7, HEAD, PULL);
+      assert.ok(!wrote(b.calls, "success") && !went(b.calls), b.calls.join(", "));
+      assert.match(r.blocked ?? "", why, "for the Epic pull request");
+    }
+  });
+  it("condition 8: a limit used up, or GitHub failing, is not taken for an answer: the run stops before it merges", async () => {
+    for (const e of [new GitHubError(403, "rate limit", true), new GitHubError(502, "Bad Gateway")]) {
+      const w: World = { labels: ["bump:patch"], baseRef: "main", status: FREE, checks: old, clean: true };
+      const { api, calls } = fake(w);
+      const rest: GitHub["rest"] = (method, path, body) => (path.endsWith("/merges") ? Promise.reject(e) : api.rest(method, path, body));
+      await assert.rejects(review({ api: { ...api, rest }, statuses: api }, REPO, 7), e);
+      assert.ok(!went(calls));
+    }
+  });
+  it("condition 9: takes nothing into one with hold, a draft, or one stacked on another's branch", async () => {
+    for (const o of [{ hold: true }, { draft: true }, { baseRef: "feat/91-first" }]) {
+      for (const labels of [["bump:patch"], ["bump:minor"]]) {
+        const w: World = { labels, baseRef: "main", checks: old, clean: true, ...o };
+        const { api, calls } = fake(w);
+        await review({ api, statuses: api }, REPO, 7);
+        if (labels[0] === "bump:minor") await approveSubPr(api, REPO, 7, HEAD, PULL);
+        assert.ok(!calls.includes(MERGES) && !went(calls), `${JSON.stringify(o)} ${labels}: ${calls.join(", ")}`);
+      }
+    }
   });
 });
