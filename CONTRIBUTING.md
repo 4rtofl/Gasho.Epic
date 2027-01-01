@@ -166,7 +166,7 @@ gh api -X POST repos/4rtofl/Gasho.Epic/issues/123/sub_issues -F sub_issue_id="$(
 
 ### いくつかの Issue を束ねる
 
-いくつかの親の Issue を束ねる親は、題の先頭に `[EpicGames]` を付け、ラベル `EpicGames` を付けます。束ねる親の sub-issue は、Gasho.Epic の親の Issue です。順番と、どのリポジトリが先に入るかは、親の Issue に書きます。
+Gasho.Epic の親の Issue を 2 つ以上に分けて進める大きさの変更では、それらを束ねる親を立てます。束ねる親は、題の先頭に `[EpicGames]` を付け、ラベル `EpicGames` と `board`（カンバンに出す Epic の印）を付けます。sub-issue が多くても、親の Issue 1 つで済むなら、束ねる親は立てず、どちらのラベルも付けません。束ねる親の sub-issue は、Gasho.Epic の親の Issue です。順番と、どのリポジトリが先に入るかは、束ねる親に書きます。
 
 ### 担当する
 
