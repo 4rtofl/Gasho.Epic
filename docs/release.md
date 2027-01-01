@@ -17,11 +17,10 @@ SPDX-License-Identifier: MPL-2.0
 - gitlink が読めなければ、何も出さずに止まります。前のタグが gitlink の祖先でないときは、何も出さずに成功で終わります
 - リリースの説明には、gitlink を進めた Epic の PR と、それが閉じる Issue が書かれます
 - 細かい動きは、各リポジトリの README の「リリース」の節にあります
-- Gasho.Web は、撤退の案内を出す版が最後の版です（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。新しい機能を足さず、画面の作業は Gasho.GPUI で行います
 
 ## Gasho と Gasho Canary
 
-gasho-hub・gasho-daemon（と、撤退までの gasho-web）の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。pre-release は届きません。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
+gasho-hub・gasho-daemon の版は 1 本で、上の流れで出た最新の版が、すべての利用者に届きます。pre-release は届きません。Stable と Canary の違いは、アプリだけに置きます（[#1016](https://github.com/4rtofl/Gasho.Epic/issues/1016)）。
 
 - Gasho（Stable）と Gasho Canary は、Gasho.GPUI の同じコミットから組む 2 つのアプリです。Gasho Canary は cargo の feature `canary` で組み、Beta 機能（[Beta 機能の流れ](beta.md)）はこちらにだけ入ります
 - 2 つのアプリは、名前・アプリの ID・設定の置き場が違い、同じ機械に並べて入れて、同じ gasho-hub につなげます。gasho-hub は、古いアプリとの互換を保ちます
@@ -65,9 +64,11 @@ Stable の z は、選んだ Canary の z に 1 を足して 100 倍した番号
 
 `gpui` は、今の Gasho（Stable）の版です。Gasho.GPUI の install Worker の `/gpui/stable/latest.json` が、この版の `manifest.json` を返します。最初の切り出しまでは、キーを書きません（そのあいだ、Worker は 404 を返します）。
 
-`stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Hub と Gasho.Daemon の `/<アプリ>/stable/` は、この版を読まずに最新の版を返す形に直しましたが（#1017）、直した Worker を Cloudflare に入れるまでは古い Worker がこの版を読み、キーが無いと 502 を返すためです。Gasho.Web の `/web/stable/` も、この版を読みます。新しく版を上げる PR は出しません。3 つのキーは、`/web/stable/` と一緒に、Gasho.Web の撤退（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）で消します。
+`stable.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残しています。Gasho.Hub と Gasho.Daemon の `/<アプリ>/stable/` は、この版を読まずに最新の版を返す形に直しましたが（#1017）、直した Worker を Cloudflare に入れるまでは古い Worker がこの版を読み、キーが無いと 502 を返すためです。新しく版を上げる PR は出しません。
 
-`epic` は Gasho.Epic の main のコミット（40 桁）で、`daemon`・`hub`・`web` はそのコミットの時点で出ていた版です。`gpui` は `epic` と関わりません。
+`web` は、撤退した gasho-web の配信の Worker の `/web/stable/latest.json` が今も読み、無いと 502 を返すので、値を変えずに残します。この Worker と 4rtofl/Gasho.Web の公開済みのリリースは、公開済みの gasho-hub 1.2.0〜1.128.0 が更新のときに `/web/` を読むので、消しません（[#1021](https://github.com/4rtofl/Gasho.Epic/issues/1021)）。
+
+`epic` は Gasho.Epic の main のコミット（40 桁）で、`daemon`・`hub` はそのコミットの時点で出ていた版です。`gpui` は `epic` と関わりません。
 
 ```json
 {
@@ -81,8 +82,9 @@ Stable の z は、選んだ Canary の z に 1 を足して 100 倍した番号
 取り先が無いリリースを指さないよう、CI（必須のチェック `scripts`）の `node scripts/stable/main.ts` が、PR（submodule の更新と `versions.json` だけを変えるもののほか。[#1694](https://github.com/4rtofl/Gasho.Epic/issues/1694)）と main への push で、次を確かめます。違えば落ち、正しいコミットとその版を示します。
 
 - `epic` が Gasho.Epic の main の祖先であること
-- `daemon-v<版>`・`hub-v<版>`・`web-v<版>` のリリースがあり、下書きでも pre-release でもないこと
-- `daemon`・`hub`・`web` のタグのコミットが、`epic` のコミットの gitlink の履歴にある一番新しいリリースのコミットと同じであること。比べるのは版の番号でなくタグのコミットなので、同じコミットに出た版ならどれを書いても通ります
+- `daemon-v<版>`・`hub-v<版>` のリリースがあり、下書きでも pre-release でもないこと
+- `daemon`・`hub` のタグのコミットが、`epic` のコミットの gitlink の履歴にある一番新しいリリースのコミットと同じであること。比べるのは版の番号でなくタグのコミットなので、同じコミットに出た版ならどれを書いても通ります
+- `web` があり、x.y.z の形であること。submodule が無く、新しいリリースも出ないので、リリースとは照らし合わせません
 - `gpui` があれば、x.y.z の形で z が 100 以上であり、Gasho.GPUI に `gpui-stable-v<版>` のリリースがあって、下書きでも pre-release でもないこと。キーが無ければ、何も確かめずに通ります
 
 手元では `GH_TOKEN=$(gh auth token) node scripts/stable/main.ts` で確かめられます。
