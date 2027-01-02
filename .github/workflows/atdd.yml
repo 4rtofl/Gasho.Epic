@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# PR の試験が、誤った実装を見分けられるかを確かめて、Summary に報告する（#2310）。見るのは次の 2 つで、中身と決まりは
+# scripts/atdd/main.ts と、CONTRIBUTING.md の「試験の妥当性を確かめる（ATDD）」にある。
+#
+# - Red–Green：先に書いた試験が、実装の前に落ち、実装のあとに通ったか
+# - ミューテーションテスト：PR が変えた行をわざと誤らせたとき、試験が気づくか
+#
+# 報告だけで、必須のチェックではない。何が見つかっても成功で終わる。
+#
+# PR のコードを動かすので、権限は読み取りだけにし、secret は渡さない。PR の本文や SHA は、シェルに書かず、スクリプトが
+# GITHUB_EVENT_PATH から読む（scripts/atdd/workflow.test.ts が確かめる）。
+name: ATDD
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atdd-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  atdd:
+    name: ATDD
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # スクリプトは、25 分で残りを「時間切れ」にして報告を書く
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # 試験を先に足したコミットを、履歴から見つける
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/atdd/main.ts
