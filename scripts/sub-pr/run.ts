@@ -21,7 +21,9 @@
 // required checks is read (#2241, oldChecks in plan.ts). Too old, and main having moved since, the bot does neither: it
 // takes main into the sub PR's branch (takeMainIn), whose push runs the checks and this bot again at the new head. That
 // comes first, so that the old head never has a chance to merge. When main cannot be taken in, the sub PR stays out of
-// main, and the summary, or the Epic pull request (approveSubPr's blocked), says why.
+// main, and the summary, or the Epic pull request (approveSubPr's blocked), says why. Taking main in has its own client
+// (takeIn, #2285): the same App's, with workflows to write, which GitHub asks for when main changed `.github/workflows/`.
+// Nothing else uses it. While that token cannot be made, the other one is tried.
 
 import { judgeAel, type PullFile } from "../lib/ael.ts";
 import { closesIn } from "../lib/closing.ts";
@@ -75,6 +77,8 @@ export interface Clients {
   api: GitHub;
   /** Reads and writes the commit status `epic-approved`; none when the token for it could not be made. */
   statuses?: GitHub;
+  /** Takes main into the branch, and nothing else (#2285); api does it when the token for it could not be made. */
+  takeIn?: GitHub;
 }
 
 /** Everything the bot decided about a pull request. */
@@ -405,7 +409,7 @@ async function disable(api: GitHub, pr: PullRequest, why: string): Promise<strin
 export async function act(c: Clients, repo: string, d: Decision, method: MergeMethod = "squash"): Promise<string[]> {
   const { step } = d;
   // Nothing that lets the old head into main: neither the success nor auto-merge (#2241)
-  const taken = d.old && (await takeMainIn(c.api, repo, d.pr));
+  const taken = d.old && (await takeMainIn(c.takeIn ?? c.api, repo, d.pr));
   if (taken?.kind === "done") return [taken.line];
   if (taken?.kind === "failed") return [`${taken.why}。古い結果のままではマージしない。${d.pr.defaultBranch} を取り込んで push すると、続ける`];
   const off = step.kind === "disable" && d.status.write?.state === "success" ? await disable(c.api, d.pr, step.why) : undefined;
@@ -431,19 +435,19 @@ export async function review(c: Clients, repo: string, number: number, method: M
  * `epic-approved` success on the sub PR's head, then looks at the sub PR again, which turns auto-merge on when its base
  * is main. Head is the commit the Epic bot checked: when the sub PR has moved on since, nothing is written. A sub PR
  * stacked on another one's branch gets the success too, and its auto-merge once GitHub moves its base to main (the
- * pull request's `edited`). One token does it all: the Gasho Triage App's, with commit statuses to write, so that the
- * auto-merge it turns on is the bot's (isBot). A sub PR with `hold` (#1449) gets the success too, but no auto-merge: one
+ * pull request's `edited`). One token does it all but taking main in (takeIn, as in Clients): the Gasho Triage App's,
+ * with commit statuses to write, so that the auto-merge it turns on is the bot's (isBot). A sub PR with `hold` (#1449) gets the success too, but no auto-merge: one
  * that is on goes off before the success, which may be the last check it waited for. One about to go into main on checks
  * that are too old (#2241) gets main taken in instead, and no success: the Epic bot comes back to it at the new head.
  * Blocked: why main could not be taken in, for the Epic pull request to say.
  */
-export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, method: MergeMethod = "squash"): Promise<{ line: string; blocked?: string }> {
-  const c: Clients = { api, statuses: api };
+export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, takeIn?: GitHub, method: MergeMethod = "squash"): Promise<{ line: string; blocked?: string }> {
+  const c: Clients = { api, statuses: api, takeIn };
   const first = await decide(c, repo, number, true);
   if (first.pr.state !== "open") return { line: `${repo}#${number} は閉じている` };
   if (first.pr.headSha !== head) return { line: `${repo}#${number} の head が ${head.slice(0, 7)} から ${first.pr.headSha.slice(0, 7)} に変わった` };
   if (first.gate.kind !== "wait") return { line: `${repo}#${number} は承認を待たない（${first.gate.kind === "none" ? first.gate.why : "承認の要らない Epic の sub PR"}）` };
-  const taken = first.old && (await takeMainIn(api, repo, first.pr));
+  const taken = first.old && (await takeMainIn(takeIn ?? api, repo, first.pr));
   if (taken?.kind === "done") return { line: `${repo}#${number}：${taken.line}` };
   if (taken?.kind === "failed") {
     const blocked = `${repo}#${number} は、${taken.why}`;

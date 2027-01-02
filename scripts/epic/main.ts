@@ -109,7 +109,9 @@
 // CHUSAI_TOKEN (the workflow's GITHUB_TOKEN with actions: write, to start chusai-approved.yml, #1938; missing, Chusai is
 // not called), EPIC_ABSORB_MS (instead of ABSORB_MS, for the tests), SUB_PR_TOKEN (the Gasho
 // Triage App's token with commit statuses, contents and pull requests to write in the repositories, #897: for the sub PRs'
-// `epic-approved` and chusai:skip; missing, the bot does not touch the sub PRs and says so), GITHUB_OUTPUT (where `absorbed`, `swept`
+// `epic-approved` and chusai:skip; missing, the bot does not touch the sub PRs and says so), TAKE_IN_TOKEN
+// (the same App's token with contents and workflows to write, only to take main into a sub PR's branch, #2285; missing,
+// SUB_PR_TOKEN does), GITHUB_OUTPUT (where `absorbed`, `swept`
 // and `notify` go).
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -257,6 +259,10 @@ const chusaiApi = () => (process.env.CHUSAI_TOKEN ? (chusaiClient ??= github(pro
 // PR bot knows as its own (scripts/sub-pr). Missing: the bot leaves the sub PRs alone, and the body says why.
 let subPrClient: GitHub | undefined;
 const subPrApi = () => (process.env.SUB_PR_TOKEN ? (subPrClient ??= github(process.env.SUB_PR_TOKEN)) : undefined);
+// The token that takes main into a sub PR whose checks are old (#2285), and does nothing else: the same App's, with
+// workflows to write. Missing: the one above does.
+let takeInClient: GitHub | undefined;
+const takeInApi = () => (process.env.TAKE_IN_TOKEN ? (takeInClient ??= github(process.env.TAKE_IN_TOKEN)) : undefined);
 
 interface Issue {
   number: number;
@@ -677,7 +683,7 @@ async function letGoFormer(tag: string, pulls: OpenPull[], heads: Map<string, He
       continue;
     }
     try {
-      for (const line of (await reviewSubPr({ api, statuses: api }, repo, p.number)).lines) console.log(`${repo}#${p.number}: ${line}`);
+      for (const line of (await reviewSubPr({ api, statuses: api, takeIn: takeInApi() }, repo, p.number)).lines) console.log(`${repo}#${p.number}: ${line}`);
     } catch (e) {
       if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
       console.log(`::warning::${tag}: 承認を待たなくなった ${repo}#${p.number} を見直せなかった（${e instanceof Error ? e.message.slice(0, 120) : e}）`);
@@ -985,7 +991,7 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
     }
     try {
       if (to === "success") {
-        const r = await approveSubPr(api!, repo, p.number, p.head, epic);
+        const r = await approveSubPr(api!, repo, p.number, p.head, epic, takeInApi());
         console.log(r.line);
         if (r.blocked) blocked.push(r.blocked);
       }
