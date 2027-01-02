@@ -1599,6 +1599,23 @@ describe("main.ts", () => {
     assert.doesNotMatch((gh.patched("/pulls/9") as { body: string }[])[0].body, /承認の要る Epic/);
   });
 
+  it("conditions 1 and 3: takes main into an old one first, with the token for it, or with the other when there is none (#2285)", async () => {
+    for (const token of ["take-in", ""]) {
+      const did: string[] = [];
+      const by: (string | undefined)[] = [];
+      const rest = withSubPr(patchUiux(WAITING), ["bump:patch", "ui-ux"], did);
+      const route: Route = (req, path, body) => {
+        if (path === "/repos/4rtofl/Gasho.Hub/merges") return by.push(req.headers.authorization), { status: 201, body: { sha: "c".repeat(40) } };
+        if (path === "/graphql" && body.includes("CheckAges")) return checkAges(7);
+        return rest(req, path, body);
+      };
+      const r = await run("workflow_run", ciDone, route, { SUB_PR_TOKEN: "triage", TAKE_IN_TOKEN: token });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(by, [`Bearer ${token || "triage"}`]);
+      assert.deepEqual(did, [], "neither the success nor auto-merge");
+    }
+  });
+
   it("does so only for a pending one, of a parent that has ui-ux, and goes on without the token or the permission (#1741)", async () => {
     const free = { state: "SUCCESS", description: "Epic の PR の承認は要らない" };
     for (const [gh, extra] of [
@@ -1662,6 +1679,9 @@ describe("main.ts", () => {
       /** The sub PRs the bot took main into (#2241), and GitHub's answer instead when it refuses. */
       taken: [] as number[],
       takeInFails: undefined as Reply | undefined,
+      /** The token to take main in with (#2285), none by default, and what was asked with it. */
+      takeInToken: undefined as string | undefined,
+      askedToTakeIn: [] as string[],
       /** The sub PRs with chusai:skip on. */
       skipped: () => Object.entries(w.pulls).filter(([, p]) => !p.merged && p.skipBy).map(([n]) => Number(n)),
       /** The Epic pull request is a draft, its labels, and whom the bot asked for a review and has no answer of (#1936). */
@@ -1733,6 +1753,7 @@ describe("main.ts", () => {
         const r = await run("workflow_run", ciDone, (req, path, body) => {
           const json = body ? JSON.parse(body) : undefined;
           const HUB_REPO = "/repos/4rtofl/Gasho.Hub";
+          if (w.takeInToken && req.headers.authorization === `Bearer ${w.takeInToken}`) w.askedToTakeIn.push(`${req.method} ${path}`);
           // What the sub PR bot (scripts/sub-pr/run.ts) asks of a sub PR, and writes
           const at = all.find((p) => path === `${HUB_REPO}/statuses/${p.head}`);
           if (at && req.method === "POST") return (w.pulls[at.number].approved = json.state), { body: {} };
@@ -1750,7 +1771,7 @@ describe("main.ts", () => {
             return w.dispatch;
           }
           if (path === `${HUB_REPO}/merges`) {
-            assert.match(req.headers.authorization ?? "", /triage/, "the App whose pushes run the workflows");
+            assert.equal(req.headers.authorization, `Bearer ${w.takeInToken ?? "triage"}`, "the App whose pushes run the workflows");
             if (w.takeInFails) return w.takeInFails;
             const n = Number(json.base.replace("feat/", ""));
             assert.equal(json.head, "main");
@@ -1811,7 +1832,7 @@ describe("main.ts", () => {
           if (path.startsWith(`${EPIC}/commits/${w.head}/statuses`)) return { body: [] };
           if (path === `${EPIC}/statuses/${w.head}`) return statuses.push(json), { body: {} };
           return gh.route(req, path.replaceAll(w.main, MAIN), body);
-        }, { SUB_PR_TOKEN: "triage", CHUSAI_TOKEN: "actions" }, args);
+        }, { SUB_PR_TOKEN: "triage", CHUSAI_TOKEN: "actions", TAKE_IN_TOKEN: w.takeInToken ?? "" }, args);
         if (!w.bodyFails) assert.equal(r.code, 0, r.stderr);
         const asked4rna = gh.posted("/requested_reviewers").length > 0;
         const turned = gh.mutations.flatMap((m) => /markPullRequestReadyForReview|convertPullRequestToDraft/.exec(m)?.[0] ?? []);
@@ -2808,6 +2829,19 @@ describe("main.ts", () => {
     w.approve();
     await w.step();
     assert.equal(w.calls.length, 1);
+  });
+
+  it("conditions 1 and 2: takes main in with the token for it, and lets the sub PRs go with the other (#2285)", async () => {
+    const w = await oldStack();
+    w.takeInToken = "take-in";
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.taken, [6]);
+    w.pass();
+    const r = await w.step();
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(w.free(), [6, 7, 8]);
+    assert.deepEqual(w.askedToTakeIn, ["POST /repos/4rtofl/Gasho.Hub/merges"]);
   });
 
   it("a request for changes stands, though Chusai alone pushed (#1939)", async () => {

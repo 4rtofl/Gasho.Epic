@@ -55,3 +55,41 @@ describe("when the job runs (#1449)", () => {
     assert.deepEqual(types, ["opened", "reopened", "synchronize", "ready_for_review", "edited", "labeled", "unlabeled"]);
   });
 });
+
+describe("the token that takes main in (#2285)", () => {
+  // The steps of a workflow's text, each from its `- ` on, with the comments out
+  const steps = (yaml: string) => yaml.replace(/^ *#.*\n/gm, "").split(/^      - /m).slice(1);
+  const cases = [
+    { name: "sub-pr-auto-merge.yml", key: "${{ secrets.app-private-key }}", repositories: ["${{ github.event.repository.name }}"], main: "node scripts/sub-pr/main.ts" },
+    // The sub PRs of an Epic are in any of the repositories
+    { name: "epic.yml", key: "${{ secrets.TRIAGE_APP_PRIVATE_KEY }}", repositories: [], main: "node scripts/epic/main.ts" },
+  ];
+  for (const c of cases) {
+    const all = steps(workflow(c.name));
+    const at = all.findIndex((s) => s.startsWith("id: take-in\n"));
+    const field = (step: string, key: string) => [...step.matchAll(new RegExp(`^ *${key}: (.*?)(?: #.*)?$`, "gm"))].map((m) => m[1]);
+
+    it(`conditions 1 and 2: ${c.name} makes it from the sub PR bot's App, to write contents and workflows only, and hands it to main.ts alone`, () => {
+      assert.notEqual(at, -1, "a step with the id take-in");
+      const step = all[at];
+      assert.match(step, /^ *uses: actions\/create-github-app-token@v3$/m);
+      assert.deepEqual(field(step, "client-id"), ["Iv23liebq2CEJz3AseW8"]);
+      assert.deepEqual(field(step, "private-key"), [c.key]);
+      assert.deepEqual(field(step, "owner"), ["4rtofl"]);
+      assert.deepEqual(field(step, "repositories"), c.repositories);
+      assert.deepEqual([...step.matchAll(/^ *(permission-[\w-]+: \w+)/gm)].map((m) => m[1]).sort(), ["permission-contents: write", "permission-workflows: write"]);
+      const used = all.filter((s) => s.includes("steps.take-in.outputs"));
+      assert.equal(used.length, 1);
+      assert.ok(used[0].includes(`run: ${c.main}\n`) && used[0].includes("TAKE_IN_TOKEN: ${{ steps.take-in.outputs.token }}\n"));
+      assert.equal(used[0].split("steps.take-in").length, 2, "under no other name");
+      assert.ok(all.indexOf(used[0]) > at);
+      assert.equal(all.filter((s) => s.includes("permission-workflows")).length, 1, "the other tokens do not ask for it: they could not be made without it");
+    });
+    it(`condition 3: ${c.name} goes on when it cannot be made, with a warning`, () => {
+      assert.match(all[at] ?? "", /^ *continue-on-error: true$/m);
+      const warning = all[at + 1] ?? "";
+      assert.match(warning, /^if: steps\.take-in\.outcome != 'success'\n/);
+      assert.match(warning, /run: echo "::warning title=トークン::.*Workflows/);
+    });
+  }
+});

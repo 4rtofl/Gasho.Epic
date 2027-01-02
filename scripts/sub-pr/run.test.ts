@@ -590,3 +590,53 @@ describe("checks that began 6 hours ago or more (#2241)", () => {
     }
   });
 });
+
+describe("the token that takes main in (#2285)", () => {
+  const PULL = { parent: 175, number: 180 };
+  const WAITS = { state: "pending", description: "Epic の PR #180 の承認を待つ" };
+  const old = [{ name: "ci", ago: 7 }];
+  /** The same GitHub by two tokens: the one that takes main in, whose calls are kept apart, and the one for the rest. */
+  function two(w: World) {
+    const { api, calls } = fake(w);
+    const taking: string[] = [];
+    const kept = <A extends unknown[], R>(f: (...args: A) => R) => (...args: A) => (taking.push(args.slice(0, 2).join(" ")), f(...args));
+    const takeIn = { ...api, rest: kept(api.rest), all: kept(api.all), text: kept(api.text), graphql: kept(api.graphql) } as GitHub;
+    return { api, calls, takeIn, taking };
+  }
+
+  it("conditions 1 and 2: takes main in with it, and reads, writes the status and turns auto-merge on with the others", async () => {
+    const free: World = { labels: ["bump:patch"], baseRef: "main", checks: old };
+    const a = two(free);
+    for (let i = 0; i < 2; i++) await review({ api: a.api, statuses: a.api, takeIn: a.takeIn }, REPO, 7);
+    assert.deepEqual(a.taking, [MERGES]);
+    assert.equal(free.status?.state, "success");
+    assert.ok(a.calls.includes("enable"));
+
+    const waited: World = { labels: ["bump:minor"], baseRef: "main", status: WAITS, checks: old };
+    const b = two(waited);
+    await approveSubPr(b.api, REPO, 7, HEAD, PULL, b.takeIn);
+    assert.deepEqual(b.taking, [MERGES]);
+    await approveSubPr(b.api, REPO, 7, TAKEN, PULL, b.takeIn);
+    assert.deepEqual(waited.status, { state: "success", description: approvedDescription(PULL) });
+    assert.ok(b.calls.includes("enable"));
+    assert.deepEqual(b.taking, [MERGES]);
+  });
+  it("condition 2: does not merge with it, nor turn auto-merge off", async () => {
+    const clean: World = { labels: ["bump:patch"], baseRef: "main", clean: true };
+    const a = two(clean);
+    await review({ api: a.api, statuses: a.api, takeIn: a.takeIn }, REPO, 7);
+    assert.ok(a.calls.includes(`PUT /repos/${REPO}/pulls/7/merge`));
+    const held: World = { labels: ["bump:patch"], baseRef: "main", hold: true, autoMergeBy: "gasho-triage" };
+    const b = two(held);
+    await review({ api: b.api, statuses: b.api, takeIn: b.takeIn }, REPO, 7);
+    assert.ok(b.calls.includes("disable"));
+    assert.deepEqual([...a.taking, ...b.taking], []);
+  });
+  it("condition 3: without it, takes main in with the one for the rest", async () => {
+    const free = fake({ labels: ["bump:patch"], baseRef: "main", checks: old });
+    await review({ api: free.api, statuses: free.api, takeIn: undefined }, REPO, 7);
+    const waited = fake({ labels: ["bump:minor"], baseRef: "main", status: WAITS, checks: old });
+    await approveSubPr(waited.api, REPO, 7, HEAD, PULL, undefined);
+    for (const { calls } of [free, waited]) assert.equal(calls.filter((c) => c === MERGES).length, 1);
+  });
+});
