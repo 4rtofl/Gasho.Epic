@@ -14,11 +14,19 @@
 // links none for a pull request whose base is not the default branch, a sub PR stacked on another one's branch (#894).
 //
 // The files of every open pull request are read: in Gasho.Epic for the guarded files (#866), elsewhere for `.ael/`
-// (#1202), which makes a sub PR wait for its Epic pull request's approval whatever the parent's bump:*.
+// (#1202). A change there that loosens the forbidden dependencies, or may (#2057, scripts/lib/ael.ts), makes a sub PR wait
+// for its Epic pull request's approval whatever the parent's bump:*.
+//
+// Right before a sub PR goes into main (its auto-merge turned on, or `epic-approved` put to success), the age of its
+// required checks is read (#2241, oldChecks in plan.ts). Too old, and main having moved since, the bot does neither: it
+// takes main into the sub PR's branch (takeMainIn), whose push runs the checks and this bot again at the new head. That
+// comes first, so that the old head never has a chance to merge. When main cannot be taken in, the sub PR stays out of
+// main, and the summary, or the Epic pull request (approveSubPr's blocked), says why.
 
+import { judgeAel, type PullFile } from "../lib/ael.ts";
 import { closesIn } from "../lib/closing.ts";
 import { AEL_MAX_FILES } from "../lib/epic-approval.ts";
-import { isStatus, type GitHub } from "../lib/github.ts";
+import { isRateLimited, isStatus, type GitHub } from "../lib/github.ts";
 import {
   approvedDescription,
   EPIC_APPROVED,
@@ -28,9 +36,12 @@ import {
   held,
   HOLD_LABEL,
   mergeableNow,
+  oldChecks,
+  RECHECK_HOURS,
   statusStep,
   step,
   type ChangedFiles,
+  type CheckAt,
   type ClosingIssue,
   type EpicPull,
   type Gate,
@@ -50,7 +61,7 @@ export const APP_SLUG = "gasho-triage";
 const MAX_CLOSING = 50;
 /**
  * Changed files read at most (the REST API lists 3000 at most). Past that, in Gasho.Epic a person merges (#866), and
- * elsewhere the pull request is taken to change `.ael/` (#1202): the same bound as the Epic bot's.
+ * elsewhere the pull request is taken to loosen `.ael/` (#1202): the same bound as the Epic bot's.
  */
 const MAX_FILES = AEL_MAX_FILES;
 const MERGE_METHODS = { squash: "SQUASH", merge: "MERGE", rebase: "REBASE" } as const;
@@ -79,6 +90,8 @@ export interface Decision {
   status: StatusStep;
   verdict: Eligibility;
   step: Step;
+  /** It is about to go into main on checks that are too old (#2241): since when the oldest of them is. */
+  old?: { at: string };
 }
 
 async function load(api: GitHub, repo: string, number: number): Promise<{ pr: PullRequest; closing: ClosingIssue[]; closingTotal: number; changedFiles: number; body: string | null }> {
@@ -89,7 +102,7 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
         nameWithOwner
         defaultBranchRef { name }
         pullRequest(number: $number) {
-          id number state isDraft baseRefName headRefOid changedFiles body
+          id number state isDraft baseRefName headRefName headRefOid changedFiles body
           headRepository { nameWithOwner }
           labels(first: 100) { nodes { name } }
           autoMergeRequest { enabledBy { login } }
@@ -117,6 +130,7 @@ async function load(api: GitHub, repo: string, number: number): Promise<{ pr: Pu
       baseRepo: r.nameWithOwner,
       baseRef: p.baseRefName,
       defaultBranch: r.defaultBranchRef?.name ?? "main",
+      headRef: p.headRefName,
       headSha: p.headRefOid,
       nodeId: p.id,
       autoMerge: p.autoMergeRequest != null,
@@ -170,20 +184,56 @@ async function bodyClosing(api: GitHub, repo: string, body: string | null, linke
   return { issues, more: numbers.length - read.length };
 }
 
-/** How many status checks the rulesets require on the branch. */
-async function requiredChecks(api: GitHub, repo: string, branch: string): Promise<number> {
-  const rules = await api.all<{ type: string; parameters?: { required_status_checks?: unknown[] } }>(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
-  return rules.filter((r) => r.type === "required_status_checks").reduce((n, r) => n + (r.parameters?.required_status_checks?.length ?? 0), 0);
+/** The names of the status checks the rulesets require on the branch. */
+async function requiredChecks(api: GitHub, repo: string, branch: string): Promise<string[]> {
+  const rules = await api.all<{ type: string; parameters?: { required_status_checks?: { context: string }[] } }>(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
+  return rules.filter((r) => r.type === "required_status_checks").flatMap((r) => (r.parameters?.required_status_checks ?? []).map((c) => c.context));
+}
+
+/**
+ * The checks on the head, each with when GitHub began it, and when main moved last. A check run's time is its suite's: that
+ * is when GitHub merged the head with main to check it, and running a job again later checks that same merge.
+ */
+async function checkAges(api: GitHub, repo: string, head: string): Promise<{ checks: CheckAt[]; mainAt: string }> {
+  const [owner, name] = repo.split("/");
+  const checks: CheckAt[] = [];
+  for (let after: string | null = null; ; ) {
+    const data: any = await api.graphql<any>(
+      `query CheckAges($owner: String!, $name: String!, $oid: GitObjectID!, $after: String) {
+        repository(owner: $owner, name: $name) {
+          defaultBranchRef { target { ... on Commit { committedDate } } }
+          object(oid: $oid) { ... on Commit { statusCheckRollup { contexts(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on CheckRun { name checkSuite { createdAt } }
+              ... on StatusContext { context createdAt }
+            }
+          } } } }
+        }
+      }`,
+      { owner, name, oid: head, after },
+    );
+    const mainAt = data.repository?.defaultBranchRef?.target?.committedDate;
+    if (!mainAt || !data.repository.object) throw new Error(`could not read the checks of ${repo} at ${head}, or its default branch`);
+    const contexts = data.repository.object.statusCheckRollup?.contexts;
+    for (const c of contexts?.nodes ?? []) checks.push(c.__typename === "CheckRun" ? { name: c.name, at: c.checkSuite.createdAt } : { name: c.context, at: c.createdAt });
+    if (!contexts?.pageInfo.hasNextPage) return { checks, mainAt };
+    after = contexts.pageInfo.endCursor;
+  }
 }
 
 /**
  * The files the pull request changes, both sides of a rename. Not complete when there are more than MAX_FILES, or when
- * the list comes back shorter than GitHub's count of them.
+ * the list comes back shorter than GitHub's count of them. With what ael.ts judges of the change of `.ael/` at the head.
  */
-async function files(api: GitHub, repo: string, number: number, count: number): Promise<ChangedFiles> {
+async function files(api: GitHub, repo: string, number: number, head: string, count: number): Promise<ChangedFiles> {
   if (count > MAX_FILES) return { paths: [], complete: false };
-  const list = await api.all<{ filename: string; previous_filename?: string }>(`/repos/${repo}/pulls/${number}/files`);
-  return { paths: list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])), complete: list.length >= count };
+  const list = await api.all<PullFile>(`/repos/${repo}/pulls/${number}/files`);
+  const paths = list.flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
+  if (list.length < count) return { paths, complete: false };
+  const ael = repo === EPIC_REPO ? undefined : await judgeAel(api, repo, head, list);
+  return { paths, complete: true, ...(ael ? { ael } : {}) };
 }
 
 /** The open Epic pull request (epic/<parent>) of each parent, where the bot opened one. */
@@ -224,8 +274,11 @@ export async function setEpicApproved(api: GitHub, repo: string, sha: string, st
   await api.rest("POST", `/repos/${repo}/statuses/${sha}`, { state, context: EPIC_APPROVED, description, ...(url ? { target_url: url } : {}) });
 }
 
-/** Works out what the bot does about the pull request, writing nothing. */
-export async function decide(c: Clients, repo: string, number: number): Promise<Decision> {
+/**
+ * Works out what the bot does about the pull request, writing nothing. approving: for the Epic bot, about to put
+ * `epic-approved` to success on one that waits.
+ */
+export async function decide(c: Clients, repo: string, number: number, approving = false): Promise<Decision> {
   const loaded = await load(c.api, repo, number);
   const { pr, changedFiles } = loaded;
   // What GitHub linked and what the body closes, together (#954): a sub PR stacked on another one's branch has nothing
@@ -233,17 +286,24 @@ export async function decide(c: Clients, repo: string, number: number): Promise<
   const fromBody = await bodyClosing(c.api, repo, loaded.body, loaded.closing);
   const closing = [...loaded.closing, ...fromBody.issues];
   const closingTotal = loaded.closingTotal + fromBody.issues.length + fromBody.more;
-  // Gasho.Epic keeps files out of auto-merge (#866); in the other repositories, `.ael/` makes a sub PR wait (#1202). A
-  // closed one needs neither.
-  const changed = pr.state === "open" ? await files(c.api, repo, number, changedFiles) : undefined;
+  // Gasho.Epic keeps files out of auto-merge (#866); in the other repositories, loosening `.ael/` makes a sub PR wait
+  // (#1202, #2057). A closed one needs neither.
+  const changed = pr.state === "open" ? await files(c.api, repo, number, pr.headSha, changedFiles) : undefined;
   const gate: Gate = closingTotal > closing.length && pr.baseRepo !== EPIC_REPO && pr.state === "open" ? waitAll(closing) : gateOf(pr, closing, changed);
   const pulls = gate.kind === "wait" ? await epicPulls(c.api, gate.parents) : [];
   const now = gate.kind === "none" ? undefined : await statusOf(c.statuses, repo, pr.headSha);
   const status = statusStep(gate, now, pulls);
-  const base: Eligibility =
-    closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, await requiredChecks(c.api, repo, pr.baseRef), changed);
+  const required = closingTotal > closing.length ? [] : await requiredChecks(c.api, repo, pr.baseRef);
+  const base: Eligibility = closingTotal > closing.length ? { ok: false, why: `閉じる Issue が ${MAX_CLOSING} より多い` } : eligibility(pr, closing, required.length, changed);
   const verdict = held(base, status.state, pulls);
-  return { pr, closing, files: changed, gate, pulls, now, status, verdict, step: step(pr, verdict, isBot) };
+  const d: Decision = { pr, closing, files: changed, gate, pulls, now, status, verdict, step: step(pr, verdict, isBot) };
+  // The checks' age counts only where this lets the pull request into main (#2241)
+  const letsIn = approving ? base.ok && gate.kind === "wait" : verdict.ok && (d.step.kind === "enable" || status.write?.state === "success");
+  if (letsIn) {
+    const { checks, mainAt } = await checkAges(c.api, repo, pr.headSha);
+    d.old = oldChecks(required, checks, mainAt, Date.now());
+  }
+  return d;
 }
 
 /** With more closing issues than were read, the ones not read may be under an Epic that waits: so it waits. */
@@ -286,6 +346,33 @@ async function writeStatus(c: Clients, repo: string, d: Decision): Promise<strin
   return `\`${EPIC_APPROVED}\` を ${w.state} にした（${w.description}）`;
 }
 
+const OLD = `必須のチェックが ${RECHECK_HOURS} 時間以上前のもの`;
+
+/** What came of taking main in: done; same, the branch had all of it; or why it could not be. */
+type TakenIn = { kind: "done"; line: string } | { kind: "same" } | { kind: "failed"; why: string };
+
+/**
+ * Takes main into the pull request's branch (#2241). By `merges` and not `pulls/<n>/update-branch`, which answers before it
+ * merged and never says that it could not. The push is the App's, so it runs the workflows, which one by GITHUB_TOKEN would
+ * not. A push that came in between is merged with main as well: its checks are the new head's.
+ */
+async function takeMainIn(api: GitHub, repo: string, pr: PullRequest): Promise<TakenIn> {
+  try {
+    const made = await api.rest<{ sha: string } | undefined>("POST", `/repos/${repo}/merges`, {
+      base: pr.headRef,
+      head: pr.defaultBranch,
+      commit_message: `${pr.defaultBranch} を取り込む（${OLD}のため）`,
+    });
+    if (!made) return { kind: "same" };
+    return { kind: "done", line: `${OLD}で、そのあとに ${pr.defaultBranch} が進んだので、${pr.defaultBranch} を取り込んだ（\`${made.sha.slice(0, 7)}\`）。新しい head で必須のチェックが通るまで main に入らない` };
+  } catch (e) {
+    if (isRateLimited(e) || !isStatus(e, 403, 404, 409, 422)) throw e;
+    const text = (e as Error).message;
+    const why = isStatus(e, 409) ? `${pr.defaultBranch} と衝突している` : (/"message":\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text).slice(0, 200);
+    return { kind: "failed", why: `${OLD}で、${pr.defaultBranch} を取り込めなかった（${why}）` };
+  }
+}
+
 /** Turns on auto-merge; when GitHub refuses because the required checks passed already, merges now. */
 async function enable(api: GitHub, repo: string, pr: PullRequest, key: MergeMethod): Promise<string> {
   const method = MERGE_METHODS[key];
@@ -317,6 +404,10 @@ async function disable(api: GitHub, pr: PullRequest, why: string): Promise<strin
  */
 export async function act(c: Clients, repo: string, d: Decision, method: MergeMethod = "squash"): Promise<string[]> {
   const { step } = d;
+  // Nothing that lets the old head into main: neither the success nor auto-merge (#2241)
+  const taken = d.old && (await takeMainIn(c.api, repo, d.pr));
+  if (taken?.kind === "done") return [taken.line];
+  if (taken?.kind === "failed") return [`${taken.why}。古い結果のままではマージしない。${d.pr.defaultBranch} を取り込んで push すると、続ける`];
   const off = step.kind === "disable" && d.status.write?.state === "success" ? await disable(c.api, d.pr, step.why) : undefined;
   const lines: string[] = [];
   const s = await writeStatus(c, repo, d);
@@ -324,6 +415,8 @@ export async function act(c: Clients, repo: string, d: Decision, method: MergeMe
   if (step.kind === "leave") lines.push(`そのまま：${step.why}`);
   else if (step.kind === "disable") lines.push(off ?? (await disable(c.api, d.pr, step.why)));
   else lines.push(await enable(c.api, repo, d.pr, method));
+  const ael = d.files?.ael;
+  if (ael) lines.push(ael.kept ? "`.ael/` の変更は、禁じる依存を緩めない。親の `bump:*` のとおりに扱う" : `\`.ael/\` の変更は、親の \`bump:*\` によらず人の承認を待つ：${ael.why}`);
   return lines;
 }
 
@@ -340,18 +433,26 @@ export async function review(c: Clients, repo: string, number: number, method: M
  * stacked on another one's branch gets the success too, and its auto-merge once GitHub moves its base to main (the
  * pull request's `edited`). One token does it all: the Gasho Triage App's, with commit statuses to write, so that the
  * auto-merge it turns on is the bot's (isBot). A sub PR with `hold` (#1449) gets the success too, but no auto-merge: one
- * that is on goes off before the success, which may be the last check it waited for.
+ * that is on goes off before the success, which may be the last check it waited for. One about to go into main on checks
+ * that are too old (#2241) gets main taken in instead, and no success: the Epic bot comes back to it at the new head.
+ * Blocked: why main could not be taken in, for the Epic pull request to say.
  */
-export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, method: MergeMethod = "squash"): Promise<string> {
+export async function approveSubPr(api: GitHub, repo: string, number: number, head: string, pull: EpicPull, method: MergeMethod = "squash"): Promise<{ line: string; blocked?: string }> {
   const c: Clients = { api, statuses: api };
-  const first = await decide(c, repo, number);
-  if (first.pr.state !== "open") return `${repo}#${number} は閉じている`;
-  if (first.pr.headSha !== head) return `${repo}#${number} の head が ${head.slice(0, 7)} から ${first.pr.headSha.slice(0, 7)} に変わった`;
-  if (first.gate.kind !== "wait") return `${repo}#${number} は承認を待たない（${first.gate.kind === "none" ? first.gate.why : "承認の要らない Epic の sub PR"}）`;
+  const first = await decide(c, repo, number, true);
+  if (first.pr.state !== "open") return { line: `${repo}#${number} は閉じている` };
+  if (first.pr.headSha !== head) return { line: `${repo}#${number} の head が ${head.slice(0, 7)} から ${first.pr.headSha.slice(0, 7)} に変わった` };
+  if (first.gate.kind !== "wait") return { line: `${repo}#${number} は承認を待たない（${first.gate.kind === "none" ? first.gate.why : "承認の要らない Epic の sub PR"}）` };
+  const taken = first.old && (await takeMainIn(api, repo, first.pr));
+  if (taken?.kind === "done") return { line: `${repo}#${number}：${taken.line}` };
+  if (taken?.kind === "failed") {
+    const blocked = `${repo}#${number} は、${taken.why}`;
+    return { line: blocked, blocked };
+  }
   const off = first.pr.hold && first.step.kind === "disable" ? `${await disable(api, first.pr, first.step.why)}。` : "";
   if (first.now?.state !== "success" || first.now.description !== approvedDescription(pull)) {
     await setEpicApproved(api, repo, head, "success", approvedDescription(pull), pull.url ?? `https://github.com/${EPIC_REPO}/issues/${pull.parent}`);
   }
   const { lines } = await review(c, repo, number, method);
-  return `${repo}#${number}：\`${EPIC_APPROVED}\` を success にした。${off}${lines.join("。")}`;
+  return { line: `${repo}#${number}：\`${EPIC_APPROVED}\` を success にした。${off}${lines.join("。")}` };
 }

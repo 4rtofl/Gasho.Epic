@@ -7,14 +7,18 @@ import { describe, it } from "node:test";
 import {
   approvedDescription,
   eligibility,
+  EPIC_APPROVED,
   FREE_DESCRIPTION,
   gateOf,
   guarded,
   held,
   mergeableNow,
+  oldChecks,
+  RECHECK_HOURS,
   statusStep,
   step,
   waitDescription,
+  type ChangedFiles,
   type ClosingIssue,
   type Gate,
   type PullRequest,
@@ -28,6 +32,7 @@ const pr = (over: Partial<PullRequest> = {}): PullRequest => ({
   baseRepo: "4rtofl/Gasho.Hub",
   baseRef: "main",
   defaultBranch: "main",
+  headRef: "feat/92-x",
   headSha: "a".repeat(40),
   nodeId: "PR_x",
   autoMerge: false,
@@ -195,13 +200,18 @@ describe("gateOf (#896)", () => {
     assert.equal(gateOf(pr({ draft: true }), [under(["bump:minor"])]).kind, "wait");
     assert.equal(gateOf(pr({ baseRef: "feat/91-first" }), [under(["bump:patch"])]).kind, "free");
   });
-  // #1202: a sub PR that changes .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
-  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true };
-  it("waits on a sub PR of a bump:patch Epic that changes .ael/ (#1202)", () => {
+  // #1202, #2057: a sub PR that loosens .ael/ waits for its Epic pull request's approval, whatever the parent's bump:*
+  const ael = { paths: ["src/lib.rs", ".ael/main.k"], complete: true, ael: { kept: false, why: "`core` の forbids から `gpui` を外す" } } satisfies ChangedFiles;
+  it("waits on a sub PR of a bump:patch Epic that loosens .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch", "ui-ux"])], ael), { kind: "wait", parents: [175] });
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: [], complete: false }), { kind: "wait", parents: [175] }, "files not all read");
     assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], ael), { kind: "wait", parents: [175] });
+  });
+  it("goes by the parent's bump:* for a sub PR that changes .ael/ and loosens nothing (#2057)", () => {
+    const keeps = { ...ael, ael: { kept: true } } satisfies ChangedFiles;
+    assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], keeps), { kind: "free" });
+    assert.deepEqual(gateOf(pr(), [under(["bump:minor"])], keeps), { kind: "wait", parents: [175] });
   });
   it("stays free for a sub PR of a bump:patch Epic that changes nothing under .ael/ (#1202)", () => {
     assert.deepEqual(gateOf(pr(), [under(["bump:patch"])], { paths: ["src/ael/x.rs", "docs/.ael.md"], complete: true }), { kind: "free" });
@@ -264,5 +274,31 @@ describe("descriptions (#896)", () => {
     assert.equal(approvedDescription({ parent: 1, number: 2 }), "Epic の PR #2 が承認された");
     const many = waitDescription(Array.from({ length: 40 }, (_, i) => ({ parent: i, number: 1000 + i })));
     assert.equal(many.length, 140);
+  });
+});
+
+describe("oldChecks (#2241)", () => {
+  const now = Date.parse("2027-01-02T12:00:00Z");
+  const at = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+  const of = (checks: [string, number][], mainMoved: number, required = ["fmt", "test", EPIC_APPROVED]) => oldChecks(required, checks.map(([name, h]) => ({ name, at: at(h) })), at(mainMoved), now);
+
+  it("conditions 1 and 2: tells required checks that began 6 hours ago or more, main having moved since", () => {
+    assert.equal(RECHECK_HOURS, 6);
+    assert.deepEqual(of([["fmt", 6], ["test", 6]], 1), { at: at(6) });
+    assert.equal(of([["fmt", 5.99], ["test", 5.99]], 1), undefined);
+  });
+  it("condition 3: none when main has not moved since the oldest of them", () => {
+    assert.equal(of([["fmt", 9], ["test", 7]], 10), undefined);
+    assert.deepEqual(of([["fmt", 9], ["test", 7]], 8), { at: at(9) }, "after the one and before the other");
+    assert.deepEqual(of([["fmt", 9], ["test", 9]], 9), { at: at(9) }, "in the same second: not known which came first");
+  });
+  it("condition 1: takes the newest run of each check, and the oldest of those", () => {
+    assert.equal(of([["fmt", 20], ["fmt", 1], ["test", 2]], 0), undefined);
+    assert.deepEqual(of([["fmt", 1], ["test", 7]], 0), { at: at(7) });
+  });
+  it("leaves out epic-approved, the checks that are not required, and those not there yet", () => {
+    assert.equal(of([[EPIC_APPROVED, 20], ["lint", 20], ["test", 1]], 0), undefined);
+    assert.equal(of([], 0), undefined);
+    assert.equal(of([["lint", 20]], 0, [EPIC_APPROVED]), undefined, "a repository that requires no other check");
   });
 });

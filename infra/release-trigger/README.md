@@ -12,16 +12,16 @@ GitHub Actions のワークフローを、決まった時刻に動かす Cloudfl
 
 - Gasho.Daemon の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
 - Gasho.Hub の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
-- Gasho.Web の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。画面（gasho-web）を公開する
 - Gasho.Plugins の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。版の上がったプラグインと catalog.json を公開する
 - Gasho.GPUI の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと
 - Gasho.Senju の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。ほかの Release の5分あと（毎時 5・20・35・50 分）に、別の Cron で動かす（4rtofl/Gasho.Epic#822。下の「[Gasho.Senju と Gasho.Installer の Release](#gashosenju-と-gashoinstaller-の-release)」）
 - Gasho.Installer の Release ワークフロー（`.github/workflows/release.yml`）：15分ごと。Gasho.Senju と同じ Cron で動かす（4rtofl/Gasho.Epic#1116）
 - Gasho.Epic の Epic ワークフロー（`.github/workflows/epic.yml`）：10分ごと。submodule の更新の bot で、手で親の Issue につないだ sub-issue を拾う（GitHub には、つないだときに動くきっかけが無い。4rtofl/Gasho.Epic#26）。Release と別の Cron にしてあるので、こちらの起動が失敗しても Release は止まらない
+- Gasho.GPUI の Repositories ワークフロー（`.github/workflows/repositories.yml`）：1日1回、日本時間の 4:23（`23 19 * * *`。Cron の式は UTC）。Gasho Canary のパッケージを、apt・dnf・pacman のリポジトリと Homebrew の tap に反映する（4rtofl/Gasho.Epic#2256）。これも Release と別の Cron にしてあるので、失敗しても Release は止まらない
 
 GitHub Actions の `schedule` は、遅れたり動かなかったりする。Gasho でも、`schedule` で一度も動かなかった。そこで、Cloudflare の Cron Trigger でこの Worker を動かし、GitHub の API（`POST /repos/<リポジトリ>/actions/workflows/<ワークフロー>/dispatches`）で、main のワークフローを `workflow_dispatch` として起動する。どの Cron で何を動かすかは、`cloudflare.config.ts` の `env.DISPATCHES` に、Cron の式ごとに書く。式は `triggers` の `schedule` と同じ文字列にする。
 
-GitHub は、GitHub App `gasho-release-cron-app` として呼ぶ。Cron が動くたびに、App の秘密鍵で JWT（10 分足らずで切れる）を作り、それで installation のトークン（1 時間で切れる）をもらう。トークンは、その Cron が起動するリポジトリと、Actions の書き込みだけに絞ってもらう。そのトークンで各ワークフローを起動する。期限のあるトークンを Worker に置かないので、期限ごとに作り直す手間はない。
+GitHub は、GitHub App `gasho-release-cron-app` として呼ぶ。Cron が動くたびに、App の秘密鍵で JWT（10 分足らずで切れる）を作り、それで installation のトークン（1 時間で切れる）をもらう。トークンは、その Cron が起動するリポジトリと、Actions の書き込みだけに絞ってもらう。そのトークンで各ワークフローを起動する。JWT とトークンの処理は [`infra/lib/github-app.ts`](../lib/github-app.ts) にあり、[`infra/github-events`](../github-events) と一緒に使う。期限のあるトークンを Worker に置かないので、期限ごとに作り直す手間はない。
 
 公開するかどうかは、ワークフローの中で決める。この Worker は起動するだけである。トークンをもらえなかったとき、GitHub が起動を断ったときは、例外を投げる。起動を断られたときは、同じ Cron のほかのワークフローはそれでも起動する（トークンをもらえなかったときは、その Cron のどれも起動しない）。Cloudflare のダッシュボードで、この Worker のログと Cron の実行結果を見るとわかる。
 
@@ -35,17 +35,19 @@ Gasho（モノレポ）からは、もう何も公開しない（Gasho の `rele
 
 ### ワークフローを足す
 
-Gasho.Mobile などの Release や E2E は、それぞれのリポジトリにワークフローができたときに `env.DISPATCHES` に足す（Gasho.Hub と Gasho.Web の Release、Gasho.Epic の Epic は足した）。新しい時刻で動かすときは、`triggers` にも同じ式の `triggers.scheduled` を足す。
+Gasho.Mobile などの Release や E2E は、それぞれのリポジトリにワークフローができたときに `env.DISPATCHES` に足す（Gasho.Hub の Release、Gasho.Epic の Epic は足した）。新しい時刻で動かすときは、`triggers` にも同じ式の `triggers.scheduled` を足す。
 
 足す前に、そのリポジトリを App の Repository access に入れておく（下の「1. GitHub App」）。入っていないリポジトリを DISPATCHES に足すと、その Cron のトークンをもらえず、同じ Cron のほかの起動もすべて失敗する。トークンは Cron ごとにもらうので、落ちるのはそのリポジトリと同じ Cron の起動だけで、ほかの Cron は動く。App に入れるより先に足すリポジトリは、Gasho.Senju と Gasho.Installer のように、ほかと別の Cron に置く（下）。
+
+DISPATCHES からリポジトリを外すときは、逆の順にする。先にこの Worker をデプロイし、そのあとで App の Repository access から外す。先に App から外すと、その Cron のトークンをもらえず、同じ Cron のほかの起動もすべて失敗する。撤退した Gasho.Web は、4rtofl/Gasho.Epic#1743 で DISPATCHES から外した。App から外すのは、それをデプロイしたあとにする。
 
 まだワークフローが無いリポジトリを先に足すときは、その項目に `mayBeMissing: true` を付ける。GitHub の 404 を失敗にせず、ログに書くだけにする。ワークフローが main に入ったら外す（外さないと、ワークフローの名前を変えたときなどの 404 に気付けない）。
 
 ### Gasho.Senju と Gasho.Installer の Release
 
-Gasho.Senju と Gasho.Installer の Release は、ほかの5つの Release（`*/15 * * * *`）と別の Cron（`5,20,35,50 * * * *`）にしてある（Gasho.Senju は 4rtofl/Gasho.Epic#822、Gasho.Installer は 4rtofl/Gasho.Epic#1116 で足した）。この設定が Gasho.Epic の main に入ったときは、まだ次の 2 つがそろっていないためである。
+Gasho.Senju と Gasho.Installer の Release は、ほかの4つの Release（`*/15 * * * *`）と別の Cron（`5,20,35,50 * * * *`）にしてある（Gasho.Senju は 4rtofl/Gasho.Epic#822、Gasho.Installer は 4rtofl/Gasho.Epic#1116 で足した）。この設定が Gasho.Epic の main に入ったときは、まだ次の 2 つがそろっていないためである。
 
-- App の Repository access に Gasho.Senju と Gasho.Installer が無い。同じ Cron に置くと、その Cron のトークンをもらえず、ほかの5つの Release も起動しない。別の Cron なら、トークンをもらえずに落ちるのはこの Cron だけで、ほかの Release と Gasho.Epic の bot は動く。Cloudflare のログには、この Cron が15分ごとに `installation token of Gasho.Senju, Gasho.Installer failed: HTTP 422` で落ちたと出る。2 つは同じ Cron なので、App に片方しか無いあいだは、両方とも起動しない
+- App の Repository access に Gasho.Senju と Gasho.Installer が無い。同じ Cron に置くと、その Cron のトークンをもらえず、ほかの4つの Release も起動しない。別の Cron なら、トークンをもらえずに落ちるのはこの Cron だけで、ほかの Release と Gasho.Epic の bot は動く。Cloudflare のログには、この Cron が15分ごとに `installation token of Gasho.Senju, Gasho.Installer failed: HTTP 422` で落ちたと出る。2 つは同じ Cron なので、App に片方しか無いあいだは、両方とも起動しない
 - Gasho.Installer の main に `release.yml` が無い（4rtofl/Gasho.Epic#1116 の sub PR で入る）。そのため `mayBeMissing: true` を付けてあり、404 はログに書くだけにする。そのリポジトリの main に `release.yml` が入ったら外す（Gasho.Senju の main には入っている）
 
 そのため、App に 2 つを入れる前にこの設定をデプロイしても、ほかのリリースは止まらない。2 つのリリースを動かすには、人が次の順で行う。
@@ -62,9 +64,9 @@ App に 2 つが入り、2 つの main に `release.yml` が入れば、ほか�
 
 使う App は `gasho-release-cron-app`（持ち主は 4rna-y の個人アカウント）。4rtofl に入れてあり、その入れた先（installation）の ID が `188211228` である。権限は Repository permissions の Actions の Read and write と、Metadata の Read だけにする。
 
-App が入っているのは、4rtofl の Gasho.Daemon・Gasho.Hub・Gasho.Web・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Epic である（Gasho.Plugins は 4rtofl/Gasho.Epic#232 で足した）。Gasho.Senju と Gasho.Installer はまだ入っていない（上の「[Gasho.Senju と Gasho.Installer の Release](#gashosenju-と-gashoinstaller-の-release)」）。App の Client ID と installation の ID は秘密ではないので、`cloudflare.config.ts` の `env`（`GITHUB_APP_CLIENT_ID`・`GITHUB_APP_INSTALLATION_ID`）に書いてある。
+App が入っているのは、4rtofl の Gasho.Daemon・Gasho.Hub・Gasho.Mobile・Gasho.GPUI・Gasho.Plugins・Gasho.Epic である（Gasho.Plugins は 4rtofl/Gasho.Epic#232 で足した）。Gasho.Senju と Gasho.Installer はまだ入っていない（上の「[Gasho.Senju と Gasho.Installer の Release](#gashosenju-と-gashoinstaller-の-release)」）。App の Client ID と installation の ID は秘密ではないので、`cloudflare.config.ts` の `env`（`GITHUB_APP_CLIENT_ID`・`GITHUB_APP_INSTALLATION_ID`）に書いてある。
 
-4rtofl の Settings → GitHub Apps → `gasho-release-cron-app` の Configure で、Repository access に `env.DISPATCHES` にあるリポジトリが全部入っていることを確かめる（今は `4rtofl/Gasho.Daemon`・`4rtofl/Gasho.Hub`・`4rtofl/Gasho.Web`・`4rtofl/Gasho.Plugins`・`4rtofl/Gasho.GPUI`・`4rtofl/Gasho.Senju`・`4rtofl/Gasho.Installer`・`4rtofl/Gasho.Epic`。`4rtofl/Gasho.Senju` と `4rtofl/Gasho.Installer` は、まだ足していない）。DISPATCHES にリポジトリを足すときは、先にここに足す。先に足せないときは、そのリポジトリを別の Cron に置く（上の「ワークフローを足す」）。
+4rtofl の Settings → GitHub Apps → `gasho-release-cron-app` の Configure で、Repository access に `env.DISPATCHES` にあるリポジトリが全部入っていることを確かめる（今は `4rtofl/Gasho.Daemon`・`4rtofl/Gasho.Hub`・`4rtofl/Gasho.Plugins`・`4rtofl/Gasho.GPUI`・`4rtofl/Gasho.Senju`・`4rtofl/Gasho.Installer`・`4rtofl/Gasho.Epic`。`4rtofl/Gasho.Senju` と `4rtofl/Gasho.Installer` は、まだ足していない）。DISPATCHES にリポジトリを足すときは、先にここに足す。先に足せないときは、そのリポジトリを別の Cron に置く（上の「ワークフローを足す」）。
 
 ### 2. 秘密鍵を入れる
 

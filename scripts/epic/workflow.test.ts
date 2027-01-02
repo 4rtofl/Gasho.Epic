@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ABSORBED_STEP, MAIN_STEP, SWEPT_STEP, knownRepos, parseRunName, type Target } from "./dropped.ts";
+import { CHUSAI_WORKFLOW } from "./chusai.ts";
 import { scopeOf } from "./plan.ts";
 
 const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -81,12 +82,12 @@ describe("what dropped.ts reads of a run (#1695)", () => {
     }
   });
   it("the job may read the runs, with a token of its own, and still runs one at a time", () => {
-    assert.match(job, /^      actions: read/m);
+    assert.match(job, /^      actions: write/m); // write reads too; it starts chusai-approved.yml (#1938)
     assert.match(job, /^          RUNS_TOKEN: \$\{\{ github\.token \}\}/m);
     assert.match(job, /concurrency:\n      group: epic\n      cancel-in-progress: false\n/);
   });
   it("knows Gasho.Epic and the repositories of the submodules", () => {
-    for (const r of ["Gasho.Epic", "Gasho.Daemon", "Gasho.iOS"]) assert.ok(repos.includes(r), r);
+    for (const r of ["Gasho.Epic", "Gasho.Daemon", "Gasho.iOS", "Gasho.Android"]) assert.ok(repos.includes(r), r);
   });
   it("no workflow tells this one by workflow_run.name, which the run-name changes: by event.workflow.name instead", () => {
     const files = readdirSync(new URL("../../.github/workflows/", import.meta.url));
@@ -110,5 +111,48 @@ describe("no automatic review (#1741)", () => {
     const on = /^    if: ([\s\S]*?)^    runs-on:/m.exec(epic)![1];
     assert.match(on, /'hold'/);
     assert.doesNotMatch(on, /review:|ui-ux/);
+  });
+});
+
+describe("the workflow that calls Chusai (#1965, #2085)", () => {
+  const own = file(".github/workflows/chusai.yml");
+
+  it("condition 1: runs once a day and when a label is put on, and on nothing else: no push to main, no pull_request", () => {
+    const on = /^on:\n([\s\S]*?)^permissions:/m.exec(own)![1].replace(/^ *#.*\n/gm, "");
+    assert.equal(on.trimEnd(), '  schedule:\n    - cron: "7 19 * * *"\n  pull_request_target:\n    types: [labeled]');
+  });
+  it("condition 2: leaves the bot's epic/ branches alone, whichever event it is", () => {
+    assert.match(own, /^    if: \$\{\{ !startsWith\(github\.head_ref, 'epic\/'\) \}\}$/m);
+  });
+  it("calls Chusai with claude-sonnet-5-6, before and after the approval", () => {
+    for (const path of ["chusai.yml", CHUSAI_WORKFLOW]) assert.match(file(`.github/workflows/${path}`), /^      model: claude-sonnet-5-6$/m, path);
+  });
+  it("condition 3: CONTRIBUTING.md says what the label does, and that chusai:skip comes first", () => {
+    assert.match(file("CONTRIBUTING.md"), /^  - 次の朝を待たずに解きたいとき[^\n]*ラベル `chusai:run`[^\n]*`chusai:skip` のある PR では、付けても衝突を解きません$/m);
+  });
+});
+
+describe("the workflow that calls Chusai after the approval (#1938)", () => {
+  const path = `.github/workflows/${CHUSAI_WORKFLOW}`;
+  const own = file(".github/workflows/chusai.yml");
+  const setting = (text: string, name: string) => new RegExp(`^ +${name}: (.+)$`, "m").exec(text)?.[1];
+
+  it("condition 4: hands the repository and the number to Chusai, with the model and the gateway of chusai.yml", () => {
+    const text = file(path);
+    assert.match(text, /^on:\n  workflow_dispatch:\n    inputs:\n/m);
+    for (const input of ["repository", "pull-request"]) assert.match(text, new RegExp(`^      ${input}:\\n        description: .+\\n        required: true\\n`, "m"));
+    assert.match(text, /^      repository: \$\{\{ inputs\.repository \}\}$/m);
+    assert.match(text, /^      pull-request: \$\{\{ fromJSON\(inputs\.pull-request\) \}\}$/m);
+    for (const name of ["uses", "model", "anthropic-base-url", "anthropic-api-key", "app-id", "app-private-key"]) {
+      assert.ok(setting(own, name), name);
+      assert.equal(setting(text, name), setting(own, name), name);
+    }
+  });
+  it("condition 7: is a file of its own: epic.yml does not name Chusai's workflow, and hands main.ts the token to start this one", () => {
+    assert.doesNotMatch(yaml, /uses: 4rtofl\/Chusai/);
+    assert.match(yaml, /^          CHUSAI_TOKEN: \$\{\{ github\.token \}\}/m);
+  });
+  it("does not run two at a time for one pull request, nor stop the one that runs", () => {
+    assert.match(file(path), /concurrency:\n  group: chusai-approved-\$\{\{ inputs\.repository \}\}-\$\{\{ inputs\.pull-request \}\}\n  cancel-in-progress: false\n/);
   });
 });

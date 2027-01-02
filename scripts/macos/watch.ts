@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The watch on main's macOS checks (4rtofl/Gasho.Epic#1550). Gasho.GPUI, Gasho.Hub and Gasho.Web check macOS on main, not
+// The watch on main's macOS checks (4rtofl/Gasho.Epic#1550). Gasho.GPUI and Gasho.Hub check macOS on main, not
 // on their pull requests (#1549), so a failure stops no pull request: this tells Discord of it. It reads GitHub and posts
 // from here, as the webhook is a secret of Gasho.Epic alone. main.ts gives it the clients.
 //
@@ -27,8 +27,8 @@ import { defuse, DISCORD_LIMIT, type DiscordMessage } from "../notify/discord.ts
 import { COMMENT_AUTHORS, type Comment } from "../notify/mark.ts";
 
 const OWNER = "4rtofl";
-export const REPOS = ["Gasho.GPUI", "Gasho.Hub", "Gasho.Web"] as const;
-/** The workflow of main's macOS checks: the same file name in the three. */
+export const REPOS = ["Gasho.GPUI", "Gasho.Hub"] as const;
+/** The workflow of main's macOS checks: the same file name in both. */
 export const WORKFLOW = "macos.yml";
 /** The commit status a release leaves its own macOS check in (Gasho.Hub writes it in small letters). */
 const RELEASE_STATUS = /^macos \(release\)$/i;

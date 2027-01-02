@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Tells Discord when a macOS check of main, or of a commit in its release, fails in Gasho.GPUI, Gasho.Hub or Gasho.Web
+// Tells Discord when a macOS check of main, or of a commit in its release, fails in Gasho.GPUI or Gasho.Hub
 // (4rtofl/Gasho.Epic#1550). What is told, and how it is told once, is in watch.ts. .github/workflows/macos-main.yml runs it.
 //
 //   node scripts/macos/main.ts watch   reads GitHub, tells Discord, and keeps what was told in a comment. GH_TOKEN,
