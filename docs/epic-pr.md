@@ -19,7 +19,7 @@ SPDX-License-Identifier: MPL-2.0
 - bot は、sub PR の Assignee を Epic の PR の Assignee に足します（外しはしません）
 - ステータス `epic-acceptance` は、数に入る sub-issue がすべて、各リポジトリの main に入った PR で閉じると通ります。not planned で閉じた sub-issue は数えません。main に入った PR なしで閉じた sub-issue があると通りません。やめた作業は not planned で閉じます。`epic/` 以外のブランチの PR には、CI のあとに bot が success を付けます
 - sub-issue がそろうと、bot が Draft を外し、親で分かれます
-  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる。ただし、`.ael/` の下を変える開いた sub PR があるあいだは、下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」と同じに扱い、CODEOWNERS の人の Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）
+  - `bump:patch`：必須のチェック（`scripts` と `epic-acceptance`）が通ると、人が見ずにマージされる。ただし、`.ael/` の禁じる依存を緩めるか、緩めるかどうかを bot が判断できない開いた sub PR があるあいだは、下の「[承認の要る Epic の PR](#承認の要る-epic-の-prマージ前の-sub-pr)」と同じに扱い、CODEOWNERS の人の Approve を待つ（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)・[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)）
   - `bump:minor`・`bump:major`（`bump:*` の無い親も）：bot がラベル `review:human` を付け、[`.github/CODEOWNERS`](../.github/CODEOWNERS) の `*` の行の人にレビューを依頼し、その人の Approve でマージされる（[Epic の PR のレビュー](epic-review.md)）
 - どの親でも、[完了の条件と試験](#sub-pr-の完了の条件と試験)がそろうまで、`epic-acceptance` は通りません。`site` のある親では、[サイトの PR](#サイト記載内容の変更がある-epic-の-pr) がそろうまでも通りません。[スクリーンショット](#sub-pr-のスクリーンショット)は並べるだけで、止めません
 - bot（Gasho Epic の App）が読めない sub-issue があると、本文のチェックリストに件数が出て、`epic-acceptance` は通りません（ほかの sub-issue がそろったあとは failure になります）。App を入れていないリポジトリの sub-issue で起きます（[App を入れるリポジトリ](bots.md#gasho-epic-の-app-を用意する)）
@@ -51,7 +51,7 @@ GH_TOKEN=$(gh auth token) node scripts/epic/main.ts plan <親の番号>
 - Chusai が直せないときは、sub PR に Request changes が付きます。人の判断が要るとき（コメントの印は `chusai state=needs-human`）は、ブランチが変わるまで Claude を呼び直しません。Claude の呼び出しそのものが落ちたとき（上限・API のエラー・push の拒否など。印は `chusai state=failed`）は、次の回で呼び直します。同じ先頭・同じ種類の Request changes は 1 回だけで、人が取り下げても出し直しません。担当が直して push すると、Approve し直しになります。衝突が無くなると、Chusai が次に動いたときに、自分の Request changes だけを取り下げます（`chusai:skip` の付いた PR と Draft の PR でも）
 - 承認が外れたとき（中身が変わった、Request changes、`hold`）は、bot が sub PR の `epic-approved` を pending に戻します
 - sub PR を main に入れるトークン（`SUB_PR_TOKEN`）が作れない・書き込みが断られたときは、本文の「マージ」の節と `epic-acceptance` に、何を待っているかを出して待ちます
-- 承認の要らない Epic（`bump:patch`）は、sub PR が main に入ってから進めます。開いた sub PR が `.ael/` の下を変えるときだけは、承認の要る Epic と同じに、マージ前の sub PR を指して CODEOWNERS の人の Approve を待ちます（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot は、`bump:patch` の親の開いた sub PR の変えたファイルを、動くたびに読みます。承認で `epic-approved` を success にし、承認が外れると pending に戻すのは、`.ael/` を変える sub PR だけです。同じ親のほかの sub PR は、sub PR の bot がすぐ success を付け、チェックが通ると main に入ります。`.ael/` を変える sub PR がすべて main に入ると、親は `bump:patch` の扱いに戻り、マージされます
+- 承認の要らない Epic（`bump:patch`）は、sub PR が main に入ってから進めます。開いた sub PR が `.ael/` の禁じる依存を緩めるか、緩めるかどうかを bot が判断できないときだけは、承認の要る Epic と同じに、マージ前の sub PR を指して CODEOWNERS の人の Approve を待ちます（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)・[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)。何が緩める変更かは、[CONTRIBUTING.md の「AEL」](../CONTRIBUTING.md#aelael)）。bot は、`bump:patch` の親の開いた sub PR の変えたファイルを、動くたびに読み、`.ael/` を変えるものは、変更の前と後の `.ael/` を比べます。待つ sub PR とわけは、Epic の PR の本文の最初の段落に出ます。承認で `epic-approved` を success にし、承認が外れると pending に戻すのは、その待つ sub PR だけです。同じ親のほかの sub PR は、sub PR の bot がすぐ success を付け、チェックが通ると main に入ります。待つ sub PR がすべて main に入ると、親は `bump:patch` の扱いに戻り、マージされます
 
 ## sub PR のスクリーンショット
 
@@ -73,7 +73,7 @@ Epic の PR には、sub PR の本文のスクリーンショットを並べま�
 - 置くのは `scripts/shots/push.ts` です。Gasho.Epic の作業ツリーは要らず、main の `scripts/` と Node 24 と、Gasho.Epic に push できるトークン（`GH_TOKEN`、無ければ `gh auth token`）があればよいです
 
 ```sh
-node scripts/shots/push.ts --repo Gasho.Web --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png=画面を許すダイアログ
+node scripts/shots/push.ts --repo Gasho.GPUI --pr 271 shots/home.png=ホームの画面 shots/grant-dialog.png=画面を許すダイアログ
 ```
 
 - 引数は `<ファイル>[=<説明>]` です。説明は alt になります。標準出力に画像ごとに 1 行の Markdown が出るので、そのまま sub PR の本文に貼ります
@@ -112,9 +112,9 @@ Epic の PR は、sub PR の本文に、完了の条件と試験の対応がそ�
 
 ```sh
 git switch -c update-submodules
-git submodule update --remote Gasho.Hub Gasho.Web   # 更新するものだけを指定する
+git submodule update --remote Gasho.Hub Gasho.GPUI  # 更新するものだけを指定する
 git diff --submodule=log                            # 取りこむコミットを確かめる
-git commit -am "submodule を更新する: Gasho.Hub・Gasho.Web"
+git commit -am "submodule を更新する: Gasho.Hub・Gasho.GPUI"
 ```
 
 コミットの本文と PR には、更新した理由（親の Issue の番号）を書きます。main には直接 push せず、PR にします。

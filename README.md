@@ -14,17 +14,17 @@ Gasho のポリレポを submodule として 1 か所にまとめ、複数のリ
 |---|---|---|
 | `Gasho.Daemon` | [4rtofl/Gasho.Daemon](https://github.com/4rtofl/Gasho.Daemon) | Rust の gasho-daemon |
 | `Gasho.Hub` | [4rtofl/Gasho.Hub](https://github.com/4rtofl/Gasho.Hub) | gasho-hub（Gasho サーバー）と protocol |
-| `Gasho.Web` | [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) | 画面、プラグインの SDK、E2E |
 | `Gasho.Mobile` | [4rtofl/Gasho.Mobile](https://github.com/4rtofl/Gasho.Mobile) | Kotlin Multiplatform の iOS・Android アプリ |
 | `Gasho.GPUI` | [4rtofl/Gasho.GPUI](https://github.com/4rtofl/Gasho.GPUI) | GPUI のネイティブアプリ |
 | `Gasho.Plugins` | [4rtofl/Gasho.Plugins](https://github.com/4rtofl/Gasho.Plugins) | Gasho のプラグイン |
 | `Gasho.Senju` | [4rtofl/Gasho.Senju](https://github.com/4rtofl/Gasho.Senju) | GUI の機械に常駐する gasho-senju（画面を撮り、入力を送る） |
 | `Gasho.Installer` | [4rtofl/Gasho.Installer](https://github.com/4rtofl/Gasho.Installer) | GUI のインストーラー |
 | `Gasho.iOS` | [4rtofl/Gasho.iOS](https://github.com/4rtofl/Gasho.iOS) | iOS のアプリ（Gasho.GPUI のアプリを wasm32 に組み、WKWebView で表示する） |
+| `Gasho.Android` | [4rtofl/Gasho.Android](https://github.com/4rtofl/Gasho.Android) | Android のアプリ（Gasho.GPUI のアプリの画面を、gpui-mobile の上で動かす） |
 
 旧モノレポは [4rtofl/Gasho.Legacy](https://github.com/4rtofl/Gasho.Legacy) に名前を変えました。アーカイブするので入れていません。構成の経緯は [#2](https://github.com/4rtofl/Gasho.Epic/issues/2) にあります。
 
-Gasho.Web は撤退します（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)）。撤退の案内を出す版が最後の版で、新しい機能を足しません。画面の作業は Gasho.GPUI で行います（[Gasho.Web には機能を足さない](CONTRIBUTING.md#gashoweb-には機能を足さない)）。
+ブラウザーの画面の [4rtofl/Gasho.Web](https://github.com/4rtofl/Gasho.Web) は撤退し、記録用になったので入れていません（[#1020](https://github.com/4rtofl/Gasho.Epic/issues/1020)・[#1021](https://github.com/4rtofl/Gasho.Epic/issues/1021)）。画面の作業は Gasho.GPUI で行います。公開済みのリリースと `https://gasho.4rtofl.org/web/` の配信は、公開済みの gasho-hub 1.2.0〜1.128.0 が更新のときに読むので、残しています。
 
 ## 取ってくる
 
@@ -36,13 +36,13 @@ clone 済みなら、`git submodule update --init` で、このリポジトリ�
 
 ## 貢献する
 
-Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。9 つのリポジトリに共通の決まりの元は、そのファイル 1 つです。bot の動きと入れ方は、下の `docs/` にあります。
+Issue の立て方、担当の付け方、ブランチと PR の書き方、レビューとマージの流れ、リリースの出方、各リポジトリの必須のチェックは、[CONTRIBUTING.md](CONTRIBUTING.md) にあります。10 のリポジトリに共通の決まりの元は、そのファイル 1 つです。bot の動きと入れ方は、下の `docs/` にあります。
 
 bot の動きを変えたときは、`docs/` と CONTRIBUTING.md も同じ Epic の中で直します（[この決まりを変えるとき](CONTRIBUTING.md#この決まりを変えるとき)）。
 
 ### 承認の要る Epic の sub PR（`epic-approved`）
 
-親の Issue が `bump:minor`・`bump:major` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の下を変える sub PR は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
+親の Issue が `bump:minor`・`bump:major` の Epic（承認の要る Epic）の sub PR と、親の `bump:*` によらず `.ael/` の禁じる依存を緩める sub PR（緩めるかどうかを bot が判断できないものも）は、その Epic の PR が承認されるまで、各リポジトリの main に入りません（[#1202](https://github.com/4rtofl/Gasho.Epic/issues/1202)・[#2052](https://github.com/4rtofl/Gasho.Epic/issues/2052)）。bot が sub PR にステータス `epic-approved` を pending で付け、Epic の PR が今の中身で承認されると success にします。決まりの細部は、[sub PR の自動マージ](docs/sub-pr-auto-merge.md#承認の要る-epic-の-sub-prepic-approved)にあります。
 
 ### Gasho（Stable）の切り出しと直し
 

@@ -8,9 +8,6 @@
 [submodule "Gasho.Hub"]
 	path = Gasho.Hub
 	url = https://github.com/4rtofl/Gasho.Hub.git
-[submodule "Gasho.Web"]
-	path = Gasho.Web
-	url = https://github.com/4rtofl/Gasho.Web.git
 [submodule "Gasho.Mobile"]
 	path = Gasho.Mobile
 	url = https://github.com/4rtofl/Gasho.Mobile.git
@@ -29,3 +26,6 @@
 [submodule "Gasho.iOS"]
 	path = Gasho.iOS
 	url = https://github.com/4rtofl/Gasho.iOS.git
+[submodule "Gasho.Android"]
+	path = Gasho.Android
+	url = https://github.com/4rtofl/Gasho.Android.git

@@ -14,7 +14,7 @@ const OLD_EPIC = "d".repeat(40);
 // the series went up with no change, #291); c3 has 1.44.0 as a pre-release. The Epic commit EPIC points every
 // submodule at c2, OLD_EPIC at c1; both are on main.
 const history = ["c1", "c2", "c3", "c4"];
-const prefixes: Record<string, string> = { "4rtofl/Gasho.Daemon": "daemon-v", "4rtofl/Gasho.Hub": "hub-v", "4rtofl/Gasho.Web": "web-v" };
+const prefixes: Record<string, string> = { "4rtofl/Gasho.Daemon": "daemon-v", "4rtofl/Gasho.Hub": "hub-v" };
 const rel = (tag: string, commit: string | undefined, over: Partial<Release> = {}): Release => ({ tag, commit, draft: false, prerelease: false, ...over });
 
 function source(over: { releases?: (prefix: string) => Release[]; gitlink?: (commit: string, path: string) => string | undefined } = {}): Source & { calls: string[] } {
@@ -99,7 +99,7 @@ describe("check", () => {
   });
   it("passes either version when two are released on the same commit (#291)", async () => {
     assert.deepEqual(await check(all(EPIC, "1.43.0"), source()), []);
-    assert.deepEqual(await check(stable({ daemon: "1.43.0", web: "1.43.0" }), source()), []);
+    assert.deepEqual(await check(stable({ daemon: "1.43.0" }), source()), []);
     assert.deepEqual(await check(all(OLD_EPIC, "1.40.0"), source()), []);
   });
   it("passes a version released on the same commit after the Epic commit, and the one before when the gitlink has no tag yet", async () => {
@@ -114,21 +114,19 @@ describe("check", () => {
     assert.deepEqual(await check(stable(), src), [
       "daemon 1.42.0：4rtofl/Gasho.Daemon に daemon-v1.42.0 のタグが無い",
       "hub 1.42.0：4rtofl/Gasho.Hub に hub-v1.42.0 のタグが無い",
-      "web 1.42.0：4rtofl/Gasho.Web に web-v1.42.0 のタグが無い",
     ]);
   });
   it("fails a pre-release and a draft", async () => {
     assert.deepEqual(await check(stable({ daemon: "1.44.0" }), source()), ["daemon 1.44.0：daemon-v1.44.0 のリリースが pre-release"]);
-    const drafts = source({ releases: (p) => (p === "web-v" ? [rel("web-v1.42.0", "c2", { draft: true })] : []) });
+    const drafts = source({ releases: (p) => (p === "hub-v" ? [rel("hub-v1.42.0", "c2", { draft: true })] : []) });
     assert.deepEqual(await check(stable(), drafts), [
       "daemon 1.42.0：4rtofl/Gasho.Daemon に daemon-v1.42.0 のリリースが無い",
-      "hub 1.42.0：4rtofl/Gasho.Hub に hub-v1.42.0 のリリースが無い",
-      "web 1.42.0：web-v1.42.0 のリリースが下書き",
+      "hub 1.42.0：hub-v1.42.0 のリリースが下書き",
     ]);
   });
   it("fails a version of older code than the one out at the Epic commit, naming the versions of the right commit", async () => {
-    assert.deepEqual(await check(stable({ web: "1.41.0" }), source()), [
-      "web 1.41.0：web-v1.41.0 のコミット c1 が、epic の時点（Gasho.Web の gitlink c2）で出ていた一番新しいリリースのコミット c2（版 1.43.0・1.42.0）と違う",
+    assert.deepEqual(await check(stable({ hub: "1.41.0" }), source()), [
+      "hub 1.41.0：hub-v1.41.0 のコミット c1 が、epic の時点（Gasho.Hub の gitlink c2）で出ていた一番新しいリリースのコミット c2（版 1.43.0・1.42.0）と違う",
     ]);
   });
   it("fails a version of newer code than the Epic commit", async () => {
@@ -137,7 +135,7 @@ describe("check", () => {
   });
   it("fails when nothing was out at the Epic commit", async () => {
     const r = await check(stable(), source({ releases: (p) => [rel(`${p}1.42.0`, "c4")] }));
-    assert.equal(r.length, 3);
+    assert.equal(r.length, 2);
     assert.match(r[0], /^daemon 1\.42\.0：daemon-v1\.42\.0 のコミット c4 が、epic の時点（Gasho\.Daemon の gitlink c2）で出ていた一番新しいリリースのコミットが無い/);
   });
   it("fails a commit not on main, and one Gasho.Epic has not got", async () => {
@@ -145,8 +143,18 @@ describe("check", () => {
     assert.deepEqual(await check(stable({ epic: "0".repeat(40) }), source()), [`epic ${"0".repeat(40)} が 4rtofl/Gasho.Epic に無い`]);
   });
   it("fails an Epic commit without the submodule", async () => {
-    const r = await check(stable(), source({ gitlink: (_, path) => (path === "Gasho.Web" ? undefined : "c2") }));
-    assert.deepEqual(r, [`web：epic ${EPIC} に submodule Gasho.Web が無い`]);
+    const r = await check(stable(), source({ gitlink: (_, path) => (path === "Gasho.Hub" ? undefined : "c2") }));
+    assert.deepEqual(r, [`hub：epic ${EPIC} に submodule Gasho.Hub が無い`]);
+  });
+  // The Worker of gasho.4rtofl.org/web/ still reads web, and answers 502 without it; its repository is archived, and is
+  // not read (#1743).
+  it("asks web for the shape of a version only, whatever it is", async () => {
+    const src = source();
+    const read: string[] = [];
+    const spy: Source = { ...src, releases: (repo) => (read.push(repo), src.releases(repo)) };
+    assert.deepEqual(await check(stable({ web: "9.99.9" }), spy), []);
+    assert.deepEqual(read, ["4rtofl/Gasho.Daemon", "4rtofl/Gasho.Hub"]);
+    assert.deepEqual(parse(JSON.stringify(stable({ web: "1.42" }))), { errors: ["web が x.y.z の版でない"] });
   });
   it("compares each commit once, newest release first, and stops at the first in the history", async () => {
     const src = source({ gitlink: () => "c1" });

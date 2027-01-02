@@ -59,13 +59,14 @@ describe("the documents (#1173)", () => {
 });
 
 describe("stable.json (#1173, #1452)", () => {
-  it("keeps daemon, hub and web for the install Workers only, until #1020", () => {
+  it("keeps daemon, hub and web for the install Workers only, and says that web stays for the Worker of gasho-web (#1743)", () => {
     const keys = Object.keys(JSON.parse(read("stable.json"))).filter((k) => k !== "gpui").sort();
     assert.deepEqual(keys, ["daemon", "epic", "hub", "web"]);
     for (const file of ["docs/release.md", "CONTRIBUTING.md"]) {
       const text = read(file);
       assert.match(text, /`stable\.json` の `daemon`・`hub`・`web` は、install Worker のためだけに残/, file);
-      assert.match(text, /#1020/, file);
+      assert.match(text, /`web` は[^\n]*`\/web\/stable\/latest\.json`[^\n]*502/, file);
+      assert.doesNotMatch(text, /#1020[^\n]{0,80}で消します/, file);
     }
     for (const file of ["scripts/stable/check.ts", "scripts/stable/main.ts"]) {
       assert.match(read(file), /install Workers? only/, file);

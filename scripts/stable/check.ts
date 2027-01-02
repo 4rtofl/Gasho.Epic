@@ -2,14 +2,18 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// What stable.json must be (#265): the shape, a commit of Gasho.Epic's main, for each of daemon, hub and web a release of
+// What stable.json must be (#265): the shape, a commit of Gasho.Epic's main, for each of daemon and hub a release of
 // what was out at that commit, and for gpui, if it is there, a published Stable release (#1452).
 //
-// Since #1016, gasho-hub and gasho-daemon (and gasho-web) have one version, always the newest, and Stable and Canary
-// differ in the apps only. stable.json's daemon, hub and web stay for the install Workers only (/web/stable/
-// of 4rtofl/Gasho.Web reads them, and so do /hub/stable/ and /daemon/stable/ until the Workers of #1017 are deployed; they
-// answer 502 without them), until #1020 takes them out.
-// Nobody raises them any more; the check keeps them pointing at real releases.
+// Since #1016, gasho-hub and gasho-daemon have one version, always the newest, and Stable and Canary differ in the apps
+// only. stable.json's daemon, hub and web stay for the install Workers only: /hub/stable/ and /daemon/stable/ read theirs
+// until the Workers of #1017 are deployed, and answer 502 without them. Nobody raises them any more; the check keeps daemon
+// and hub pointing at real releases.
+//
+// gasho-web is retired, and its repository is only a record (#1020, #1021), but its releases and its Worker stay, for the
+// gasho-hub out there (1.2.0 to 1.128.0) that reads /web/ in an update. /web/stable/latest.json of that Worker still reads
+// web here, and answers 502 without it, so web stays as it is. Only its shape is checked: nothing is released there any
+// more, and the submodule its releases were compared with is gone (#1743).
 //
 // gpui is the version of Gasho (Stable), the app: 4rtofl/Gasho.GPUI releases it as gpui-stable-v<version>, cut from a
 // Canary version or fixed on its branch stable (#1017), and its install Worker's /gpui/stable/latest.json reads the
@@ -28,6 +32,7 @@ export interface Stable {
   epic: string;
   daemon: string;
   hub: string;
+  /** Read by the Worker of gasho.4rtofl.org/web/ only (above). */
   web: string;
   /** The version of Gasho (Stable), the app; not there until the first one is cut. */
   gpui?: string;
@@ -41,7 +46,7 @@ interface Released {
 }
 
 export interface App extends Released {
-  key: "daemon" | "hub" | "web";
+  key: "daemon" | "hub";
   /** The submodule's path in Gasho.Epic. */
   path: string;
 }
@@ -51,7 +56,6 @@ export const EPIC_REPO = "4rtofl/Gasho.Epic";
 export const APPS: readonly App[] = [
   { key: "daemon", repo: "4rtofl/Gasho.Daemon", path: "Gasho.Daemon", prefix: "daemon-v" },
   { key: "hub", repo: "4rtofl/Gasho.Hub", path: "Gasho.Hub", prefix: "hub-v" },
-  { key: "web", repo: "4rtofl/Gasho.Web", path: "Gasho.Web", prefix: "web-v" },
 ];
 
 export const GPUI: Released & { key: "gpui" } = { key: "gpui", repo: "4rtofl/Gasho.GPUI", prefix: "gpui-stable-v" };
@@ -76,7 +80,9 @@ export interface Source {
 
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const KEYS = ["epic", ...APPS.map((a) => a.key), GPUI.key];
+/** The keys that hold a version and are always there: the apps', and web, whose shape alone is checked. */
+const VERSIONS = [...APPS.map((a) => a.key), "web"] as const;
+const KEYS = ["epic", ...VERSIONS, GPUI.key];
 
 /** Reads stable.json's text; errors say what is wrong with it. */
 export function parse(text: string): { stable: Stable } | { errors: string[] } {
@@ -91,7 +97,7 @@ export function parse(text: string): { stable: Stable } | { errors: string[] } {
   const errors: string[] = [];
   for (const k of Object.keys(o)) if (!KEYS.includes(k)) errors.push(`知らないキー ${k}`);
   if (typeof o.epic !== "string" || !SHA.test(o.epic)) errors.push("epic が 40 桁のコミット（小文字の 16 進）でない");
-  for (const { key } of GPUI.key in o ? [...APPS, GPUI] : APPS) {
+  for (const key of GPUI.key in o ? [...VERSIONS, GPUI.key] : VERSIONS) {
     const v = o[key];
     if (typeof v !== "string" || !VERSION.test(v)) errors.push(`${key} が x.y.z の版でない`);
   }
@@ -163,7 +169,7 @@ export async function check(stable: Stable, src: Source, main = "main"): Promise
   return [...(await checkApps(stable, src, main)), ...gpui];
 }
 
-/** What is wrong with epic, and with daemon, hub and web as of it. */
+/** What is wrong with epic, and with daemon and hub as of it. */
 async function checkApps(stable: Stable, src: Source, main: string): Promise<string[]> {
   const errors: string[] = [];
   const onMain = await src.contains(EPIC_REPO, main, stable.epic);

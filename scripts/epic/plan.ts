@@ -28,7 +28,7 @@ export const MARKER = "<!-- gasho-epic-submodules -->";
 export const VERSIONS = "versions.json";
 
 export interface Versions {
-  /** The x.y that gasho-daemon, gasho-hub, gasho-web, Mobile, GPUI and gasho-senju release in. */
+  /** The x.y that gasho-daemon, gasho-hub, Mobile, GPUI and gasho-senju release in. */
   series: string;
   /** The Gasho.Epic issue that set the series: the releases name it. */
   issue: number;
@@ -46,12 +46,12 @@ export const versionsText = (v: Versions) => `${JSON.stringify({ series: v.serie
 /**
  * The apps whose releases tell whether a series came out: the repository and the prefix of its tags. Not GPUI, nor
  * Gasho.Senju (#822): its first release is <series>.0 whatever the others did, and counting it would let a bump:minor
- * raise the series before gasho-daemon put out <series>.0, skipping that version.
+ * raise the series before gasho-daemon put out <series>.0, skipping that version. Nor gasho-web, which is retired and
+ * releases no more (#1020, #1743).
  */
 export const APP_RELEASES = [
   { repo: "Gasho.Daemon", prefix: "daemon-v" },
   { repo: "Gasho.Hub", prefix: "hub-v" },
-  { repo: "Gasho.Web", prefix: "web-v" },
 ];
 
 /**
@@ -421,7 +421,8 @@ export interface PremergeText {
   /** Why the bot could not put `epic-approved` on the sub PRs (no token, or the App may not write it), when it could not. */
   blocked?: string;
   /**
-   * A parent that waits only because open sub PRs change `.ael/` (#1202): those sub PRs (owner/repo#number). Undefined
+   * A parent that waits only because open sub PRs loosen `.ael/`, or may (#1202, #2057): those sub PRs, each with why
+   * (owner/repo#number：why). Undefined
    * for a parent that waits by its labels.
    */
   ael?: string[];
@@ -488,7 +489,7 @@ export function prBody(
   const ael = premerge?.ael?.length ? premerge.ael : undefined;
   if (ael) {
     lines.push(
-      `#${parent.number} は ${bump ? `\`bump:${bump}\`` : "`bump:*` が無い Epic"} ですが、\`.ael/\` を変えた sub PR（${ael.join("・")}）があるので、承認の要る Epic と同じに扱います。その sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
+      `#${parent.number} は ${bump ? `\`bump:${bump}\`` : "`bump:*` が無い Epic"} ですが、\`.ael/\` の禁じる依存を緩めるか、緩めるかどうかを bot が判断できない sub PR（${ael.join("・")}）があるので、承認の要る Epic と同じに扱います。その sub PR は、この PR の承認まで各リポジトリの main に入りません（必須のチェック \`epic-approved\`）。それまで submodule はマージ前の sub PR の head を指し、承認のあと sub PR が main に入ると、そのマージのコミットに進めます。`,
       "",
       "## 受け入れの条件",
       "",
@@ -543,7 +544,7 @@ export function prBody(
   if (carry?.section) modules.push("", carry.section);
   if (series) {
     modules.push("", "## 版の系列", "");
-    modules.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub・gasho-web の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
+    modules.push(`\`${VERSIONS}\` の系列を ${series.from} から ${series.to} に上げます。マージすると、gasho-daemon・gasho-hub の次のリリースが ${series.to}.0 になります（変更の無いリポジトリも出します）。`);
   }
   if (shots?.notes) lines.push("", shots.notes);
   if (site) lines.push("", site.section);
@@ -551,16 +552,16 @@ export function prBody(
   if (premerge) {
     lines.push(
       "この PR は Draft で開き、sub-issue のすべてに、必須のチェック（`epic-approved` を除く）が通り、変更依頼（Request changes）の残っていない sub PR がそろうと、bot が Draft を外してレビューに進めます。Approve の前に、sub PR が Draft に戻るか変更依頼が付くと、この PR も Draft に戻し、直るとまたレビューを依頼します。同じリポジトリに sub PR が 2 つ以上あるときは積みます（後の sub PR の base を前の sub PR のブランチにする）。submodule は、いちばん上の sub PR の head を指します。",
-      `承認されると、bot が${ael ? " `.ael/` を変えた" : ""} sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
+      `承認されると、bot が${ael ? " `.ael/` を緩めうる" : ""} sub PR の \`epic-approved\` を通し、sub PR は自動マージで下から順に各リポジトリの main に入ります。すべて入ると、bot が submodule を main のマージのコミットに進め、\`${CONTEXT}\` が通ってマージします。submodule がマージ前の sub PR を指すあいだは、\`${CONTEXT}\` は通りません。`,
     );
     if (premerge.blocked) lines.push(`**承認済みですが、sub PR を main に入れられずに待っています**：${premerge.blocked}。直ると、bot が次に動いたとき（10 分ごとの見直しでも）に続けます。`);
   } else lines.push("この PR は Draft で開き、sub-issue がすべて main に入ると、bot が Draft を外します。");
   const asBump = bump ? `\`bump:${bump}\`` : "`bump:*` がまだ無い";
-  // A bump:patch parent that waits for its sub PRs that change `.ael/` (#1202)
+  // A bump:patch parent that waits for its sub PRs that may loosen `.ael/` (#1202)
   const aelOnly = !!ael && !needsApproval(bump);
   if (!needsApproval(bump) && !ael) lines.push(`\`bump:patch\` なので、Draft が外れたあと、必須のチェック（\`scripts\`・\`${CONTEXT}\`）が通ると自動でマージします。`);
   else {
-    const why = aelOnly ? "`.ael/` を変えた sub PR があるので" : `${asBump}${bump ? " な" : ""}ので`;
+    const why = aelOnly ? "`.ael/` を緩めうる sub PR があるので" : `${asBump}${bump ? " な" : ""}ので`;
     lines.push(
       `${why}、sub-issue がすべて${premerge ? "そろう" : " main に入る"}と、bot が CODEOWNERS にレビューを依頼します。\`${CONTEXT}\` は、今の中身に CODEOWNERS の Approve が付くまで通りません。自動マージは有効にしておくので、Approve が付くとマージします。`,
       premerge ? SAME_DIFF : SAME_CONTENT,
