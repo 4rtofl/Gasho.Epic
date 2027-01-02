@@ -29,7 +29,6 @@ on:
 
 permissions:
   contents: read
-  packages: read # Gasho.Plugins の npm ci が、GitHub Packages の @4rtofl/gasho-plugin-sdk を入れる
 
 # 同じ PR を同時に 2 つ直さない。動いているものは止めない（衝突を解いている途中かもしれない）
 concurrency:
@@ -45,9 +44,6 @@ jobs:
       # モデルと経路は chusai.yml と同じ（scripts/epic/workflow.test.ts が確かめる）
       model: claude-sonnet-5-6
       anthropic-base-url: https://si.sigw.4rtofl.org/anthropic
-      # Gasho.Plugins の chusai.yml と同じ
-      registry-url: ${{ inputs.repository == '4rtofl/Gasho.Plugins' && 'https://npm.pkg.github.com' || '' }}
-      registry-scope: ${{ inputs.repository == '4rtofl/Gasho.Plugins' && '@4rtofl' || '' }}
     secrets:
       anthropic-api-key: ${{ secrets.CHUSAI_ANTHROPIC_API_KEY }}
       app-id: ${{ secrets.CHUSAI_APP_ID }}
