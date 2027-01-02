@@ -71,7 +71,7 @@
 // alone pushed to the sub PRs that changed since the approval was counted, it still counts, and a comment on the pull
 // request lists the commits (solved.ts, #1939). Approved,
 // the bot puts `epic-approved` on the sub PRs as success with the Gasho Triage App's token (SUB_PR_TOKEN;
-// scripts/sub-pr's approveSubPr turns on their auto-merge), and their merges take them into main, from the bottom of each
+// scripts/sub-pr's approveSubPr turns on their auto-merge, or first takes main into one whose checks are old, #2241), and their merges take them into main, from the bottom of each
 // stack up; then the submodules point at the merge commits, as above, and `epic-acceptance`
 // passes. It never passes while a submodule points at a sub PR's head. Not approved any more, the sub PRs' success goes
 // back to pending. While approved with what it holds now (and not held), the body keeps when the bot first saw it so and
@@ -133,7 +133,7 @@ import {
   type DiffState,
   type HeldPull,
 } from "./content.ts";
-import { SOLVED_MARKER, approvedHeadsComment, chusaiPushes, parseApprovedHeads, solvedComment, solvedOf, type Activity, type ApprovedHead, type ApprovedHeads, type Pushes } from "./solved.ts";
+import { SOLVED_MARKER, approvedHeadsComment, countedPushes, parseApprovedHeads, solvedComment, solvedOf, type Activity, type ApprovedHead, type ApprovedHeads, type Pushes } from "./solved.ts";
 import {
   EPIC_APPROVED,
   brokenOf,
@@ -911,13 +911,13 @@ async function diffsOf(pulls: HeldPull[], last: DiffState | undefined): Promise<
 // ---- What Chusai solved since the approval (#1939; solved.ts) ----
 
 /**
- * The pushes to a sub PR's branch from the head approved to the head now, when all are Chusai's: the last 100 changes of
+ * The pushes to a sub PR's branch from the head approved to the head now, when all are Chusai's or the sub PR bot's: the last 100 changes of
  * the branch, which GitHub lists after it is deleted too. A list that cannot be read counts for nothing.
  */
 async function pushesOf(p: ApprovedHead, to: string): Promise<Pushes> {
-  const got = p.ref === "" ? { why: "Approve のときのブランチがわからない" } : await activityOf(p.repo, p.ref).then((list) => (Array.isArray(list) ? chusaiPushes(list, p.head, to) : list));
+  const got = p.ref === "" ? { why: "Approve のときのブランチがわからない" } : await activityOf(p.repo, p.ref).then((list) => (Array.isArray(list) ? countedPushes(list, p.head, to) : list));
   const name = `${OWNER}/${p.repo}#${p.number}`;
-  console.log("commits" in got ? `${name}: Chusai alone pushed since the approval (${got.commits.map((c) => c.slice(0, 7)).join(" ")})` : `${name}: the approval does not count for its new diff: ${got.why}`);
+  console.log("commits" in got ? `${name}: nobody but Chusai and the sub PR bot pushed since the approval (${got.commits.map((c) => c.slice(0, 7)).join(" ")})` : `${name}: the approval does not count for its new diff: ${got.why}`);
   return got;
 }
 
@@ -976,7 +976,7 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
     console.log(`#${pr.number}: ${why}`);
     return why;
   }
-  let blocked: string | undefined;
+  const blocked: string[] = [];
   for (const { p, to } of todo) {
     const repo = `${OWNER}/${p.repo}`;
     if (dryRun) {
@@ -984,7 +984,11 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
       continue;
     }
     try {
-      if (to === "success") console.log(await approveSubPr(api!, repo, p.number, p.head, epic));
+      if (to === "success") {
+        const r = await approveSubPr(api!, repo, p.number, p.head, epic);
+        console.log(r.line);
+        if (r.blocked) blocked.push(r.blocked);
+      }
       else {
         await setEpicApproved(api!, repo, p.head, "pending", waitDescription([epic]), pr.html_url);
         console.log(`${EPIC_APPROVED} of ${repo}#${p.number} at ${p.head.slice(0, 7)} back to pending: #${pr.number} is not approved with what it holds now`);
@@ -994,10 +998,10 @@ async function releaseSubPulls(parent: number, pr: Pull, pre: Premerge, approved
       if (isRateLimited(e) || !isStatus(e, 403, 404, 422)) throw e;
       const why = `${repo}#${p.number} の \`${EPIC_APPROVED}\` を書けなかった（${e instanceof Error ? e.message.slice(0, 120) : e}）。Gasho Triage の App の Commit statuses の権限を確かめる`;
       console.log(`::warning::#${pr.number}: ${why}`);
-      blocked ??= why;
+      blocked.push(why);
     }
   }
-  return blocked;
+  return blocked.length > 0 ? blocked.join("。") : undefined;
 }
 
 // ---- Chusai on the sub PRs, before and after the approval (#1938; chusai.ts) ----

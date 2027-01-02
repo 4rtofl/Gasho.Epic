@@ -34,7 +34,7 @@ if (process.argv[2] === "plan") {
   const [repo, n] = [process.argv[3], Number(process.argv[4])];
   if (!repo?.includes("/") || !Number.isInteger(n)) throw new Error("usage: plan owner/name number");
   const d = await decide(clients(true), repo, n);
-  console.log(JSON.stringify({ closing: d.closing, files: d.files, gate: d.gate, epicPulls: d.pulls, status: { now: d.now, ...d.status }, verdict: d.verdict, step: d.step }, null, 2));
+  console.log(JSON.stringify({ closing: d.closing, files: d.files, gate: d.gate, epicPulls: d.pulls, status: { now: d.now, ...d.status }, verdict: d.verdict, step: d.step, oldChecks: d.old }, null, 2));
 } else {
   const repo = env("GITHUB_REPOSITORY");
   const number = Number(env("SUB_PR"));

@@ -30,7 +30,7 @@
 #   - 中身は、main に入った sub PR と、それぞれのマージのコミットの組（#745。scripts/epic/content.ts）。bot は、置いた head
 #     ごとに中身のキーを PR の本文（隠しコメント）に残す。main が進んで PR を作り直しても、Approve したコミットのキーが今の
 #     キーと同じなら、その Approve を数える。キーが変わったら Approve し直す。ただし、Approve のあとに sub PR へ push した
-#     のが Chusai だけなら、数え続ける（#1939。scripts/epic/solved.ts）。Changes requested は、その人が Approve し直すまで残る
+#     のが Chusai と、main を取り込む sub PR の bot だけなら、数え続ける（#1939・#2241。scripts/epic/solved.ts）。Changes requested は、その人が Approve し直すまで残る
 # - 承認が要るかは、親の `bump:*` だけで決まる（#1741。scripts/lib/epic-approval.ts）。それより前の決まりが開いている PR に
 #   残したラベルと依頼は、bot が次に見たときに片付ける（scripts/epic/former.ts）
 # - main に入った sub PR の本文を読み、PR の本文の「スクリーンショット」に sub PR ごとの画像を並べる（#809・#811。中身は

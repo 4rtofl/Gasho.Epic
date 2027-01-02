@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { approvedComment, parseApprovedState } from "./approved.ts";
-import { CHUSAI_LOGIN, parseApprovedHeads, type Activity } from "./solved.ts";
+import { CHUSAI_LOGIN, TRIAGE_LOGIN, parseApprovedHeads, type Activity } from "./solved.ts";
 import { ABSORBED_STEP, MAIN_STEP } from "./dropped.ts";
 import { contentComment, contentKeyOf, diffKey, parseContentKeys, reviewKey } from "./content.ts";
 import { CHUSAI_SKIP_LABEL, HOLD_LABEL, MARKER, commitMessage } from "./plan.ts";
@@ -1566,6 +1566,12 @@ describe("main.ts", () => {
   const patchUiux = (approved: { state: string; description: string }, o: Partial<Parameters<typeof fake>[0]> = {}) =>
     fake({ parents: [issue(73, ["bump:patch", "ui-ux"], 1)], subs: [hubOpen([openPull(6, H)])], pull: { draft: true, labels: [{ name: "review:ui-ux" }], requested_reviewers: [], body: formerBody("yu1sh") }, files: SMALL, premerge: { heads: heads([{ number: 6, head: H, approved }]) }, ...o });
   const WAITING = { state: "PENDING", description: "Epic の PR #9 の承認を待つ" };
+  /** What the sub PR bot reads of a head's checks before it merges (#2241): `ci`, begun so many hours ago, main having moved an hour ago. */
+  const checkAges = (hours = 0) => {
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const nodes = [{ __typename: "CheckRun", name: "ci", checkSuite: { createdAt: ago(hours) } }];
+    return { body: { data: { repository: { defaultBranchRef: { target: { committedDate: ago(1) } }, object: { statusCheckRollup: { contexts: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } } } } };
+  };
   /** Answers what the sub PR bot (scripts/sub-pr/run.ts) asks of Gasho.Hub#6 with the Triage token, and the rest as gh does. */
   const withSubPr = (gh: ReturnType<typeof fake>, labels: string[], did: string[], changedFiles = 1): Route => (req, path, body) => {
     if (!req.headers.authorization?.includes("triage")) return gh.route(req, path, body);
@@ -1573,8 +1579,9 @@ describe("main.ts", () => {
     if (path === "/graphql") {
       const q: string = JSON.parse(body).query;
       if (q.includes("enablePullRequestAutoMerge")) return did.push("enable"), { body: { data: {} } };
+      if (q.includes("CheckAges")) return checkAges();
       const parent = { number: 73, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: labels.map((name) => ({ name })) } };
-      return { body: { data: { repository: { nameWithOwner: REPO, defaultBranchRef: { name: "main" }, pullRequest: { id: "PR_6", number: 6, state: "OPEN", isDraft: false, baseRefName: "main", headRefOid: H, changedFiles, body: null, headRepository: { nameWithOwner: REPO }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 5, repository: { nameWithOwner: REPO }, parent }] } } } } } };
+      return { body: { data: { repository: { nameWithOwner: REPO, defaultBranchRef: { name: "main" }, pullRequest: { id: "PR_6", number: 6, state: "OPEN", isDraft: false, baseRefName: "main", headRefName: "feat/6", headRefOid: H, changedFiles, body: null, headRepository: { nameWithOwner: REPO }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 5, repository: { nameWithOwner: REPO }, parent }] } } } } } };
     }
     if (path === `/repos/${REPO}/commits/${H}/status`) return { body: { statuses: [{ context: "epic-approved", state: "pending", description: WAITING.description }] } };
     if (path === `/repos/${REPO}/statuses/${H}`) return did.push(`status ${JSON.parse(body).state}`), { body: {} };
@@ -1628,7 +1635,7 @@ describe("main.ts", () => {
   // ---- The approvals of a parent whose sub PRs are stacked, run after run (#1780, #1781) ----
 
   /** A sub PR of Gasho.Hub in the stack below: its files are what counts of it (content.ts diffKey). */
-  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; changes?: boolean; stuck?: "failed" | "needs-human"; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string };
+  type StackPull = { issue: number; head: string; base: string; ci: string; line: string; under?: string; merged?: string; approved?: string; big?: { sha?: string }; draft?: boolean; changes?: boolean; stuck?: "failed" | "needs-human"; conflict?: boolean; conflictUnknown?: boolean; skipBy?: string; /** How many hours ago its checks began (#2241): just now by default. */ checked?: number };
   /**
    * Gasho.Epic with #73 (bump:minor) and its stack in Gasho.Hub (#6, #7 on it, #8 on top), whose state stays from one run
    * to the next: main, the commits and the head of epic/73, the pull request's body, the reviews, and the sub PRs'
@@ -1652,6 +1659,9 @@ describe("main.ts", () => {
       /** How the workflow that calls Chusai answers, and what it was asked (#1938). */
       dispatch: { status: 204 } as Reply,
       calls: [] as unknown[],
+      /** The sub PRs the bot took main into (#2241), and GitHub's answer instead when it refuses. */
+      taken: [] as number[],
+      takeInFails: undefined as Reply | undefined,
       /** The sub PRs with chusai:skip on. */
       skipped: () => Object.entries(w.pulls).filter(([, p]) => !p.merged && p.skipBy).map(([n]) => Number(n)),
       /** The Epic pull request is a draft, its labels, and whom the bot asked for a review and has no answer of (#1936). */
@@ -1687,7 +1697,7 @@ describe("main.ts", () => {
       push(number: number, line?: string, by = "yu1sh") {
         const p = w.pulls[number];
         (w.activity[`feat/${number}`] ??= []).unshift({ before: p.head, after: sha(`${p.head} pushed`), activity_type: "push", actor: { login: by } });
-        Object.assign(p, { head: sha(`${p.head} pushed`), ci: "PENDING", approved: undefined, under: undefined, line: line ?? p.line });
+        Object.assign(p, { head: sha(`${p.head} pushed`), ci: "PENDING", checked: 0, approved: undefined, under: undefined, line: line ?? p.line });
       },
       pass: () => void Object.values(w.pulls).forEach((p) => (p.ci = "SUCCESS")),
       /**
@@ -1739,6 +1749,15 @@ describe("main.ts", () => {
             w.calls.push(json);
             return w.dispatch;
           }
+          if (path === `${HUB_REPO}/merges`) {
+            assert.match(req.headers.authorization ?? "", /triage/, "the App whose pushes run the workflows");
+            if (w.takeInFails) return w.takeInFails;
+            const n = Number(json.base.replace("feat/", ""));
+            assert.equal(json.head, "main");
+            w.taken.push(n);
+            w.push(n, undefined, TRIAGE_LOGIN);
+            return { status: 201, body: { sha: w.pulls[n].head } };
+          }
           const files = /\/pulls\/(\d+)\/files/.exec(path);
           if (files) return { body: w.files(Number(files[1])) };
           if (path.startsWith(`${HUB_REPO}/rules/branches/feat`)) return { body: [] };
@@ -1760,10 +1779,11 @@ describe("main.ts", () => {
           if (path === `${EPIC}/dispatches`) return { body: {} };
           if (req.headers.authorization?.includes("triage") && path === "/graphql") {
             if (json.query.trim().startsWith("mutation")) return { body: { data: {} } };
+            if (json.query.includes("CheckAges")) return checkAges(all.find((p) => p.head === json.variables.oid)!.checked);
             const p = all.find((p) => p.number === json.variables.number)!;
             const nameWithOwner = "4rtofl/Gasho.Hub";
             const parent = { number: 73, repository: { nameWithOwner: "4rtofl/Gasho.Epic" }, labels: { nodes: w.labels.map((name) => ({ name })) } };
-            return { body: { data: { repository: { nameWithOwner, defaultBranchRef: { name: "main" }, pullRequest: { id: `PR_${p.number}`, number: p.number, state: "OPEN", isDraft: false, baseRefName: p.base, headRefOid: p.head, changedFiles: 1, body: null, headRepository: { nameWithOwner }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: p.issue, repository: { nameWithOwner }, parent }] } } } } } };
+            return { body: { data: { repository: { nameWithOwner, defaultBranchRef: { name: "main" }, pullRequest: { id: `PR_${p.number}`, number: p.number, state: "OPEN", isDraft: false, baseRefName: p.base, headRefName: `feat/${p.number}`, headRefOid: p.head, changedFiles: 1, body: null, headRepository: { nameWithOwner }, labels: { nodes: [] }, autoMergeRequest: null, closingIssuesReferences: { totalCount: 1, nodes: [{ number: p.issue, repository: { nameWithOwner }, parent }] } } } } } };
           }
           const merged = all.find((p) => p.merged && path === `${HUB_REPO}/commits/${p.merged}`);
           if (merged) return { body: { files: w.files(merged.number) } };
@@ -2676,6 +2696,118 @@ describe("main.ts", () => {
     w.activityFails = undefined;
     assert.match((await w.step()).status!.description, /^承認済み。/);
     assert.deepEqual(w.free(), [6, 7, 8]);
+  });
+
+  // ---- Checks that began 6 hours ago or more, main having moved since (#2239, #2241) ----
+
+  /** The stack with the checks of 7 hours ago, its first run done: 4rna-y is asked, and has not approved yet. */
+  async function oldStack() {
+    const w = stack();
+    for (const p of Object.values(w.pulls)) p.checked = 7;
+    await w.step();
+    return w;
+  }
+
+  it("conditions 1, 4 and 5: once approved, and not before, takes main into the sub PR on main, lets it go at the new head, and the approval stands (#2241)", async () => {
+    const w = await oldStack();
+    await w.step();
+    assert.deepEqual(w.taken, [], "nothing while it waits for the approval");
+    const old = w.pulls[6].head;
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.taken, [6], "not those stacked on it");
+    assert.notEqual(w.pulls[6].head, old);
+    assert.ok(!w.free().includes(6), "neither the old head nor the new one is let go");
+    const waits = await w.step();
+    assert.match(waits.status!.description, /^承認済み。.*Gasho\.Hub#6.*必須のチェックを待っている/);
+    w.pass();
+    const r = await w.step();
+    assert.match(r.status!.description, /^承認済み。/);
+    assert.equal(r.asked4rna, false);
+    assert.equal(w.reviews.length, 1, "approved once");
+    assert.deepEqual(w.free(), [6, 7, 8]);
+    assert.deepEqual(w.taken, [6], "once");
+    assert.deepEqual(botComments(w), [], "the diff is the same: nothing to tell");
+  });
+
+  it("condition 5: the approval stands though main taken in changes the key of a file GitHub gives no patch of (#2241)", async () => {
+    const w = await oldStack();
+    w.pulls[6].big = { sha: "1".repeat(40) };
+    await w.step();
+    w.approve();
+    await w.step();
+    assert.deepEqual(w.taken, [6]);
+    w.pulls[6].big = { sha: "2".repeat(40) };
+    w.pass();
+    const r = await w.step();
+    assert.match(r.status!.description, /^承認済み。/);
+    assert.equal(r.asked4rna, false);
+    assert.deepEqual(w.free(), [6, 7, 8]);
+  });
+
+  it("condition 6: the approval stands when Chusai solves a conflict after the bot took main in, and not when a person pushed too (#2241)", async () => {
+    for (const person of [false, true]) {
+      const w = await oldStack();
+      w.approve();
+      await w.step();
+      assert.deepEqual(w.taken, [6]);
+      const taken = w.pulls[6].head;
+      if (person) w.push(6);
+      w.push(6, "solved another way", CHUSAI_LOGIN);
+      w.pass();
+      const r = await w.step();
+      if (person) {
+        assert.match(r.status!.description, /Approve を待つ/);
+        assert.deepEqual(w.free(), []);
+        continue;
+      }
+      assert.match(r.status!.description, /^承認済み。/);
+      assert.equal(r.asked4rna, false);
+      assert.deepEqual(w.free(), [6, 7, 8]);
+      assert.ok(botComments(w)[0].includes(`${commitLink(taken)}（bot が main を取り込んだ）・${commitLink(w.pulls[6].head)}`), botComments(w)[0]);
+    }
+  });
+
+  it("condition 7: when the checks fail on what the bot took in, the sub PR stays out of main, the body and the status say why, and main is not taken in again (#2241)", async () => {
+    const w = await oldStack();
+    w.approve();
+    await w.step();
+    w.pulls[6].ci = "FAILURE";
+    for (let i = 0; i < 2; i++) {
+      const r = await w.step();
+      assert.match(r.status!.description, /^承認済み。.*Gasho\.Hub#6.*必須のチェックが落ちた/);
+    }
+    assert.match(w.body, /4rtofl\/Gasho\.Hub#6[^\n]*必須のチェックが落ちた：ci/);
+    assert.deepEqual(w.free(), []);
+    assert.deepEqual(w.taken, [6]);
+  });
+
+  it("condition 8: when main cannot be taken in, the sub PR stays out of main, and the body and the status say why; it goes on once it can (#2241)", async () => {
+    for (const [status, message, why] of [
+      [409, "Merge conflict", "main と衝突している"],
+      [403, "refusing to allow a GitHub App to create or update workflow without `workflows` permission", "without `workflows` permission"],
+    ] as const) {
+      const w = await oldStack();
+      w.takeInFails = { status, body: { message } };
+      w.approve();
+      const r = await w.step();
+      assert.ok(!w.free().includes(6));
+      assert.equal(r.status!.state, "pending");
+      assert.match(r.status!.description, /^承認済み。4rtofl\/Gasho\.Hub#6 は、必須のチェックが 6 時間以上前のもので、main を取り込めなかった/);
+      assert.ok(w.body.includes("**承認済みですが、sub PR を main に入れられずに待っています**：4rtofl/Gasho.Hub#6 は、") && w.body.includes(why), w.body);
+      w.takeInFails = undefined;
+      await w.step();
+      assert.deepEqual(w.taken, [6]);
+    }
+  });
+
+  it("condition 8: Chusai is called all the same on one that conflicts (#2241)", async () => {
+    const w = await oldStack();
+    Object.assign(w.pulls[6], { conflict: true });
+    w.takeInFails = { status: 409, body: { message: "Merge conflict" } };
+    w.approve();
+    await w.step();
+    assert.equal(w.calls.length, 1);
   });
 
   it("a request for changes stands, though Chusai alone pushed (#1939)", async () => {

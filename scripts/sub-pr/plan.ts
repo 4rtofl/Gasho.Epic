@@ -25,6 +25,11 @@
 // The `hold` label (#1449) stops a pull request whatever else holds: while it is there, the bot neither turns auto-merge on
 // nor merges, and it turns off auto-merge that is on, a person's too. `epic-approved` says what it says without it.
 //
+// A sub PR whose required checks began RECHECK_HOURS ago or more, main having moved since (oldChecks), does not go into
+// main on them (#2239, #2241): the bot takes main into its branch first, and it merges once the checks of that new head
+// pass. Only right before it goes into main (run.ts), never while it waits for an approval. This is the one exception to
+// "a pull request that does not conflict is not checked against main" (#1932).
+//
 // A sub PR that loosens the forbidden dependencies of `.ael/` (AEL, #1200, #1202), or may (#2057), waits the same way,
 // whatever its parent's bump:*: a bump:patch parent's too. Only that sub PR waits; the others of the same parent go on.
 
@@ -45,6 +50,8 @@ export interface PullRequest {
   baseRepo: string;
   baseRef: string;
   defaultBranch: string;
+  /** The head branch. */
+  headRef: string;
   headSha: string;
   nodeId: string;
   /** Login of whoever turned auto-merge on, if it is on. */
@@ -134,6 +141,35 @@ export function step(pr: PullRequest, verdict: Eligibility, isBot: (login: strin
 
 /** Whether GitHub refused auto-merge because the pull request can be merged already (the required checks passed). */
 export const mergeableNow = (error: unknown) => /\b(clean|unstable|has_hooks) status\b/i.test(String(error));
+
+// ---- The age of the checks (#2239, #2241) ----
+
+/** Required checks that began this many hours ago or more are not merged on once main has moved. */
+export const RECHECK_HOURS = 6;
+
+/** A check on the head, and when GitHub began it (ISO). */
+export interface CheckAt {
+  name: string;
+  at: string;
+}
+
+/**
+ * Whether the required checks (but `epic-approved`) on a head are too old to merge on: the oldest of them, by the newest
+ * run of each, began RECHECK_HOURS ago or more, and main moved since (mainAt). Undefined when they are not, or when none
+ * is there: GitHub waits for those. A time that cannot be read counts as old.
+ */
+export function oldChecks(required: readonly string[], checks: readonly CheckAt[], mainAt: string, now: number): { at: string } | undefined {
+  const newest = new Map<string, string>();
+  for (const { name, at } of checks) {
+    if (name === EPIC_APPROVED || !required.includes(name)) continue;
+    const had = newest.get(name);
+    if (had === undefined || Date.parse(at) > Date.parse(had)) newest.set(name, at);
+  }
+  const [oldest] = [...newest.values()].sort((a, b) => Date.parse(a) - Date.parse(b));
+  if (oldest === undefined) return undefined;
+  const began = Date.parse(oldest);
+  return now - began < RECHECK_HOURS * 3_600_000 || Date.parse(mainAt) < began ? undefined : { at: oldest };
+}
 
 // ---- The status `epic-approved` (#896) ----
 
