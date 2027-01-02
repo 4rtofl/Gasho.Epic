@@ -48,9 +48,8 @@ export default defineConfig({
 				// Gasho.Epic の bot は、Release と別の Cron にする。トークンは Cron ごとにもらうので、こちらが失敗しても Release は止まらない
 				"*/10 * * * *": [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
 				// Gasho Canary のパッケージを apt・dnf・pacman のリポジトリと Homebrew の tap に反映する（4rtofl/Gasho.Epic#2256）。1日1回、
-				// 日本時間の 4:23。Release と別の Cron なので、こちらが失敗しても Release は止まらない。mayBeMissing は、Gasho.GPUI の main に
-				// repositories.yml が入ったら外す
-				"23 19 * * *": [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main", mayBeMissing: true }],
+				// 日本時間の 4:23。Release と別の Cron なので、こちらが失敗しても Release は止まらない
+				"23 19 * * *": [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main" }],
 			}),
 			// App の秘密鍵（PKCS#8 の PEM）。GitHub から落とした PKCS#1 の鍵を openssl pkcs8 -topk8 -nocrypt で変換して、
 			// npx cf workers secrets update GITHUB_APP_PRIVATE_KEY で入れる。README.md を参照
