@@ -7,7 +7,8 @@ import { bindings, defineConfig, triggers } from "cf/config";
 // GitHub Actions のワークフローを、Cloudflare の Cron から workflow_dispatch で動かす。
 // 今は Gasho.Daemon・Gasho.Hub・Gasho.Plugins・Gasho.GPUI の Release（.github/workflows/release.yml。
 // どれも Gasho.Epic の main の submodule が指すコミットから出す。4rtofl/Gasho.Epic#232）を15分ごとに、Gasho.Senju と Gasho.Installer の Release を
-// 15分ごとに（ほかの Release の5分あと。4rtofl/Gasho.Epic#822）、Gasho.Epic の Epic（.github/workflows/epic.yml。submodule の更新の bot）を10分ごとに動かす。
+// 15分ごとに（ほかの Release の5分あと。4rtofl/Gasho.Epic#822）、Gasho.Epic の Epic（.github/workflows/epic.yml。submodule の更新の bot）を10分ごとに、
+// Gasho Canary のパッケージの反映（Gasho.GPUI の .github/workflows/repositories.yml）を1日1回動かす。
 // GitHub Actions の schedule は動かないことがあるため。README.md を参照
 export default defineConfig({
 	worker: {
@@ -22,6 +23,7 @@ export default defineConfig({
 			triggers.scheduled({ schedule: "*/15 * * * *" }),
 			triggers.scheduled({ schedule: "5,20,35,50 * * * *" }),
 			triggers.scheduled({ schedule: "*/10 * * * *" }),
+			triggers.scheduled({ schedule: "23 19 * * *" }),
 		],
 		env: {
 			// GitHub を呼ぶ GitHub App（gasho-release-cron-app）の Client ID（JWT の iss）と、4rtofl に入れた先（installation）の ID。どちらも秘密ではない
@@ -45,6 +47,10 @@ export default defineConfig({
 				],
 				// Gasho.Epic の bot は、Release と別の Cron にする。トークンは Cron ごとにもらうので、こちらが失敗しても Release は止まらない
 				"*/10 * * * *": [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
+				// Gasho Canary のパッケージを apt・dnf・pacman のリポジトリと Homebrew の tap に反映する（4rtofl/Gasho.Epic#2256）。1日1回、
+				// 日本時間の 4:23。Release と別の Cron なので、こちらが失敗しても Release は止まらない。mayBeMissing は、Gasho.GPUI の main に
+				// repositories.yml が入ったら外す
+				"23 19 * * *": [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main", mayBeMissing: true }],
 			}),
 			// App の秘密鍵（PKCS#8 の PEM）。GitHub から落とした PKCS#1 の鍵を openssl pkcs8 -topk8 -nocrypt で変換して、
 			// npx cf workers secrets update GITHUB_APP_PRIVATE_KEY で入れる。README.md を参照

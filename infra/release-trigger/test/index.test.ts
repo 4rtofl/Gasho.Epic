@@ -8,6 +8,8 @@ const EVERY15 = "*/15 * * * *";
 const EVERY10 = "*/10 * * * *";
 /** Gasho.Senju's and Gasho.Installer's Releases, five minutes after the others, in a cron of their own (4rtofl/Gasho.Epic#822). */
 const SENJU = "5,20,35,50 * * * *";
+/** Once a day (04:23 in Japan), Gasho Canary's packages into the repositories of apt, dnf and pacman and the tap (4rtofl/Gasho.Epic#2256). */
+const DAILY = "23 19 * * *";
 // Not in cloudflare.config.ts: a cron with several workflows, one that may be missing, as one may be added later.
 const MULTI = "30 3 * * *";
 const CLIENT_ID = "Iv23liFXQyM9f7I8rrbi";
@@ -230,9 +232,9 @@ test("the steps for the Worker in README.md and CONTRIBUTING.md run no wrangler 
 	for (const line of lines) assert.doesNotMatch(line, command);
 });
 
-test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own and Gasho.Epic's bot every 10, with a cron for every DISPATCHES entry", () => {
+test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Plugins' and Gasho.GPUI's Releases every 15 minutes, Gasho.Senju's and Gasho.Installer's in a cron of their own, Gasho.Epic's bot every 10 and Gasho.GPUI's repositories.yml once a day, with a cron for every DISPATCHES entry", () => {
 	const vars = configVars();
-	assert.deepEqual(worker.triggers, [EVERY15, SENJU, EVERY10].map((schedule) => ({ type: "scheduled", schedule })));
+	assert.deepEqual(worker.triggers, [EVERY15, SENJU, EVERY10, DAILY].map((schedule) => ({ type: "scheduled", schedule })));
 	assert.deepEqual(vars.DISPATCHES, {
 		[EVERY15]: [
 			{ repo: "4rtofl/Gasho.Daemon", workflow: "release.yml", ref: "main" },
@@ -246,6 +248,8 @@ test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Plugins
 			{ repo: "4rtofl/Gasho.Installer", workflow: "release.yml", ref: "main", mayBeMissing: true },
 		],
 		[EVERY10]: [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
+		// Until it is on Gasho.GPUI's main (4rtofl/Gasho.GPUI#1271), GitHub's 404 is logged only.
+		[DAILY]: [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main", mayBeMissing: true }],
 	});
 	assert.equal(vars.GITHUB_APP_CLIENT_ID, CLIENT_ID);
 	assert.equal(vars.GITHUB_APP_INSTALLATION_ID, INSTALLATION_ID);
@@ -290,4 +294,33 @@ test("while the App has no Gasho.Senju or Gasho.Installer, only their cron fails
 	const logs: string[] = [];
 	await runCron(SENJU, live, github({ "4rtofl/Gasho.Installer": 404 }).fetcher, (s) => logs.push(s));
 	assert.deepEqual(logs, ["4rtofl/Gasho.Installer has no release.yml yet (HTTP 404); not dispatched"]);
+});
+
+test("once a day Gasho.GPUI's repositories.yml alone is dispatched, and whatever happens to it, the Releases and Gasho.Epic's bot are dispatched as before (4rtofl/Gasho.Epic#2256)", async () => {
+	const live: Env = { ...configVars(), GITHUB_APP_PRIVATE_KEY: PEM };
+	const daily = github();
+	await runCron(DAILY, live, daily.fetcher);
+	assert.deepEqual(daily.tokenRequests.map((r) => r.body), [{ repositories: ["Gasho.GPUI"], permissions: { actions: "write" } }]);
+	assert.deepEqual(daily.urls, ["https://api.github.com/repos/4rtofl/Gasho.GPUI/actions/workflows/repositories.yml/dispatches"]);
+
+	// While Gasho.GPUI's main has no repositories.yml: logged, and the cron succeeds. A refusal still fails it.
+	const logs: string[] = [];
+	await runCron(DAILY, live, github({ "4rtofl/Gasho.GPUI": 404 }).fetcher, (s) => logs.push(s));
+	assert.deepEqual(logs, ["4rtofl/Gasho.GPUI has no repositories.yml yet (HTTP 404); not dispatched"]);
+	await assert.rejects(runCron(DAILY, live, github({ "4rtofl/Gasho.GPUI": 403 }).fetcher), /4rtofl\/Gasho\.GPUI repositories\.yml failed: HTTP 403/);
+	await assert.rejects(runCron(DAILY, live, github({ token: 401 }).fetcher), /installation token of Gasho\.GPUI failed: HTTP 401/);
+
+	// It is in no other cron: what fails it reaches none of them.
+	for (const [cron, count] of [[EVERY15, 4], [SENJU, 2], [EVERY10, 1]] as const) {
+		const other = github();
+		await runCron(cron, live, other.fetcher);
+		assert.equal(other.urls.length, count, cron);
+		assert.ok(other.urls.every((url) => !url.includes("repositories.yml")), cron);
+	}
+});
+
+test("README.md says every cron's workflow, and when the daily one runs", () => {
+	const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+	for (const d of Object.values(configVars().DISPATCHES).flat()) assert.ok(readme.includes(d.workflow) && readme.includes(d.repo.split("/")[1]!), `${d.repo} ${d.workflow}`);
+	assert.ok(readme.includes(`\`${DAILY}\``));
 });
