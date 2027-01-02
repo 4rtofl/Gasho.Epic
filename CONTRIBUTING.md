@@ -370,6 +370,7 @@ Gasho.Epic の `ATDD` は [`scripts/atdd/main.ts`](scripts/atdd/main.ts) が行�
 - もとからある試験の中身だけを直したときは、実装の前に落ちた試験だけを対象に数えます。実装と試験を何度も往復した PR では、最初の実装より前に書いた試験だけを確かめます
 - 本文は、workflow が動き始めたときのものを読みます。本文だけを直しても、やり直しません。次の push で読み直します
 - 揺れる試験（たまに落ちる試験）は見分けません。検出の「理由」に出る試験の名前が、変異と関係のないものなら、検出と読みません
+- Summary は API で読めないので、同じものをログにも出します。`gh run view <run> -R 4rtofl/Gasho.Epic --log` で読めます
 - 手元では、`GITHUB_EVENT_PATH` に PR の出来事の JSON を渡すと、同じものが動きます。試験（`node --test 'scripts/atdd/*.test.ts'`）が例になります
 
 ### 測ることと、必須にするかの判断

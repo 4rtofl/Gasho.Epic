@@ -48,7 +48,7 @@ const table = (head: string[], rows: string[][]) => [
   `| ${head.join(" | ")} |`,
   `|${head.map(() => "---|").join("")}`,
   ...rows.slice(0, MAX_ROWS).map((r) => `| ${r.join(" | ")} |`),
-  ...(rows.length > MAX_ROWS ? ["", `ほか ${rows.length - MAX_ROWS} 件は、ログにある`] : []),
+  ...(rows.length > MAX_ROWS ? ["", `ほか ${rows.length - MAX_ROWS} 件`] : []),
 ];
 
 const OUT = "➖ 対象外";

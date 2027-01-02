@@ -21,7 +21,7 @@ import { Repo, SUITES, reads, suitesOf, type Change, type Kind, type Suite } fro
 import { mutantsOf, mutated, type Mutant } from "./mutants.ts";
 import { compare, type Row, type Target } from "./red-green.ts";
 import { cell, code, mutationVerdict, redGreenVerdict, render, type Part, type Report, type Tried } from "./report.ts";
-import { Clock, install, runTests, type Run } from "./run.ts";
+import { Clock, install, logged, runTests, type Run } from "./run.ts";
 
 /** The changes tried at most. */
 const MOST = 5;
@@ -129,7 +129,10 @@ async function main() {
   }
   const total = (performance.now() - began) / 1000;
   report.redGreenSeconds = Math.max(0, total - report.mutationSeconds);
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, render(report));
+  const text = render(report);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+  // No API gives the job summary: an agent reads it in the log (gh run view --log).
+  logged(text);
   console.log(`::notice title=ATDD::Red–Green：${redGreenVerdict(report.redGreen)}／ミューテーションテスト：${mutationVerdict(report.mutation)}（Summary に詳しく）`);
 }
 
