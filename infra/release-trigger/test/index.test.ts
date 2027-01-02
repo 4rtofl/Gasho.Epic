@@ -248,8 +248,7 @@ test("cloudflare.config.ts dispatches Gasho.Daemon's, Gasho.Hub's, Gasho.Plugins
 			{ repo: "4rtofl/Gasho.Installer", workflow: "release.yml", ref: "main", mayBeMissing: true },
 		],
 		[EVERY10]: [{ repo: "4rtofl/Gasho.Epic", workflow: "epic.yml", ref: "main" }],
-		// Until it is on Gasho.GPUI's main (4rtofl/Gasho.GPUI#1271), GitHub's 404 is logged only.
-		[DAILY]: [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main", mayBeMissing: true }],
+		[DAILY]: [{ repo: "4rtofl/Gasho.GPUI", workflow: "repositories.yml", ref: "main" }],
 	});
 	assert.equal(vars.GITHUB_APP_CLIENT_ID, CLIENT_ID);
 	assert.equal(vars.GITHUB_APP_INSTALLATION_ID, INSTALLATION_ID);
@@ -303,11 +302,10 @@ test("once a day Gasho.GPUI's repositories.yml alone is dispatched, and whatever
 	assert.deepEqual(daily.tokenRequests.map((r) => r.body), [{ repositories: ["Gasho.GPUI"], permissions: { actions: "write" } }]);
 	assert.deepEqual(daily.urls, ["https://api.github.com/repos/4rtofl/Gasho.GPUI/actions/workflows/repositories.yml/dispatches"]);
 
-	// While Gasho.GPUI's main has no repositories.yml: logged, and the cron succeeds. A refusal still fails it.
-	const logs: string[] = [];
-	await runCron(DAILY, live, github({ "4rtofl/Gasho.GPUI": 404 }).fetcher, (s) => logs.push(s));
-	assert.deepEqual(logs, ["4rtofl/Gasho.GPUI has no repositories.yml yet (HTTP 404); not dispatched"]);
-	await assert.rejects(runCron(DAILY, live, github({ "4rtofl/Gasho.GPUI": 403 }).fetcher), /4rtofl\/Gasho\.GPUI repositories\.yml failed: HTTP 403/);
+	// It is on Gasho.GPUI's main: a 404, as after another name for it, fails the cron like a refusal (4rtofl/Gasho.Epic#2259).
+	for (const status of [404, 403]) {
+		await assert.rejects(runCron(DAILY, live, github({ "4rtofl/Gasho.GPUI": status }).fetcher), new RegExp(`4rtofl/Gasho\\.GPUI repositories\\.yml failed: HTTP ${status}`));
+	}
 	await assert.rejects(runCron(DAILY, live, github({ token: 401 }).fetcher), /installation token of Gasho\.GPUI failed: HTTP 401/);
 
 	// It is in no other cron: what fails it reaches none of them.
