@@ -27,6 +27,47 @@ export class GitHubError extends Error {
   }
 }
 
+export interface GraphQLIssue {
+  type?: string;
+  message: string;
+  /** Where in the answer it stands: the names of the fields and the indexes of the lists. */
+  path?: (string | number)[];
+}
+
+/** GraphQL answered with errors, and maybe with the rest of what was asked (data). */
+export class GraphQLError extends Error {
+  readonly errors: GraphQLIssue[];
+  readonly data: unknown;
+  constructor(errors: GraphQLIssue[], data: unknown) {
+    super(`GraphQL: ${errors.map((e) => e.message).join("; ")}`);
+    this.errors = errors;
+    this.data = data;
+  }
+}
+
+/** The path of the errors up to the sub-issue they are in: …, "subIssues", "nodes", its index. */
+function subIssuePath(path: (string | number)[] | undefined): (string | number)[] | undefined {
+  const i = (path ?? []).findIndex((p, i, all) => p === "subIssues" && all[i + 1] === "nodes" && typeof all[i + 2] === "number");
+  return i < 0 ? undefined : path!.slice(0, i + 3);
+}
+
+/**
+ * For the catch of a query that reads an issue's sub-issues (#1761): the answer without the sub-issues the token may not
+ * read (one in a repository where the App is not installed), null in the list as GitHub leaves them, so that such a
+ * sub-issue does not stop everything else. A sub-issue read in part is null too: what is missing of it is not known to
+ * be missing. Throws any other error again.
+ */
+export function readableSubIssues<T>(e: unknown): T {
+  const refused = e instanceof GraphQLError && e.data ? e.errors.map((x) => (x.type === "FORBIDDEN" || x.type === "NOT_FOUND" ? subIssuePath(x.path) : undefined)) : [undefined];
+  if (refused.includes(undefined)) throw e;
+  const { data } = e as GraphQLError;
+  for (const path of refused as (string | number)[][]) {
+    const nodes = path.slice(0, -1).reduce((at: any, p) => at?.[p], data);
+    if (nodes) nodes[path.at(-1)!] = null;
+  }
+  return data as T;
+}
+
 export const isStatus = (e: unknown, ...statuses: number[]) => e instanceof GitHubError && statuses.includes(e.status);
 
 export const isRateLimited = (e: unknown) => e instanceof GitHubError && e.rateLimited;
@@ -120,12 +161,12 @@ export function github(token: string): GitHub {
       }
     },
     async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
-      const res = await rest<{ data?: T; errors?: { type?: string; message: string }[] }>("POST", "/graphql", { query, variables });
+      const res = await rest<{ data?: T; errors?: GraphQLIssue[] }>("POST", "/graphql", { query, variables });
       if (res.errors?.length) {
-        const message = `GraphQL: ${res.errors.map((e) => e.message).join("; ")}`;
+        const error = new GraphQLError(res.errors, res.data);
         // GraphQL answers a used-up limit with 200 and an error of type RATE_LIMITED.
-        if (res.errors.some((e) => e.type === "RATE_LIMITED")) throw new GitHubError(403, message, true);
-        throw new Error(message);
+        if (res.errors.some((e) => e.type === "RATE_LIMITED")) throw new GitHubError(403, error.message, true);
+        throw error;
       }
       return res.data as T;
     },

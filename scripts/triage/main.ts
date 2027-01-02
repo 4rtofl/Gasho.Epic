@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The labeling bot (4rtofl/Gasho.Epic#618; the triage bot of #12 before it), run by .github/workflows/triage.yml. It
-// calls no AI: the person who opens an issue declares the size of the change in the
-// issue form, and the bot reads it (plan.ts).
+// calls no AI: the person who opens an issue declares the size of the change, and whether the official site's text
+// changes, in the issue form, and the bot reads it (plan.ts).
 //
 //   node scripts/triage/main.ts label    an issue was opened, its body edited, or a verdict label of a judge issue
-//                                        moved: put on bump:*, the issue type and `beta` as the body declares.
+//                                        moved: put on bump:*, the issue type, `beta` and `site` as the body declares.
 //                                        It opens no sub-issues: the person who takes the work on opens them (#461)
 //   node scripts/triage/main.ts sync     a person put a bump:* label on an issue: put the same on its open sub-issues
+//                                        (label and sync leave the sub-issues in 4rtofl/Gasho alone, #1761)
 //   node scripts/triage/main.ts plan N   print what label would do for issue N as if it were just opened; writes nothing
 //
 // Environment: GH_TOKEN (the Gasho Triage App's installation token; any token that reads Gasho.Epic for plan),
@@ -21,9 +22,11 @@ import {
   BUMP_ORDER,
   EPIC,
   OWNER,
+  SITE,
   bumpLabelChange,
   buildPlan,
   renderUnreadableComment,
+  takesBump,
   type Bump,
   type LabelEvent,
   type Trigger,
@@ -78,7 +81,8 @@ async function setBump(repo: string, issue: Issue, bump: Bump) {
   if (change.remove.length > 0 || change.add) console.log(`${repo}#${issue.number}: ${BUMPS[bump].label}`);
 }
 
-const subIssues = (number: number) => ghAll<Issue>(`${issuePath(EPIC, number)}/sub_issues`);
+/** The open sub-issues that get the issue's bump:*. */
+const bumpedSubIssues = async (number: number) => (await ghAll<Issue>(`${issuePath(EPIC, number)}/sub_issues`)).filter((s) => s.state === "open" && takesBump(repoOf(s)));
 
 /** What the event asks the bot to look at, or undefined when it asks nothing. */
 function triggerOf(event: any): Trigger | undefined {
@@ -106,7 +110,7 @@ async function label(number: number, trigger: Trigger, dryRun: boolean) {
   if (dryRun) return;
 
   if (plan.labels) {
-    for (const l of [...BUMP_ORDER.map((b) => BUMPS[b]), BETA]) if (plan.labels.includes(l.label)) await ensureLabel(EPIC, l);
+    for (const l of [...BUMP_ORDER.map((b) => BUMPS[b]), BETA, SITE]) if (plan.labels.includes(l.label)) await ensureLabel(EPIC, l);
   }
   if (plan.labels || plan.issueType) {
     const patch: Record<string, unknown> = {};
@@ -122,7 +126,7 @@ async function label(number: number, trigger: Trigger, dryRun: boolean) {
   }
   // Sub-issues someone opened and tied to the issue already get its bump, as sync does
   if (plan.subBump) {
-    for (const s of (await subIssues(number)).filter((s) => s.state === "open")) await setBump(repoOf(s), s, plan.subBump);
+    for (const s of await bumpedSubIssues(number)) await setBump(repoOf(s), s, plan.subBump);
   }
   if (plan.unreadable.length > 0) {
     await gh("POST", `${issuePath(EPIC, number)}/comments`, { body: renderUnreadableComment(plan.unreadable) });
@@ -148,8 +152,8 @@ async function sync(event: any) {
       console.log(`took the bot's ${BUMPS[b].label} off #${issue.number}`);
     }
   }
-  const subs = (await subIssues(issue.number)).filter((s) => s.state === "open");
-  if (subs.length === 0) return console.log("no open sub-issues; nothing more to do");
+  const subs = await bumpedSubIssues(issue.number);
+  if (subs.length === 0) return console.log("no open sub-issues to label; nothing more to do");
   for (const s of subs) await setBump(repoOf(s), s, bump);
 }
 

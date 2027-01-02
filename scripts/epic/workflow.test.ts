@@ -114,6 +114,22 @@ describe("no automatic review (#1741)", () => {
   });
 });
 
+describe("the labels of an issue that start the job epic", () => {
+  const job = /^  epic:\n([\s\S]*)$/m.exec(yaml)![1];
+  it("are bump:* and site (#1761)", () => {
+    const first = /    if: >-\n      \(([\s\S]*?)\) &&\n/.exec(job)![1];
+    const starts = (action: string, name: string) =>
+      new Function("github", "startsWith", `return ${first.replace(/'[^']*'|\./g, (s) => (s === "." ? "?." : s))}`)(
+        { event_name: "issues", event: { action, label: { name } } },
+        (a: string, b: string) => a.startsWith(b),
+      );
+    for (const action of ["labeled", "unlabeled"]) {
+      for (const name of ["bump:patch", "site"]) assert.equal(starts(action, name), true, `${action} ${name}`);
+      for (const name of ["beta", "board"]) assert.equal(starts(action, name), false, `${action} ${name}`);
+    }
+  });
+});
+
 describe("the workflow that calls Chusai (#1965, #2085)", () => {
   const own = file(".github/workflows/chusai.yml");
 

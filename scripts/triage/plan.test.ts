@@ -15,6 +15,7 @@ import {
   personMoved,
   readDeclaration,
   renderUnreadableComment,
+  takesBump,
   type IssueInput,
   type LabelEvent,
 } from "./plan.ts";
@@ -34,26 +35,34 @@ const SIZE = {
   patch: "patch（直す・整える。版の z を上げる）",
   nitpick: "nitpick（文言・試験・文書など、ふるまいの変わらない小さな直し。版の z を上げる）",
 };
-const change = (size: string) => form({ 背景: "b", やりたいこと: "c", 変更の大きさ: size, 関わりそうなリポジトリ: "わからない" });
+const change = (size: string, site?: string) =>
+  form({ 背景: "b", やりたいこと: "c", 変更の大きさ: size, ...(site === undefined ? {} : { サイト記載内容の変更: site }), 関わりそうなリポジトリ: "わからない" });
 const bug = (size: string) => form({ 起きたこと: "a", 期待したこと: "b", 変更の大きさ: size });
 /** A body from before #1741, whose form also asked whether the UI/UX changes. */
 const former = (size: string, ui: string) => form({ 背景: "b", やりたいこと: "c", 変更の大きさ: size, "UI/UX の変更": ui, 関わりそうなリポジトリ: "わからない" });
 const issue = (over: Partial<IssueInput> = {}): IssueInput => ({ body: change(SIZE.patch), labels: [], events: [], judge: false, ...over });
 
 describe("the issue forms", () => {
-  // The options must start with the words readDeclaration reads, and the question must be required
+  // The options must start with the words readDeclaration reads, and the questions must be required
   for (const file of ["change.yml", "bug.yml"]) {
     const text = readFileSync(new URL(`../../.github/ISSUE_TEMPLATE/${file}`, import.meta.url), "utf8");
-    it(`${file} asks the size, required, with options the bot reads`, () => {
-      const words = ["Feature", "patch", "nitpick"];
-      const block = text.slice(text.indexOf("    id: size\n")).split(/\n  - type:/)[0];
-      assert.match(block, /label: 変更の大きさ\n/);
-      assert.match(block, /required: true/);
-      assert.doesNotMatch(block, /default:/);
-      const options = [...block.matchAll(/^        - (.+)$/gm)].map((m) => m[1]);
-      assert.equal(options.length, words.length);
-      options.forEach((o, i) => assert.ok(o.startsWith(words[i]), o));
-      for (const o of options) assert.notEqual(readDeclaration(form({ 変更の大きさ: o })).size, "unreadable", o);
+    it(`${file} asks both questions, required, with options the bot reads`, () => {
+      for (const [id, field, words] of [
+        ["size", "変更の大きさ", ["Feature", "patch", "nitpick"]],
+        ["site", "サイト記載内容の変更", ["あり", "なし"]],
+      ] as const) {
+        const block = text.slice(text.indexOf(`    id: ${id}\n`)).split(/\n  - type:/)[0];
+        assert.ok(block.includes(`label: ${field}\n`), id);
+        assert.match(block, /required: true/);
+        assert.doesNotMatch(block, /default:/);
+        const options = [...block.matchAll(/^        - (.+)$/gm)].map((m) => m[1]);
+        assert.equal(options.length, words.length);
+        options.forEach((o, i) => assert.ok(o.startsWith(words[i]), o));
+        for (const o of options) {
+          const d = readDeclaration(form({ [field]: o }));
+          assert.ok(d[id] !== "unreadable" && d[id] !== undefined, o);
+        }
+      }
       assert.doesNotMatch(text, /^labels:/m);
       assert.doesNotMatch(text, /わからない\n\s+- 大型/);
     });
@@ -65,30 +74,35 @@ describe("the issue forms", () => {
 
 describe("readDeclaration", () => {
   it("reads the options of the forms", () => {
-    assert.deepEqual(readDeclaration(change(SIZE.Feature)), { size: "Feature" });
-    assert.deepEqual(readDeclaration(change(SIZE.patch)), { size: "patch" });
-    assert.deepEqual(readDeclaration(bug(SIZE.nitpick)), { size: "nitpick" });
+    assert.deepEqual(readDeclaration(change(SIZE.Feature)), { size: "Feature", site: undefined });
+    assert.deepEqual(readDeclaration(change(SIZE.patch)), { size: "patch", site: undefined });
+    assert.deepEqual(readDeclaration(bug(SIZE.nitpick)), { size: "nitpick", site: undefined });
   });
   it("reads the size in a body from before #1741, whatever it says of the UI/UX", () => {
     for (const ui of ["あり（画面の見た目や操作が変わる）", "なし", "たぶん", "_No response_"]) {
-      assert.deepEqual(readDeclaration(former(SIZE.Feature, ui)), { size: "Feature" }, ui);
+      assert.deepEqual(readDeclaration(former(SIZE.Feature, ui)), { size: "Feature", site: undefined }, ui);
       assert.equal(declaresSize(former(SIZE.patch, ui)), true, ui);
     }
   });
   it("reads a word a person wrote by hand, as in a judge issue", () => {
-    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "feature" })), { size: "Feature" });
-    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "`Patch`" })), { size: "patch" });
-    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "NITPICK\n\n文言だけ" })), { size: "nitpick" });
+    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "feature" })), { size: "Feature", site: undefined });
+    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "`Patch`" })), { size: "patch", site: undefined });
+    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "NITPICK\n\n文言だけ" })), { size: "nitpick", site: undefined });
   });
   it("tells an unreadable answer from a missing one", () => {
-    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "わからない" })), { size: "unreadable" });
-    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "patches" })), { size: "unreadable" });
-    assert.deepEqual(readDeclaration("本文だけ"), { size: undefined });
-    assert.deepEqual(readDeclaration(null), { size: undefined });
+    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "わからない" })), { size: "unreadable", site: undefined });
+    assert.deepEqual(readDeclaration(form({ 変更の大きさ: "patches" })), { size: "unreadable", site: undefined });
+    assert.deepEqual(readDeclaration("本文だけ"), { size: undefined, site: undefined });
+    assert.deepEqual(readDeclaration(null), { size: undefined, site: undefined });
+  });
+  it("reads whether the site's text changes, and tells an unreadable answer from a missing question (#1761)", () => {
+    for (const [answer, site] of [["あり（サイトの説明を直す）", true], ["なし", false], ["**あり**\n\n料金の表", true], ["わからない", "unreadable"], ["ありません", "unreadable"], ["_No response_", undefined]] as const) {
+      assert.deepEqual(readDeclaration(change(SIZE.patch, answer)), { size: "patch", site }, answer);
+    }
   });
   it("does not count the old form's question (変更の大きさの見立て)", () => {
     const old = form({ 背景: "b", 変更の大きさの見立て: "機能の追加（y を上げる）" });
-    assert.deepEqual(readDeclaration(old), { size: undefined });
+    assert.deepEqual(readDeclaration(old), { size: undefined, site: undefined });
     assert.equal(declaresSize(old), false);
     assert.equal(declaresSize(change(SIZE.patch)), true);
     assert.equal(declaresSize(form({ 変更の大きさ: "わからない" })), false);
@@ -208,13 +222,59 @@ describe("buildPlan on an edit", () => {
   });
 });
 
+describe("サイト記載内容の変更 and `site` (#1761)", () => {
+  const YES = "あり（サイトの説明を直す）";
+  const labeled = { labels: ["bump:patch"], events: [on("bump:patch")] };
+  it("condition 1: puts site on a new issue for あり, and not for なし", () => {
+    const yes = buildPlan(issue({ body: change(SIZE.patch, YES) }), { kind: "opened" });
+    assert.deepEqual([yes.labels, yes.unreadable], [["bump:patch", "site"], []]);
+    assert.deepEqual(buildPlan(issue({ body: change(SIZE.patch, "なし") }), { kind: "opened" }).labels, ["bump:patch"]);
+    assert.deepEqual(buildPlan(issue({ body: change(SIZE.Feature, YES) }), { kind: "opened" }).labels, ["bump:minor", "beta", "site"]);
+  });
+  it("condition 2: follows the answer when the body is edited: on for なし → あり, off for あり → なし", () => {
+    const yes = buildPlan(issue({ ...labeled, body: change(SIZE.patch, YES) }), { kind: "edited", before: change(SIZE.patch, "なし") });
+    assert.deepEqual([yes.labels, yes.issueType], [["bump:patch", "site"], undefined]);
+    const no = buildPlan(issue({ body: change(SIZE.patch, "なし"), labels: ["bump:patch", "site"], events: [on("bump:patch"), on("site")] }), { kind: "edited", before: change(SIZE.patch, YES) });
+    assert.deepEqual(no.labels, ["bump:patch"]);
+  });
+  it("condition 2: puts it on when the question is added to an older issue's body", () => {
+    const p = buildPlan(issue({ ...labeled, body: change(SIZE.patch, YES) }), { kind: "edited", before: change(SIZE.patch) });
+    assert.deepEqual(p.labels, ["bump:patch", "site"]);
+  });
+  it("condition 2: leaves a site a person put on or took off", () => {
+    const kept = buildPlan(issue({ body: change(SIZE.patch, "なし"), labels: ["site"], events: [on("site", person)] }), { kind: "edited", before: change(SIZE.patch, YES) });
+    assert.equal(kept.labels, undefined);
+    const gone = buildPlan(issue({ body: change(SIZE.patch, YES), labels: [], events: [on("site"), off("site", person)] }), { kind: "edited", before: change(SIZE.patch, "なし") });
+    assert.equal(gone.labels, undefined);
+  });
+  it("condition 3: a body without the question gets no site and no comment on it, and its other labels as before", () => {
+    assert.deepEqual(buildPlan(issue({ body: change(SIZE.Feature) }), { kind: "opened" }), {
+      labels: ["bump:minor", "beta"],
+      issueType: "Feature",
+      subBump: "minor",
+      unreadable: [],
+      notes: ["変更の大きさ：Feature → bump:minor・Feature", "beta：付ける"],
+    });
+    const edited = buildPlan(issue({ body: `${change(SIZE.patch)}\n\n追記`, labels: ["bump:patch", "site"], events: [on("site")] }), { kind: "edited", before: change(SIZE.patch) });
+    assert.deepEqual(edited, { unreadable: [], notes: [] });
+  });
+  it("comments on an answer it cannot read, with the words to write", () => {
+    const p = buildPlan(issue({ body: change(SIZE.patch, "たぶん") }), { kind: "opened" });
+    assert.deepEqual([p.unreadable, p.labels], [["サイト記載内容の変更"], ["bump:patch"]]);
+    assert.match(renderUnreadableComment(p.unreadable), /- サイト記載内容の変更：`あり`・`なし` のどちらか/);
+  });
+  it("puts no bump:* on the sub-issues in 4rtofl/Gasho: the site has no version", () => {
+    assert.deepEqual(["Gasho.Hub", "Gasho", "Gasho.Epic"].filter(takesBump), ["Gasho.Hub", "Gasho.Epic"]);
+  });
+});
+
 describe("a judge issue (#263)", () => {
   const original = { number: 280, title: "色を付ける", body: "### 仮説\n\nx" };
   const opened = judgeBody({ original, closed: 280, epicPull: 300, round: 1 });
   const decided = opened.replace("（判定のあとに、この行を Feature・patch・nitpick のどれかに書き換える）", "patch");
 
-  it("is opened with the question unanswered: nothing to label, nothing to complain about", () => {
-    assert.deepEqual(readDeclaration(opened), { size: "unreadable" });
+  it("is opened with the questions unanswered: nothing to label, nothing to complain about", () => {
+    assert.deepEqual(readDeclaration(opened), { size: "unreadable", site: "unreadable" });
     assert.equal(declaresSize(opened), false);
     assert.doesNotMatch(opened, /UI\/UX|ui-ux/);
   });
@@ -227,6 +287,12 @@ describe("a judge issue (#263)", () => {
     assert.deepEqual(iterate.labels, ["beta:iterate", "bump:patch", "beta"]);
     const feature = buildPlan(issue({ body: decided.replace(/\npatch\n/, "\nFeature\n"), labels: ["beta:drop"], judge: true }), { kind: "edited", before: opened });
     assert.deepEqual(feature.labels, ["beta:drop", "bump:minor"]);
+  });
+  it("asks whether the site's text changes too, and gets site when a person writes あり in (#1761)", () => {
+    const body = decided.replace("（判定のあとに、この行を あり・なし のどちらかに書き換える）", "あり");
+    assert.deepEqual(readDeclaration(body), { size: "patch", site: true });
+    const p = buildPlan(issue({ body, labels: ["beta:ga"], judge: true }), { kind: "edited", before: opened });
+    assert.deepEqual(p.labels, ["beta:ga", "bump:patch", "site"]);
   });
   it("moves only beta when the verdict label moves", () => {
     const p = buildPlan(issue({ body: decided, labels: ["beta:iterate", "bump:patch"], events: [on("bump:patch")], judge: true }), { kind: "verdict" });
