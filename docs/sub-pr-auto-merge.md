@@ -32,7 +32,9 @@ GH_TOKEN=$(gh auth token) node scripts/sub-pr/main.ts plan 4rtofl/<リポジト�
 - 6 時間より新しいとき、そのあとに main が進んでいないとき、ブランチに最新の main がもう入っているときは、取り込まずに今までどおりマージします。6 時間は [`scripts/sub-pr/plan.ts`](../scripts/sub-pr/plan.ts) の `RECHECK_HOURS` です
 - 取り込むときは、`epic-approved` の success も自動マージも付けずに、先に取り込みます。古い head がその場でマージされないようにするためです。取り込みの push で CI と bot がもう一度動き、新しい head が通ると、今までどおり main に入ります。承認の要る Epic の sub PR では、前の Approve がそのまま数えられます（[Approve の数え方](epic-pr.md#承認の要る-epic-の-prマージ前の-sub-pr)）
 - 取り込んだあとの CI が落ちると、main に入りません。同じ head に取り込み直すこともありません。担当が直して push します
-- 取り込めないとき（main と衝突している、App の権限が足りないなど）は、古い結果のままマージせず、待ちます。main と衝突したものは、Chusai が解くと進みます。ほかは、人が main を取り込んで push すると進みます。Gasho Triage の App には Workflows の権限が無いので、main の側で `.github/workflows/` が変わっていると、断られることがあります
+- 取り込めないとき（main と衝突している、App の権限が足りないなど）は、古い結果のままマージせず、待ちます。main と衝突したものは、Chusai が解くと進みます。ほかは、人が main を取り込んで push すると進みます
+- 取り込みにだけ、Gasho Triage の App の、Contents と Workflows（どちらも Read and write）の権限の付いたトークンを使います（[#2285](https://github.com/4rtofl/Gasho.Epic/issues/2285)）。main の側で `.github/workflows/` が変わっていると、GitHub が取り込みの push に Workflows の権限を求めるためです。自動マージ・マージ・ステータス・読み取りには、この権限の無いトークンを使います
+- App の設定に足した権限は、組織のインストールで許可されるまで効きません。トークンを作れないときは、job に warning（題は「トークン」）を出し、Workflows の権限の無い今までのトークンで取り込みを試します。ほかの動きは変わりません。main の側で `.github/workflows/` が変わっていると断られる見込みで、そのときは上の「取り込めないとき」と同じに待ちます
 - 取り込んだこと・取り込めなかったわけは、`auto-merge` の job の Summary に出ます。承認の要る Epic の sub PR では、Epic の PR の本文の「マージ」の節とチェックリスト、`epic-acceptance` の説明に出ます
 - `hold` のある sub PR、Draft の sub PR、積んだ sub PR（base が main でないもの）には、取り込みません
 - 判定しないもの：必須のチェックが `epic-approved` だけのリポジトリ（Gasho.Installer・Gasho.Android）の sub PR と、人がするマージ。また、自動マージが有効になったあとで GitHub がマージするときは、bot は動きません。承認の要らない sub PR で、落ちた job を 6 時間以上たってから流し直して通したときや、変更依頼が取り下げられたときは、古い結果のまま入ることがあります

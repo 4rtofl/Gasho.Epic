@@ -12,8 +12,9 @@
 //
 // Environment: GH_TOKEN (the Gasho Triage App's installation token for the repository and Gasho.Epic: contents and pull
 // requests of the repository, issues to read), optionally STATUS_TOKEN (the same App's token with commit statuses to
-// write; without it, `epic-approved` is neither read nor written, plan reads it with GH_TOKEN), GITHUB_REPOSITORY and
-// SUB_PR (not for plan), optionally MERGE_METHOD (squash, merge or rebase). GITHUB_STEP_SUMMARY gets what was decided.
+// write; without it, `epic-approved` is neither read nor written, plan reads it with GH_TOKEN), optionally
+// TAKE_IN_TOKEN (the same App's token with contents and workflows to write, only to take main into the pull request's
+// branch, #2285; without it, GH_TOKEN does), GITHUB_REPOSITORY and SUB_PR (not for plan), optionally MERGE_METHOD (squash, merge or rebase). GITHUB_STEP_SUMMARY gets what was decided.
 
 import { appendFileSync } from "node:fs";
 import { env, github } from "../lib/github.ts";
@@ -27,7 +28,8 @@ function summary(markdown: string) {
 function clients(plan: boolean): Clients {
   const api = github(env("GH_TOKEN"));
   const token = process.env.STATUS_TOKEN;
-  return { api, statuses: token ? github(token) : plan ? api : undefined };
+  const takeIn = process.env.TAKE_IN_TOKEN;
+  return { api, statuses: token ? github(token) : plan ? api : undefined, takeIn: takeIn ? github(takeIn) : undefined };
 }
 
 if (process.argv[2] === "plan") {

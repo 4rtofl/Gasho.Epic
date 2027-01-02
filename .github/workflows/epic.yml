@@ -277,7 +277,22 @@ jobs:
           permission-pull-requests: write
           permission-issues: read
           permission-statuses: write
-      # このリポジトリの epic-acceptance を読み書きするトークン（STATUS_TOKEN。#965。冒頭のトークンの説明）。上の SUB_PR_TOKEN
+      # CI が古い sub PR のブランチに main を取り込むトークン（TAKE_IN_TOKEN。#2241・#2285）。main の側で .github/workflows/ が
+      # 変わっていると、GitHub は取り込みの push に Workflows の権限を求める。App の設定に足した権限が、組織のインストールで
+      # 許可されるまでは作れないので、上のトークンと分け、失敗しても止めない。無いときは、取り込みを SUB_PR_TOKEN で試す
+      # （workflow が変わっていれば断られ、そのわけを epic-acceptance に出して待つ）。取り込みのほかには使わない
+      - id: take-in
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: Iv23liebq2CEJz3AseW8 # Gasho Triage（#11）。秘密ではない
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          owner: 4rtofl
+          permission-contents: write
+          permission-workflows: write
+      - if: steps.take-in.outcome != 'success'
+        run: echo "::warning title=トークン::Gasho Triage の App の、Workflows の権限の付いたトークンを作れなかったので、sub PR への main の取り込みは SUB_PR_TOKEN で試す（#2285。App の権限（Contents・Workflows）が組織のインストールで許可されているかと、秘密鍵を確かめる）"
+      # このリポジトリの epic-acceptance を読み書きするトークン（STATUS_TOKEN。#965。冒頭のトークンの説明）。SUB_PR_TOKEN
       # と同じ App だが、Gasho.Epic のステータスだけに絞って分ける。作れなければ GITHUB_TOKEN で書く
       - id: statuses
         continue-on-error: true
@@ -298,6 +313,7 @@ jobs:
           # Summary の「### API」に出す、STATUS_TOKEN の名前
           STATUS_TOKEN_NAME: ${{ steps.statuses.outputs.token && 'Gasho Triage App' || 'GITHUB_TOKEN' }}
           SUB_PR_TOKEN: ${{ steps.triage.outputs.token }}
+          TAKE_IN_TOKEN: ${{ steps.take-in.outputs.token }}
           RUNS_TOKEN: ${{ github.token }}
           CHUSAI_TOKEN: ${{ github.token }}
       # 次の実行に、この実行が何をしたかを残す（#1695）。上の step が親の失敗で落ちたときも残す
